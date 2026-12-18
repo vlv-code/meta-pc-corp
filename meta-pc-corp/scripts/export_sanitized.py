@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Portable-export sanitizer for artifacts and multi-source context packs."""
+"""Portable-export sanitizer for artifacts and multi-source context packs.
+
+Step 15 (backlog §5) hardening: binary content is refused explicitly (never
+silently skipped, never passed through); final export verification treats
+REVIEW findings as blocking and never honors PRIVACY-WAIVE markers; successful
+exports are marked ``SANITIZED_PENDING_REVIEW`` — mandatory human review before
+external transmission, because automated regexes cannot reliably detect
+internal department names, employee surnames, or business prose.
+"""
 from __future__ import annotations
 
 import argparse
@@ -24,6 +32,10 @@ try:
         classify,
         sanitize_or_refuse,
     )
+
+    # Single-source binary sniff shared with the privacy CLI (no duplication;
+    # check_privacy imports no export code, so there is no cycle).
+    from scripts.check_privacy import _is_binary
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
@@ -40,8 +52,22 @@ except ImportError:
         sanitize_or_refuse,
     )
 
+    # Single-source binary sniff shared with the privacy CLI (no duplication;
+    # check_privacy imports no export code, so there is no cycle).
+    from scripts.check_privacy import _is_binary
+
 _SKIP_WALK_DIRS = frozenset({".git", "__pycache__"})
 _TRUNC_MARKER = "\n...[truncated]\n"
+_REVIEW_NOTE = (
+    "Mandatory human review before external transmission: automated regexes "
+    "cannot reliably detect internal department names, employee surnames, or "
+    "business prose."
+)
+_REPORT_PATH_PLACEHOLDER = "<SANITIZED_PATH>"
+_BINARY_REASON = (
+    "binary content cannot be sanitized for portable export; refused "
+    "(never silently skipped, never passed through)"
+)
 _EXPERIENCE_RELS = (
     "experience/solutions.md",
     "experience/failures.md",
@@ -64,9 +90,17 @@ def _serialize_findings(findings: list[Finding]) -> list[dict[str, object]]:
 
 
 def _verify_post_redaction(redacted: str) -> list[Finding]:
-    """Mandatory post-redaction verification pass under portable-export."""
+    """Mandatory final export verification pass under portable-export.
+
+    Fail-closed posture (Step 15, backlog §5): BLOCK *and* REVIEW findings
+    refuse — for external transmission REVIEW is treated as blocking. Waiver
+    markers are never honored on this path: ``classify`` does not parse them
+    (the repo-internal waiver demotion lives in ``check_privacy``'s audit
+    layer and is disabled for export by design; see its ``--export-verification``
+    mode).
+    """
     findings = classify(redacted, profile="portable-export")
-    return [f for f in findings if f.severity == "BLOCK"]
+    return [f for f in findings if f.severity in ("BLOCK", "REVIEW")]
 
 
 def _truncate_text(text: str, max_chars: int) -> str:
@@ -101,10 +135,18 @@ def export_artifact(
     if not src_path.is_file():
         return {"status": "ERROR", "source": rel, "reason": f"source file not found: {rel}"}
 
+    # Explicit binary refusal (Step 15, backlog §5): binary content fails closed,
+    # never silently skipped and never passed through.
     try:
-        raw_text = src_path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
-    except (OSError, UnicodeDecodeError) as exc:
-        return {"status": "ERROR", "source": rel, "reason": f"cannot read source as UTF-8: {exc}"}
+        raw_bytes = src_path.read_bytes()
+    except OSError as exc:
+        return {"status": "ERROR", "source": rel, "reason": f"cannot read source: {exc}"}
+    if _is_binary(raw_bytes):
+        return {"status": "REFUSED_BINARY", "source": rel, "reason": _BINARY_REASON}
+    try:
+        raw_text = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as exc:
+        return {"status": "ERROR", "source": rel, "reason": f"cannot decode source as UTF-8: {exc}"}
 
     try:
         redacted, findings = sanitize_or_refuse(raw_text, profile="portable-export")
@@ -122,7 +164,10 @@ def export_artifact(
             "status": "REFUSED_RESIDUAL_LEAK",
             "source": rel,
             "findings": _serialize_findings(residual_blocks),
-            "reason": "residual BLOCK-level finding detected after redaction",
+            "reason": (
+                "residual BLOCK/REVIEW finding detected after redaction "
+                "(final export verification treats REVIEW as blocking)"
+            ),
         }
 
     if out_path is not None:
@@ -130,6 +175,9 @@ def export_artifact(
 
     return {
         "status": "EXPORTED",
+        "review_status": "SANITIZED_PENDING_REVIEW",
+        "review_required": True,
+        "review_note": _REVIEW_NOTE,
         "source": rel,
         "redactions": len(findings),
         "content": redacted,
@@ -137,7 +185,13 @@ def export_artifact(
     }
 
 
-def _walk_md_candidates(directory: Path, root_res: Path, *, allow_readme_recipe: bool) -> list[str]:
+def _walk_md_candidates(
+    directory: Path,
+    root_res: Path,
+    *,
+    allow_readme_recipe: bool,
+    binary_rels: list[str] | None = None,
+) -> list[str]:
     if not directory.is_dir():
         return []
     found: list[str] = []
@@ -151,7 +205,18 @@ def _walk_md_candidates(directory: Path, root_res: Path, *, allow_readme_recipe:
                 if not allow_readme_recipe:
                     continue
                 try:
-                    meta, _ = parse_frontmatter(full.read_text(encoding="utf-8"))
+                    readme_bytes = full.read_bytes()
+                except OSError:
+                    continue
+                if _is_binary(readme_bytes):
+                    # A binary README can never be a source recipe; when recipes
+                    # are eligible here it would be a candidate -> refuse it
+                    # explicitly instead of silently skipping (Step 15, §5).
+                    if binary_rels is not None:
+                        binary_rels.append(normalize_relpath(full, root_res))
+                    continue
+                try:
+                    meta, _ = parse_frontmatter(readme_bytes.decode("utf-8"))
                 except (OSError, UnicodeDecodeError):
                     continue
                 if str(meta.get("kind", "")).strip() != "source-recipe":
@@ -161,14 +226,25 @@ def _walk_md_candidates(directory: Path, root_res: Path, *, allow_readme_recipe:
     return found
 
 
-def _collect_query_candidates(root_res: Path, query: str) -> list[tuple[str, str]]:
+def _collect_query_candidates(
+    root_res: Path, query: str
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Score query candidates; returns ``(pages, binary_rels)``.
+
+    Binary files encountered among the candidates are COLLECTED for explicit
+    refusal (Step 15, backlog §5: never silently skipped) instead of being
+    skipped by the read-error handler.
+    """
     tokens = [tok.lower() for tok in re.findall(r"\S+", query) if tok.strip()]
     if not tokens:
-        return []
+        return [], []
 
+    binary_rels: list[str] = []
     candidate_rels: list[str] = []
     candidate_rels.extend(
-        _walk_md_candidates(root_res / "knowledge", root_res, allow_readme_recipe=True)
+        _walk_md_candidates(
+            root_res / "knowledge", root_res, allow_readme_recipe=True, binary_rels=binary_rels
+        )
     )
     if (root_res / "tools" / "catalog.md").is_file():
         candidate_rels.append("tools/catalog.md")
@@ -176,15 +252,25 @@ def _collect_query_candidates(root_res: Path, query: str) -> list[tuple[str, str
         if (root_res / exp_rel).is_file():
             candidate_rels.append(exp_rel)
     candidate_rels.extend(
-        _walk_md_candidates(root_res / "workflows", root_res, allow_readme_recipe=False)
+        _walk_md_candidates(
+            root_res / "workflows", root_res, allow_readme_recipe=False, binary_rels=binary_rels
+        )
     )
 
     scored: list[tuple[int, int, str, str]] = []
     for rel in candidate_rels:
         path = root_res / rel
         try:
-            text = path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        except (OSError, UnicodeDecodeError):
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if _is_binary(data):
+            binary_rels.append(rel)
+            continue
+        try:
+            text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        except UnicodeDecodeError:
+            binary_rels.append(rel)
             continue
         low = text.lower()
         distinct_hits = sum(1 for tok in tokens if tok in low)
@@ -194,7 +280,7 @@ def _collect_query_candidates(root_res: Path, query: str) -> list[tuple[str, str
         scored.append((distinct_hits, total_hits, rel, text))
 
     scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    return [(rel, text) for _, _, rel, text in scored]
+    return [(rel, text) for _, _, rel, text in scored], binary_rels
 
 
 def export_context_pack(
@@ -226,12 +312,27 @@ def export_context_pack(
             if not src.is_file():
                 return {"status": "ERROR", "source": rel, "reason": f"source file not found: {rel}"}
             try:
-                text = src.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            except (OSError, UnicodeDecodeError) as exc:
+                data = src.read_bytes()
+            except OSError as exc:
                 return {"status": "ERROR", "source": rel, "reason": f"cannot read source: {exc}"}
+            if _is_binary(data):
+                return {"status": "REFUSED_BINARY", "source": rel, "reason": _BINARY_REASON}
+            try:
+                text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeDecodeError as exc:
+                return {"status": "ERROR", "source": rel, "reason": f"cannot decode source: {exc}"}
             pages.append((rel, text))
     elif query and query.strip():
-        pages = _collect_query_candidates(root_res, query)
+        pages, binary_rels = _collect_query_candidates(root_res, query)
+        if binary_rels:
+            # Fail closed before assembly: any binary among the candidates
+            # refuses the pack, named (Step 15, backlog §5).
+            return {
+                "status": "REFUSED_BINARY",
+                "source": binary_rels[0],
+                "binary_sources": binary_rels,
+                "reason": _BINARY_REASON,
+            }
     else:
         return {"status": "EMPTY", "sources": [], "content": ""}
 
@@ -270,7 +371,10 @@ def export_context_pack(
         return {
             "status": "REFUSED_RESIDUAL_LEAK",
             "findings": _serialize_findings(residual_blocks),
-            "reason": "residual BLOCK-level finding detected after redaction",
+            "reason": (
+                "residual BLOCK/REVIEW finding detected after redaction "
+                "(final export verification treats REVIEW as blocking)"
+            ),
         }
 
     if out_path is not None:
@@ -278,11 +382,32 @@ def export_context_pack(
 
     return {
         "status": "EXPORTED",
+        "review_status": "SANITIZED_PENDING_REVIEW",
+        "review_required": True,
+        "review_note": _REVIEW_NOTE,
         "sources": [rel for rel, _ in pages],
         "redactions": len(findings),
         "content": redacted,
         "out_path": str(out_path) if out_path is not None else None,
     }
+
+
+def _sanitize_report_path(raw: str) -> str:
+    """Absolute local paths never appear verbatim in export reports (backlog §5).
+
+    Report hygiene: the CLI report layer replaces absolute paths (which can
+    carry LOCAL_USER_PATH-class data) with a fixed placeholder. Workspace-
+    relative paths carry no local-environment information and stay as-is.
+    """
+    if raw and Path(raw).is_absolute():
+        return _REPORT_PATH_PLACEHOLDER
+    return raw
+
+
+def _scrub_root(message: str, root: Path) -> str:
+    return message.replace(str(root), _REPORT_PATH_PLACEHOLDER).replace(
+        root.as_posix(), _REPORT_PATH_PLACEHOLDER
+    )
 
 
 def _emit_error(message: str, *, as_json: bool, rc: int = 2) -> int:
@@ -324,7 +449,11 @@ def main(argv: list[str] | None = None) -> int:
 
     root = Path(args.root).resolve() if args.root else (find_attic_root() or Path.cwd().resolve())
     if not root.is_dir():
-        return _emit_error(f"root directory does not exist: {root}", as_json=args.json, rc=2)
+        return _emit_error(
+            f"root directory does not exist: {_sanitize_report_path(str(root))}",
+            as_json=args.json,
+            rc=2,
+        )
 
     out_path = Path(args.out) if args.out else None
 
@@ -349,7 +478,7 @@ def main(argv: list[str] | None = None) -> int:
                 out_path=out_path,
             )
     except (ValueError, OSError, UnicodeDecodeError) as exc:
-        return _emit_error(str(exc), as_json=args.json, rc=2)
+        return _emit_error(_scrub_root(str(exc), root), as_json=args.json, rc=2)
 
     status = str(result.get("status", "ERROR"))
     if status == "EXPORTED":
@@ -359,12 +488,22 @@ def main(argv: list[str] | None = None) -> int:
     else:
         rc = 2
 
+    # Report hygiene (backlog §5): the emitted report never carries raw absolute
+    # local paths; the library result keeps the caller-provided value untouched.
+    report = dict(result)
+    raw_out = report.get("out_path")
+    if isinstance(raw_out, str) and raw_out:
+        report["out_path"] = _sanitize_report_path(raw_out)
+
     if args.json:
-        print(json.dumps({**result, "rc": rc}, indent=2, ensure_ascii=False))
+        print(json.dumps({**report, "rc": rc}, indent=2, ensure_ascii=False))
     else:
         if rc == 0:
             if out_path is not None:
-                print(f"[EXPORT] status=EXPORTED out={out_path} redactions={result.get('redactions', 0)}")
+                print(
+                    f"[EXPORT] status=EXPORTED review_status={report.get('review_status')} "
+                    f"out={report.get('out_path')} redactions={report.get('redactions', 0)}"
+                )
             else:
                 print(str(result.get("content", "")))
         else:

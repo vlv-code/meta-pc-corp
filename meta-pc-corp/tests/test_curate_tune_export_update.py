@@ -911,6 +911,169 @@ class TestExportSanitized(unittest.TestCase):
         )
 
 
+class TestExportSanitizedHardening(unittest.TestCase):
+    """Step 15 (backlog §5): export hardening — explicit binary refusal,
+    REVIEW-escalated final verification, SANITIZED_PENDING_REVIEW marking,
+    and report path hygiene. Privacy-safe literals are runtime-constructed
+    (split concatenation) exactly like the module-level _corp_* helpers."""
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_export_binary_artifact_explicit_refusal(self) -> None:
+        from scripts.export_sanitized import export_artifact
+
+        blob = self.root / "knowledge" / "infrastructure" / "blob.md"
+        blob.write_bytes(b"\x00\x01\x02 binary blob \xff\xfe")
+        out_file = Path(self._tmp.name) / "should_not_exist.md"
+
+        res = export_artifact(self.root, "knowledge/infrastructure/blob.md", out_path=out_file)
+        self.assertEqual(res["status"], "REFUSED_BINARY")
+        self.assertIn("binary", str(res.get("reason", "")).lower())
+        self.assertEqual(res.get("source"), "knowledge/infrastructure/blob.md")
+        self.assertFalse(out_file.exists())
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "export_sanitized.py"),
+                "artifact",
+                "--root",
+                str(self.root),
+                "--path",
+                "knowledge/infrastructure/blob.md",
+                "--out",
+                str(out_file),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["status"], "REFUSED_BINARY")
+        self.assertIn("blob.md", json.dumps(data))
+        self.assertFalse(out_file.exists())
+
+    def test_export_pack_binary_refusal_files_and_query(self) -> None:
+        from scripts.export_sanitized import export_context_pack
+
+        (self.root / "knowledge" / "infrastructure" / "blob.md").write_bytes(b"\x00\x02 binary")
+        (self.root / "knowledge" / "conventions" / "bgp.md").write_text(
+            "# BGP\nPeer notes\n", encoding="utf-8"
+        )
+
+        res_files = export_context_pack(
+            self.root,
+            relpaths=["knowledge/conventions/bgp.md", "knowledge/infrastructure/blob.md"],
+        )
+        self.assertEqual(res_files["status"], "REFUSED_BINARY")
+        self.assertEqual(res_files.get("source"), "knowledge/infrastructure/blob.md")
+
+        res_query = export_context_pack(self.root, query="BGP peer")
+        self.assertEqual(res_query["status"], "REFUSED_BINARY")
+        self.assertIn("blob.md", json.dumps(res_query))
+
+    def test_export_success_marks_sanitized_pending_review(self) -> None:
+        from scripts.export_sanitized import export_artifact, export_context_pack
+
+        doc = self.root / "knowledge" / "conventions" / "notes.md"
+        doc.write_text(f"# Notes\nServer {_corp_ip(9)}\n", encoding="utf-8")
+
+        res = export_artifact(self.root, "knowledge/conventions/notes.md")
+        self.assertEqual(res["status"], "EXPORTED")
+        self.assertEqual(res["review_status"], "SANITIZED_PENDING_REVIEW")
+        self.assertTrue(res["review_required"])
+        self.assertIn("human review", str(res["review_note"]).lower())
+
+        pack = export_context_pack(self.root, relpaths=["knowledge/conventions/notes.md"])
+        self.assertEqual(pack["status"], "EXPORTED")
+        self.assertEqual(pack["review_status"], "SANITIZED_PENDING_REVIEW")
+
+    def test_export_report_sanitizes_local_paths(self) -> None:
+        script = REPO_ROOT / "scripts" / "export_sanitized.py"
+        doc = self.root / "knowledge" / "conventions" / "notes.md"
+        doc.write_text("# Clean note\n", encoding="utf-8")
+        out_file = Path(self._tmp.name) / "deep" / "out.md"
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "artifact",
+                "--root",
+                str(self.root),
+                "--path",
+                "knowledge/conventions/notes.md",
+                "--out",
+                str(out_file),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        stdout = proc.stdout
+        self.assertNotIn(Path(self._tmp.name).as_posix(), stdout)
+        self.assertNotIn(str(Path(self._tmp.name)), stdout)
+        data = json.loads(stdout)
+        self.assertEqual(data["status"], "EXPORTED")
+        self.assertEqual(data["review_status"], "SANITIZED_PENDING_REVIEW")
+
+        proc_txt = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "artifact",
+                "--root",
+                str(self.root),
+                "--path",
+                "knowledge/conventions/notes.md",
+                "--out",
+                str(out_file),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        self.assertEqual(proc_txt.returncode, 0)
+        self.assertNotIn(str(Path(self._tmp.name)), proc_txt.stdout)
+
+    def test_final_verification_escalates_review_residual(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        doc = self.root / "knowledge" / "conventions" / "notes.md"
+        doc.write_text("Clean text\n", encoding="utf-8")
+        residuals = {
+            "email_review": "Mail " + "probe" + "@acme-internal.org",
+            "session_review": "Token " + "sess_" + "ion_resid01",
+        }
+        for label, residual_text in residuals.items():
+            with self.subTest(category=label):
+                out_path = Path(self._tmp.name) / f"residual_{label}.md"
+                with mock.patch.object(
+                    exp_mod, "sanitize_or_refuse", return_value=(residual_text, [])
+                ):
+                    res = exp_mod.export_artifact(
+                        self.root, "knowledge/conventions/notes.md", out_path=out_path
+                    )
+                self.assertEqual(res["status"], "REFUSED_RESIDUAL_LEAK")
+                self.assertFalse(out_path.exists())
+
+
 class TestUpdateAttic(unittest.TestCase):
     def setUp(self) -> None:
         from scripts.init_attic import init_workspace

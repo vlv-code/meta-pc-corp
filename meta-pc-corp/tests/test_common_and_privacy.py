@@ -497,5 +497,144 @@ class TestCheckPrivacyCLI(unittest.TestCase):
         self.assertIn("PRIVACY-ERROR", proc.stderr)
 
 
+class TestExportVerificationGate(unittest.TestCase):
+    """Step 15 (backlog §5): the export-verification gate posture.
+
+    Final export verification must NOT honor PRIVACY-WAIVE markers and must
+    treat REVIEW categories (EMAIL, SESSION_ID, DOMAIN_ACCOUNT) as blocking —
+    the stricter posture for external transmission. Repo-internal audit
+    waiver behavior stays unchanged. ``--include-untracked`` complements
+    tracked audit mode with non-gitignored untracked files; walk mode ignores
+    .gitignore entirely (documented distinction).
+    """
+
+    REPO = Path(__file__).resolve().parents[1]
+
+    def _run_cli(self, *args: str) -> subprocess.CompletedProcess:
+        cmd = [sys.executable, str(self.REPO / "scripts" / "check_privacy.py"), *args]
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(self.REPO),
+        )
+
+    def test_export_verification_ignores_waiver_and_blocks_review_categories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ip = "192." + "168.55.66"
+            email = "probe" + "@acme-internal.org"
+            session = "sess_" + "ion_gate01"
+            dom_user = "CORP" + "\\" + "gateuser"
+            candidate = Path(tmp) / "export_candidate.md"
+            candidate.write_text(
+                f"Host {ip}  # PRIVACY-WAIVE: INTERNAL_IP\n"
+                f"Mail {email}  # PRIVACY-WAIVE: EMAIL\n"
+                f"Token {session}  # PRIVACY-WAIVE: SESSION_ID\n"
+                f"Owner {dom_user}  # PRIVACY-WAIVE: DOMAIN_ACCOUNT\n",
+                encoding="utf-8",
+            )
+
+            # Repo-internal audit posture: waivers honored (legacy behavior kept)
+            proc = self._run_cli(
+                "--profile", "portable-export", "--path", str(candidate), "--json"
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(len(payload["findings"]), 4)
+            self.assertTrue(all(f.get("waived") for f in payload["findings"]))
+
+            # Final export verification posture: waivers disabled, REVIEW blocking
+            proc_ev = self._run_cli(
+                "--profile",
+                "portable-export",
+                "--export-verification",
+                "--path",
+                str(candidate),
+                "--json",
+            )
+            self.assertEqual(proc_ev.returncode, 1)
+            payload_ev = json.loads(proc_ev.stdout)
+            self.assertEqual(payload_ev["status"], "BLOCK")
+            self.assertEqual(len(payload_ev["findings"]), 4)
+            for f in payload_ev["findings"]:
+                self.assertEqual(f["severity"], "BLOCK", f)
+                self.assertNotIn("waived", f)
+                self.assertNotEqual(f["action"], "WAIVED-INLINE")
+            cats = {f["category"] for f in payload_ev["findings"]}
+            self.assertEqual(
+                cats, {"INTERNAL_IP", "EMAIL", "SESSION_ID", "DOMAIN_ACCOUNT"}
+            )
+            self.assertTrue(payload_ev["export_verification"])
+
+    def test_include_untracked_covers_untracked_but_respects_gitignore(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(
+                ["git", "init"], cwd=str(root), check=True, capture_output=True
+            )
+            ip = "10." + "99.88.77"
+            (root / ".gitignore").write_text("ignored.md\n", encoding="utf-8")
+            (root / "tracked.md").write_text("Clean tracked note\n", encoding="utf-8")
+            (root / "notes.md").write_text(f"Untracked IP {ip}\n", encoding="utf-8")
+            (root / "ignored.md").write_text(f"Ignored IP {ip}\n", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", ".gitignore", "tracked.md"],
+                cwd=str(root),
+                check=True,
+                capture_output=True,
+            )
+
+            proc = self._run_cli(
+                "--profile", "portable-export", "--audit-tree", "--root", str(root), "--json"
+            )
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["audit_mode"], "tracked")
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(payload["scanned_files"], 2)
+
+            proc_u = self._run_cli(
+                "--profile",
+                "portable-export",
+                "--audit-tree",
+                "--include-untracked",
+                "--root",
+                str(root),
+                "--json",
+            )
+            self.assertEqual(proc_u.returncode, 1, proc_u.stderr)
+            payload_u = json.loads(proc_u.stdout)
+            self.assertEqual(payload_u["audit_mode"], "tracked+untracked")
+            self.assertEqual(payload_u["status"], "BLOCK")
+            finding_files = {f["file"] for f in payload_u["findings"]}
+            self.assertIn("notes.md", finding_files)
+            self.assertNotIn("ignored.md", finding_files)
+
+    def test_walk_mode_ignores_gitignore_include_untracked_noop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)  # NOT a git repo -> walk fallback
+            ip = "172." + "16.44.33"
+            (root / ".gitignore").write_text("ignored.md\n", encoding="utf-8")
+            (root / "notes.md").write_text(f"Walk IP {ip}\n", encoding="utf-8")
+            (root / "ignored.md").write_text(f"Ignored IP {ip}\n", encoding="utf-8")
+
+            proc = self._run_cli(
+                "--profile",
+                "portable-export",
+                "--audit-tree",
+                "--include-untracked",
+                "--root",
+                str(root),
+                "--json",
+            )
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["audit_mode"], "walk")
+            self.assertEqual(proc.returncode, 1)
+            finding_files = {f["file"] for f in payload["findings"]}
+            self.assertEqual(finding_files, {"notes.md", "ignored.md"})
+
+
 if __name__ == "__main__":
     unittest.main()

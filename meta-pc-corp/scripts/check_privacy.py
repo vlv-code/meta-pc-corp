@@ -1,5 +1,19 @@
 #!/usr/bin/env python3
-"""Dual-profile privacy checker CLI for meta-pc-corp."""
+"""Dual-profile privacy checker CLI for meta-pc-corp.
+
+Audit modes (Step 15, backlog §5 semantics):
+- ``--path``: explicit file/directory target (walks dirs, skips .git/workspace/.superpowers).
+- ``--audit-tree``: git-tracked files at a repo root; WALK fallback elsewhere
+  (walk ignores .gitignore entirely). ``--include-untracked`` extends tracked
+  mode with untracked files NOT covered by .gitignore
+  (``git ls-files --others --exclude-standard``) for pre-export/publish sweeps;
+  it is a documented no-op in walk mode (walk already covers those files).
+- ``--staged``: staged git content.
+
+``--export-verification`` is the FINAL EXPORT GATE posture: PRIVACY-WAIVE
+markers are ignored (waivers are for repo-internal audits only) and REVIEW
+findings are treated as BLOCK (stricter posture for external transmission).
+"""
 from __future__ import annotations
 
 import argparse
@@ -72,6 +86,21 @@ def _list_git_files(root: Path, staged: bool) -> list[str] | None:
     return [p.decode("utf-8", "replace") for p in out.split(b"\x00") if p]
 
 
+def _list_untracked_not_ignored(root: Path) -> list[str] | None:
+    """Untracked files NOT covered by .gitignore (``--exclude-standard``).
+
+    Complements tracked mode for pre-export/publish sweeps; distinct from walk
+    mode, which ignores .gitignore entirely. Returns None when git fails
+    (callers fail closed).
+    """
+    out = _git(
+        root, "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"
+    )
+    if out is None:
+        return None
+    return [p.decode("utf-8", "replace") for p in out.split(b"\x00") if p]
+
+
 def _walk_workspace(root: Path, skip_dirs: frozenset[str] = _WALK_SKIP_DIRS) -> list[str]:
     files: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -93,6 +122,8 @@ def _scan_targets(
     targets: list[tuple[str, bytes | None, str | None]],
     *,
     profile: str,
+    ignore_waivers: bool = False,
+    escalate_review: bool = False,
 ) -> dict[str, Any]:
     findings: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -109,19 +140,32 @@ def _scan_targets(
         text = data.decode("utf-8")
         lines = text.splitlines()
         for f in classify(text, profile=profile):
+            # Waiver demotion is a repo-internal audit feature; the export gate
+            # (--export-verification) disables it so markers never mask findings.
             waived_cats = (
-                set(_WAIVE_RE.findall(lines[f.line - 1]))
-                if 0 < f.line <= len(lines)
-                else set()
+                set()
+                if ignore_waivers
+                else (
+                    set(_WAIVE_RE.findall(lines[f.line - 1]))
+                    if 0 < f.line <= len(lines)
+                    else set()
+                )
             )
             waived = (f.category in waived_cats) and (f.category not in SECRET_CATEGORIES)
+            severity = "INFO" if waived else f.severity
+            action = "WAIVED-INLINE" if waived else f.action
+            if escalate_review and severity == "REVIEW":
+                # Final export verification (backlog §5): REVIEW is blocking for
+                # external transmission. With ignore_waivers set, no INFO can
+                # arise here, so no waived finding escapes the escalation.
+                severity = "BLOCK"
             entry: dict[str, Any] = {
                 "file": rel,
                 "line": f.line,
                 "column": f.column,
                 "category": f.category,
-                "severity": "INFO" if waived else f.severity,
-                "action": "WAIVED-INLINE" if waived else f.action,
+                "severity": severity,
+                "action": action,
                 "digest8": f.digest8,
             }
             if waived:
@@ -168,6 +212,24 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Scan staged git content (git show :<path>)",
     )
+    parser.add_argument(
+        "--export-verification",
+        action="store_true",
+        help=(
+            "Final export gate posture: ignore PRIVACY-WAIVE markers and treat "
+            "REVIEW findings as BLOCK (rc=1). Waivers are for repo-internal audits only."
+        ),
+    )
+    parser.add_argument(
+        "--include-untracked",
+        action="store_true",
+        help=(
+            "With --audit-tree in a git repo: also scan untracked files NOT covered "
+            "by .gitignore (git ls-files --others --exclude-standard) before "
+            "export/publish. Walk mode (non-git root) ignores .gitignore entirely "
+            "and already covers those files, so the flag is a documented no-op there."
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -183,8 +245,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     targets: list[tuple[str, bytes | None, str | None]] = []
+    audit_mode = "path"
 
     if args.staged:
+        audit_mode = "staged"
         if not _is_git_repo(root):
             sys.stderr.write(
                 "[PRIVACY-ERROR] --staged requires a git repository root\n"
@@ -204,8 +268,20 @@ def main(argv: list[str] | None = None) -> int:
             if files is None:
                 sys.stderr.write("[PRIVACY-ERROR] cannot list tracked git files\n")
                 return 2
+            audit_mode = "tracked"
+            if args.include_untracked:
+                untracked = _list_untracked_not_ignored(root)
+                if untracked is None:
+                    sys.stderr.write("[PRIVACY-ERROR] cannot list untracked git files\n")
+                    return 2
+                known = set(files)
+                files = files + [f for f in untracked if f not in known]
+                audit_mode = "tracked+untracked"
         else:
+            # Walk fallback: ignores .gitignore entirely; --include-untracked is a
+            # documented no-op here (walk already covers untracked files).
             files = _walk_workspace(root)
+            audit_mode = "walk"
         for rel in files:
             data, err = _read_file_bytes(root / rel)
             targets.append((rel, data, err))
@@ -231,7 +307,12 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"[PRIVACY-ERROR] unsupported path type: {args.path}\n")
             return 2
 
-    report = _scan_targets(targets, profile=args.profile)
+    report = _scan_targets(
+        targets,
+        profile=args.profile,
+        ignore_waivers=bool(args.export_verification),
+        escalate_review=bool(args.export_verification),
+    )
     findings = report["findings"]
     blocks = sum(1 for f in findings if f["severity"] == "BLOCK")
     reviews = sum(1 for f in findings if f["severity"] == "REVIEW")
@@ -248,6 +329,9 @@ def main(argv: list[str] | None = None) -> int:
                     "findings": findings,
                     "skipped": report["skipped"],
                     "counts": {"BLOCK": blocks, "REVIEW": reviews},
+                    "audit_mode": audit_mode,
+                    "export_verification": bool(args.export_verification),
+                    "include_untracked": bool(args.include_untracked),
                     "rc": rc,
                 },
                 indent=2,
