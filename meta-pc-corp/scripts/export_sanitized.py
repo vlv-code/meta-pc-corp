@@ -137,16 +137,28 @@ def export_artifact(
 
     # Explicit binary refusal (Step 15, backlog §5): binary content fails closed,
     # never silently skipped and never passed through.
+    # F2 (guardian h-fdefd3705ccc): OS exception text can embed absolute local
+    # paths, so library-level reasons are scrubbed through the same root
+    # scrubbing applied to emitted reports; the named relative source and
+    # rc != 0 semantics are preserved.
     try:
         raw_bytes = src_path.read_bytes()
     except OSError as exc:
-        return {"status": "ERROR", "source": rel, "reason": f"cannot read source: {exc}"}
+        return {
+            "status": "ERROR",
+            "source": rel,
+            "reason": _scrub_root(f"cannot read source: {exc}", root_res),
+        }
     if _is_binary(raw_bytes):
         return {"status": "REFUSED_BINARY", "source": rel, "reason": _BINARY_REASON}
     try:
         raw_text = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
-        return {"status": "ERROR", "source": rel, "reason": f"cannot decode source as UTF-8: {exc}"}
+        return {
+            "status": "ERROR",
+            "source": rel,
+            "reason": _scrub_root(f"cannot decode source as UTF-8: {exc}", root_res),
+        }
 
     try:
         redacted, findings = sanitize_or_refuse(raw_text, profile="portable-export")
@@ -311,16 +323,26 @@ def export_context_pack(
             src = root_res / rel
             if not src.is_file():
                 return {"status": "ERROR", "source": rel, "reason": f"source file not found: {rel}"}
+            # F2 (guardian h-fdefd3705ccc): scrub OS exception text through the
+            # same root scrubbing applied to emitted reports (see export_artifact).
             try:
                 data = src.read_bytes()
             except OSError as exc:
-                return {"status": "ERROR", "source": rel, "reason": f"cannot read source: {exc}"}
+                return {
+                    "status": "ERROR",
+                    "source": rel,
+                    "reason": _scrub_root(f"cannot read source: {exc}", root_res),
+                }
             if _is_binary(data):
                 return {"status": "REFUSED_BINARY", "source": rel, "reason": _BINARY_REASON}
             try:
                 text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             except UnicodeDecodeError as exc:
-                return {"status": "ERROR", "source": rel, "reason": f"cannot decode source: {exc}"}
+                return {
+                    "status": "ERROR",
+                    "source": rel,
+                    "reason": _scrub_root(f"cannot decode source: {exc}", root_res),
+                }
             pages.append((rel, text))
     elif query and query.strip():
         pages, binary_rels = _collect_query_candidates(root_res, query)
@@ -405,9 +427,23 @@ def _sanitize_report_path(raw: str) -> str:
 
 
 def _scrub_root(message: str, root: Path) -> str:
-    return message.replace(str(root), _REPORT_PATH_PLACEHOLDER).replace(
-        root.as_posix(), _REPORT_PATH_PLACEHOLDER
-    )
+    """Replace every spelling of ``root`` with the report path placeholder.
+
+    Windows quirk: ``str(OSError)`` renders the filename through ``repr`` and
+    doubles backslashes, so the plain ``str(root)`` form never matches inside
+    exception text; the escaped variant must be scrubbed too (F2).
+    """
+    root_res = Path(root)
+    variants = {
+        str(root_res),
+        root_res.as_posix(),
+        str(root_res).replace("\\", "\\\\"),
+        root_res.as_posix().replace("\\", "\\\\"),
+    }
+    for variant in variants:
+        if variant:
+            message = message.replace(variant, _REPORT_PATH_PLACEHOLDER)
+    return message
 
 
 def _emit_error(message: str, *, as_json: bool, rc: int = 2) -> int:

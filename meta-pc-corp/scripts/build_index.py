@@ -22,6 +22,7 @@ try:
         parse_frontmatter,
         today_iso,
     )
+    from scripts._toolcards import collect_tool_integrity
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
@@ -33,6 +34,7 @@ except ImportError:
         parse_frontmatter,
         today_iso,
     )
+    from scripts._toolcards import collect_tool_integrity
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _FENCE_CLOSE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
@@ -291,12 +293,15 @@ def collect_book_state(
     inbox_items = _collect_simple_list(root_res / "inbox", root_res)
     workflows = _collect_simple_list(root_res / "workflows", root_res, md_only=True)
     open_tasks, open_probes = _count_tasks_and_probes(root_res / "experience" / "tasks.md")
+    unverified_tools, invalid_tool_cards = collect_tool_integrity(root_res, verified_tools)
 
     return {
         "generated_date": today_date.isoformat(),
         "knowledge": knowledge,
         "stale_recipes": stale_recipes,
         "verified_tools": verified_tools,
+        "unverified_tools": unverified_tools,
+        "invalid_tool_cards": invalid_tool_cards,
         "draft_scripts": draft_scripts,
         "inbox_items": inbox_items,
         "workflows": workflows,
@@ -363,6 +368,20 @@ def render_index_markdown(state: dict[str, object]) -> str:
             path_part = f" (`{tool['path']}`)" if tool.get("path") else ""
             purpose_part = f" — {tool['purpose']}" if tool.get("purpose") else ""
             lines.append(f"- `{tool['name']}`{path_part}{purpose_part}{status}")
+
+    # Tool Integrity (backlog §6): rendered only when card state exists, so
+    # card-free workspaces keep byte-identical indexes.
+    unverified_tools = list(state.get("unverified_tools", []))  # type: ignore[arg-type]
+    invalid_tool_cards = list(state.get("invalid_tool_cards", []))  # type: ignore[arg-type]
+    if unverified_tools or invalid_tool_cards:
+        lines.extend(["", "## Tool Integrity", ""])
+        for item in unverified_tools:
+            lines.append(
+                f"- [unverified_modified] `{item['path']}` — card declares "
+                f"`{item['card_status']}`, on-disk sha256 diverges from the card baseline"
+            )
+        for item in invalid_tool_cards:
+            lines.append(f"- [invalid_card] `{item['card']}` — {item['error']}")
 
     for heading, items in (
         ("## Draft Scripts", draft_scripts),

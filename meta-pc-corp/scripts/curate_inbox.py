@@ -21,10 +21,12 @@ try:
         find_attic_root,
         normalize_relpath,
         parse_frontmatter,
+        today_iso,
         utc_now_iso,
         workspace_lock,
     )
     from scripts._privacy import Finding, PrivacyRefusal, classify, sanitize_or_refuse
+    from scripts._toolcards import canonical_sha256_text, card_rel_for
     from scripts.build_index import build_index, collect_book_state
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -35,10 +37,12 @@ except ImportError:
         find_attic_root,
         normalize_relpath,
         parse_frontmatter,
+        today_iso,
         utc_now_iso,
         workspace_lock,
     )
     from scripts._privacy import Finding, PrivacyRefusal, classify, sanitize_or_refuse
+    from scripts._toolcards import canonical_sha256_text, card_rel_for
     from scripts.build_index import build_index, collect_book_state
 
 _BINARY_SNIFF_BYTES = 8192
@@ -289,6 +293,10 @@ def scan_inbox_and_drafts(root: Path) -> dict[str, object]:
         "inbox": inbox_entries,
         "drafts": draft_entries,
         "stale_recipes": list(state.get("stale_recipes", [])),  # type: ignore[arg-type]
+        # Backlog §6: card-integrity surfacing on the curation read path
+        # (computed once by collect_book_state).
+        "unverified_tools": list(state.get("unverified_tools", [])),  # type: ignore[arg-type]
+        "invalid_tool_cards": list(state.get("invalid_tool_cards", [])),  # type: ignore[arg-type]
     }
 
 
@@ -420,10 +428,31 @@ def promote_draft(
     else:
         new_catalog = f"{_CANONICAL_CATALOG_HEADER}{row_str}\n"
 
-    # Post-normalization privacy check on formatted catalog row & document BEFORE any write
+    # Backlog §6: the promotion also stores the tool lifecycle card with the
+    # canonical sha256 baseline of the promoted bytes (schema + policy:
+    # scripts/_toolcards.py).
+    card_rel = card_rel_for(dest_rel)
+    card = {
+        "name": Path(clean_name).stem,
+        "version": "1.0.0",
+        "platform": "any",
+        "status": "verified",
+        "safety": safety.strip(),
+        "requires": [],
+        "tags": [],
+        "purpose": purpose.strip(),
+        "last_verified": today_iso(),
+        "successful_runs": 0,
+        "failed_runs": 0,
+        "sha256": canonical_sha256_text(new_text),
+    }
+    card_text = json.dumps(card, indent=2, ensure_ascii=False) + "\n"
+
+    # Post-normalization privacy check on formatted catalog row, card & document BEFORE any write
     try:
         sanitize_or_refuse(row_str, profile="corp-attic")
         sanitize_or_refuse(new_catalog, profile="corp-attic")
+        sanitize_or_refuse(card_text, profile="corp-attic")
     except PrivacyRefusal as exc:
         return {
             "status": "REFUSED_PRIVACY",
@@ -434,6 +463,7 @@ def promote_draft(
 
     atomic_write_text(dest_path, new_text)
     atomic_write_text(catalog_path, new_catalog)
+    atomic_write_text(root_res / card_rel, card_text)
     src_path.unlink()
 
     build_index(root_res, write=True)
@@ -444,6 +474,7 @@ def promote_draft(
             "source": src_rel,
             "destination": dest_rel,
             "catalog_updated": True,
+            "card": card_rel,
         },
     )
 
@@ -452,6 +483,7 @@ def promote_draft(
         "source": src_rel,
         "destination": dest_rel,
         "catalog_updated": True,
+        "card": card_rel,
         "report_path": report_rel,
     }
 

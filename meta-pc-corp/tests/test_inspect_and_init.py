@@ -785,5 +785,58 @@ class TestAccessProfilesInit(unittest.TestCase):
             )
 
 
+class TestInspectToolIntegrityMetrics(unittest.TestCase):
+    """Backlog item 6: inspect_attic metrics surface tool-card integrity state."""
+
+    def test_unverified_and_invalid_tool_card_counts_in_metrics(self):
+        import hashlib
+
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, schema_version=1, harnesses=["codex"])
+
+            # Catalog-verified tool whose card hash diverges from disk -> 1 unverified.
+            (root / "tools" / "scripts").mkdir(parents=True, exist_ok=True)
+            (root / "tools" / "scripts" / "list_depts.py").write_text(
+                '"""List zephyrshelf units."""\n', encoding="utf-8"
+            )
+            stale = hashlib.sha256(b"an older version\n").hexdigest()
+            (root / "tools" / "scripts" / "list_depts.meta.json").write_text(
+                json.dumps({"name": "list-depts", "status": "verified", "sha256": stale}) + "\n",
+                encoding="utf-8",
+            )
+            # A schema-malformed card on a second catalog tool -> 1 invalid.
+            (root / "tools" / "scripts" / "audit_net.py").write_text(
+                '"""Check quarknet routes."""\n', encoding="utf-8"
+            )
+            (root / "tools" / "scripts" / "audit_net.meta.json").write_text(
+                json.dumps({"name": "audit-net", "status": "banana"}) + "\n", encoding="utf-8"
+            )
+            (root / "tools" / "catalog.md").write_text(
+                "# Tools Catalog\n\n"
+                "| Name | Path | Purpose | Safety | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| list-depts | `tools/scripts/list_depts.py` | List zephyrshelf units | read-only | verified |\n"
+                "| audit-net | `tools/scripts/audit_net.py` | Check quarknet routes | read-only | verified |\n",
+                encoding="utf-8",
+            )
+
+            result = inspect_workspace(root, harness="codex")
+            self.assertEqual(result["state"], "HEALTHY_ACTIVE")
+            self.assertEqual(result["metrics"]["unverified_tools"], 1)
+            self.assertEqual(result["metrics"]["invalid_tool_cards"], 1)
+            # Integrity findings are surfaced honestly as issues, never crash.
+            self.assertTrue(
+                any("unverified_modified" in issue for issue in result["issues"]),
+                result["issues"],
+            )
+            self.assertTrue(
+                any("invalid tool card" in issue for issue in result["issues"]),
+                result["issues"],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

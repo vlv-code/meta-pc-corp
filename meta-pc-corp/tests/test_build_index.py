@@ -415,5 +415,130 @@ class TestBuildIndex(unittest.TestCase):
             self.assertEqual(rc_err, 2)
 
 
+def _canon_hash(data: bytes) -> str:
+    """Independent contract hash: canonical line endings (CRLF/CR -> LF), then SHA-256."""
+    import hashlib
+
+    normalized = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(normalized).hexdigest()
+
+
+class TestToolIntegritySurfacing(unittest.TestCase):
+    """Backlog item 6: build_index surfaces card integrity state.
+
+    ``collect_book_state`` gains ``unverified_tools`` (verified-status cards
+    whose on-disk canonical sha256 diverges) and ``invalid_tool_cards``
+    (schema-malformed cards, reported honestly, never trusted). The rendered
+    index grows a ``Tool Integrity`` section only when such state exists, so
+    card-free workspaces keep byte-identical indexes.
+    """
+
+    def _fixture(self, root: Path, *, card: dict | None = None) -> bytes:
+        body = b'"""list zephyrshelf units."""\nprint("zg")\n'
+        (root / "tools" / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "tools" / "scripts" / "list_depts.py").write_bytes(body)
+        (root / "tools" / "catalog.md").write_text(
+            "# Tools Catalog\n\n"
+            "| Name | Path | Purpose | Safety | Status |\n"
+            "|---|---|---|---|---|\n"
+            "| list-depts | `tools/scripts/list_depts.py` | List zephyrshelf units | read-only | verified |\n",
+            encoding="utf-8",
+        )
+        if card is not None:
+            (root / "tools" / "scripts" / "list_depts.meta.json").write_text(
+                json.dumps(card) + "\n", encoding="utf-8"
+            )
+        return body
+
+    def test_card_free_workspace_has_empty_integrity_state(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            state = collect_book_state(root, today=datetime.date(2026, 12, 17))
+            self.assertEqual(state["unverified_tools"], [])
+            self.assertEqual(state["invalid_tool_cards"], [])
+            self.assertEqual(len(state["verified_tools"]), 1)
+            self.assertEqual(
+                state["verified_tools"][0],
+                {
+                    "name": "list-depts",
+                    "path": "tools/scripts/list_depts.py",
+                    "purpose": "List zephyrshelf units",
+                    "status": "verified",
+                },
+            )
+
+    def test_stale_card_surfaces_unverified_modified_in_state_and_index(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = self._fixture(
+                root,
+                card={
+                    "name": "list-depts",
+                    "status": "verified",
+                    "sha256": _canon_hash(b"an older script version\n"),
+                },
+            )
+            state = build_index(root, write=True, today=datetime.date(2026, 12, 17))
+            self.assertEqual(state["verified_tools"][0]["status"], "verified")
+            self.assertEqual(
+                state["unverified_tools"],
+                [
+                    {
+                        "name": "list-depts",
+                        "path": "tools/scripts/list_depts.py",
+                        "card_status": "verified",
+                        "effective_status": "unverified_modified",
+                    }
+                ],
+            )
+            index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            self.assertIn("unverified_modified", index_md)
+            self.assertIn("tools/scripts/list_depts.py", index_md)
+            # Sanity: the fixture body hashes to something different.
+            self.assertNotEqual(_canon_hash(body), _canon_hash(b"an older script version\n"))
+
+    def test_matching_card_keeps_index_integrity_section_absent(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = self._fixture(root)
+            (root / "tools" / "scripts" / "list_depts.meta.json").write_text(
+                json.dumps(
+                    {"name": "list-depts", "status": "verified", "sha256": _canon_hash(body)}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            build_index(root, write=True, today=datetime.date(2026, 12, 17))
+            index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            self.assertNotIn("unverified_modified", index_md)
+            self.assertNotIn("Tool Integrity", index_md)
+
+    def test_invalid_card_is_reported_not_trusted(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(
+                root,
+                card={"name": "list-depts", "status": "verified", "sha256": "not-hex"},
+            )
+            state = collect_book_state(root, today=datetime.date(2026, 12, 17))
+            self.assertEqual(state["unverified_tools"], [])
+            self.assertEqual(len(state["invalid_tool_cards"]), 1)
+            self.assertEqual(
+                state["invalid_tool_cards"][0]["card"],
+                "tools/scripts/list_depts.meta.json",
+            )
+            self.assertTrue(state["invalid_tool_cards"][0]["error"])
+
+
 if __name__ == "__main__":
     unittest.main()

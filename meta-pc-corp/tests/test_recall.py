@@ -538,5 +538,206 @@ class TestCliConventions(unittest.TestCase):
             self.assertGreater(total, 0)
 
 
+def _canon_hash(data: bytes) -> str:
+    """Independent contract hash: canonical line endings (CRLF/CR -> LF), then SHA-256."""
+    import hashlib
+
+    normalized = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(normalized).hexdigest()
+
+
+class TestToolCardIntegrity(unittest.TestCase):
+    """Backlog item 6: lifecycle cards with SHA-256 integrity invalidation.
+
+    Contract: a card whose ``sha256`` diverges from the on-disk canonical
+    script hash downgrades a declared ``verified`` status to
+    ``unverified_modified`` in recall; ``deprecated`` is surfaced as-is;
+    schema-malformed cards fail closed (reported in ``skipped_files``,
+    never trusted, never crashing the recall).
+    """
+
+    def _tool_with_card(self, root: Path, *, script_bytes: bytes, card: dict):
+        script_rel = "tools/scripts/zg_tool.py"
+        (root / "tools" / "scripts").mkdir(parents=True, exist_ok=True)
+        (root / "tools" / "scripts" / "zg_tool.py").write_bytes(script_bytes)
+        (root / "tools" / "scripts" / "zg_tool.meta.json").write_text(
+            json.dumps(card) + "\n", encoding="utf-8"
+        )
+        return script_rel
+
+    def test_stale_sha256_downgrades_verified_to_unverified_modified(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = b'"""Zephyrwidget tool."""\nprint("zg")\n'
+            self._tool_with_card(
+                root,
+                script_bytes=body,
+                card={
+                    "name": "zg-tool",
+                    "status": "verified",
+                    "sha256": _canon_hash(b"an older version of the script\n"),
+                },
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["status"], "unverified_modified")
+
+    def test_matching_sha256_keeps_verified(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = b'"""Zephyrwidget tool."""\nprint("zg")\n'
+            self._tool_with_card(
+                root,
+                script_bytes=body,
+                card={"name": "zg-tool", "status": "verified", "sha256": _canon_hash(body)},
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["status"], "verified")
+
+    def test_sha256_is_crlf_lf_stable(self):
+        from scripts._toolcards import canonical_sha256
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lf = Path(tmp) / "lf.py"
+            crlf = Path(tmp) / "crlf.py"
+            lf.write_bytes(b"print('a')\nprint('b')\n")
+            crlf.write_bytes(b"print('a')\r\nprint('b')\r\n")
+            self.assertEqual(canonical_sha256(lf), canonical_sha256(crlf))
+            self.assertEqual(canonical_sha256(lf), _canon_hash(b"print('a')\nprint('b')\n"))
+
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = b'"""Zephyrwidget tool."""\r\nprint("zg")\r\n'
+            self._tool_with_card(
+                root,
+                script_bytes=body,
+                # Card hashed from the LF-normalized bytes of the same script.
+                card={
+                    "name": "zg-tool",
+                    "status": "verified",
+                    "sha256": _canon_hash(b'"""Zephyrwidget tool."""\nprint("zg")\n'),
+                },
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["status"], "verified")
+
+    def test_deprecated_status_is_surfaced_as_declared(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = b'"""Zephyrwidget tool."""\n'
+            self._tool_with_card(
+                root,
+                script_bytes=body,
+                card={"name": "zg-tool", "status": "deprecated", "sha256": _canon_hash(body)},
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["status"], "deprecated")
+
+    def test_card_overrides_stale_catalog_verified_status(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "tools" / "catalog.md",
+                "# Verified Tools Catalog\n\n"
+                "| Name | Path | Purpose | Safety | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| zg-tool | `tools/scripts/zg_tool.py` | Zephyrwidget stats | read-only | verified |\n",
+            )
+            body = b'"""Zephyrwidget tool."""\n'
+            self._tool_with_card(
+                root,
+                script_bytes=body,
+                card={
+                    "name": "zg-tool",
+                    "status": "verified",
+                    "sha256": _canon_hash(b"different bytes\n"),
+                },
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entries = [e for e in payload["sections"]["RELEVANT TOOLS"] if e["id"] == "zg-tool"]
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["status"], "unverified_modified")
+
+    def test_verified_card_without_script_on_disk_is_unverified_modified(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "tools" / "catalog.md",
+                "# Verified Tools Catalog\n\n"
+                "| Name | Path | Purpose | Safety | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| zg-tool | `tools/scripts/zg_tool.py` | Zephyrwidget stats | read-only | verified |\n",
+            )
+            (root / "tools" / "scripts").mkdir(parents=True, exist_ok=True)
+            (root / "tools" / "scripts" / "zg_tool.meta.json").write_text(
+                json.dumps({"name": "zg-tool", "status": "verified", "sha256": "ab" * 32}) + "\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entries = [e for e in payload["sections"]["RELEVANT TOOLS"] if e["id"] == "zg-tool"]
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["status"], "unverified_modified")
+
+    def test_schema_malformed_cards_fail_closed_into_skipped_files(self):
+        from scripts.recall import recall_workspace
+
+        cases = {
+            "bad_status_tool": {"name": "x", "status": "banana"},
+            "bad_hash_tool": {"name": "x", "status": "verified", "sha256": "XYZ"},
+            "missing_status_tool": {"name": "x", "version": "1.0.0"},
+            "not_object_tool": [1, 2, 3],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for stem, card in cases.items():
+                script = root / "tools" / "scripts" / f"{stem}.py"
+                script.parent.mkdir(parents=True, exist_ok=True)
+                script.write_text(f'"""Zephyrwidget fallback {stem}."""\n', encoding="utf-8")
+                card_file = root / "tools" / "scripts" / f"{stem}.meta.json"
+                if isinstance(card, list):
+                    card_file.write_text(json.dumps(card), encoding="utf-8")
+                else:
+                    card_file.write_text(json.dumps(card), encoding="utf-8")
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            self.assertEqual(payload["skipped_files"], sorted(
+                f"tools/scripts/{stem}.meta.json" for stem in cases
+            ))
+            entries = payload["sections"]["RELEVANT TOOLS"]
+            self.assertEqual(len(entries), len(cases))
+            for entry in entries:
+                # Fail closed: no card-declared status is ever trusted.
+                self.assertEqual(entry["status"], "unregistered")
+
+    def test_legacy_card_without_sha256_keeps_declared_status(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = b'"""Zephyrwidget legacy card."""\n'
+            self._tool_with_card(
+                root,
+                script_bytes=body,
+                card={"name": "zg-tool", "status": "verified", "purpose": "legacy no-hash card"},
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=10_000)
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["status"], "verified")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,6 +52,8 @@ def _empty_metrics() -> dict[str, object]:
         "knowledge_count": 0,
         "stale_recipes": [],
         "verified_tools": 0,
+        "unverified_tools": 0,
+        "invalid_tool_cards": 0,
         "draft_count": 0,
         "inbox_count": 0,
         "workflows_count": 0,
@@ -68,10 +70,23 @@ def _collect_metrics(target: Path, issues: list[str]) -> dict[str, object]:
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         issues.append(f"failed to collect book metrics: {exc}")
         return _empty_metrics()
+    unverified_tools = list(book.get("unverified_tools", []))  # type: ignore[arg-type]
+    invalid_tool_cards = list(book.get("invalid_tool_cards", []))  # type: ignore[arg-type]
+    # Backlog §6: card-integrity findings surface honestly as issues
+    # (informational; they never change the workspace state verdict).
+    for item in unverified_tools:
+        issues.append(
+            f"unverified_modified: {item['path']} "
+            f"(card declares {item['card_status']}, on-disk sha256 diverges)"
+        )
+    for item in invalid_tool_cards:
+        issues.append(f"invalid tool card: {item['card']}: {item['error']}")
     return {
         "knowledge_count": len(book.get("knowledge", [])),  # type: ignore[arg-type]
         "stale_recipes": list(book.get("stale_recipes", [])),  # type: ignore[arg-type]
         "verified_tools": len(book.get("verified_tools", [])),  # type: ignore[arg-type]
+        "unverified_tools": len(unverified_tools),
+        "invalid_tool_cards": len(invalid_tool_cards),
         "draft_count": len(book.get("draft_scripts", [])),  # type: ignore[arg-type]
         "inbox_count": len(book.get("inbox_items", [])),  # type: ignore[arg-type]
         "workflows_count": len(book.get("workflows", [])),  # type: ignore[arg-type]

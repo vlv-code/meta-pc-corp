@@ -13,6 +13,13 @@ characters (deterministic; no randomness, no clock). Stable experience IDs:
 an explicit ``SOL-/FAIL-/OBS-NNN`` token inside a table row wins; otherwise
 the row gets a positional ID derived from its order in the file.
 
+Tool cards (``*.meta.json``) are the authoritative lifecycle record for a
+tool (backlog §6): a valid card's effective status replaces the declared or
+catalog status, and a ``verified`` claim whose on-disk canonical sha256
+diverges from the card baseline is downgraded to ``unverified_modified``.
+Schema-malformed cards fail closed into ``skipped_files`` — never trusted,
+never crashing the recall (see ``scripts/_toolcards.py`` for the schema).
+
 The ``--budget`` unit is CHARACTERS: the maximum total length of recalled
 entry snippets summed across all sections (structural headers, entry
 metadata, and paths do not count against it). Entries are packed greedily
@@ -30,6 +37,7 @@ from typing import Any
 
 try:
     from scripts._common import find_attic_root, parse_frontmatter
+    from scripts._toolcards import effective_status, load_valid_card
     from scripts.build_index import (
         _SEP_CELL_RE,
         _collect_verified_tools,
@@ -41,6 +49,7 @@ try:
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import find_attic_root, parse_frontmatter
+    from scripts._toolcards import effective_status, load_valid_card
     from scripts.build_index import (
         _SEP_CELL_RE,
         _collect_verified_tools,
@@ -136,13 +145,16 @@ def _apply_card(
         cand["match_body"] = (
             f"{cand['match_body']}\n{card_body}" if cand["match_body"] else card_body
         )
+    if card_status:
+        # Integrity-relevant (backlog §6): a valid card's effective status
+        # always replaces the declared or catalog status, including the
+        # ``unverified_modified`` downgrade of a diverged ``verified`` claim.
+        cand["status"] = card_status
     if cand["prio"] < 2:
         if card_name:
             cand["id"] = card_name
         if card_purpose:
             cand["title"] = card_purpose
-        if card_status:
-            cand["status"] = card_status
         cand["match_title"] = cand["title"]
         cand["prio"] = 2
 
@@ -185,17 +197,15 @@ def _collect_tool_candidates(root: Path, skipped: list[str]) -> list[dict[str, A
                 continue
             if name.endswith(".meta.json"):
                 stem = name[: -len(".meta.json")]
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                # Fail closed (backlog §6): unreadable, invalid-JSON,
+                # non-object, or schema-malformed cards are reported in
+                # ``skipped_files`` and never trusted.
+                data, _card_error = load_valid_card(path)
+                if data is None:
                     skipped.append(rel)
                     cards[(tool_dir, stem)] = None
                     continue
-                if isinstance(data, dict):
-                    cards[(tool_dir, stem)] = data
-                else:
-                    skipped.append(rel)
-                    cards[(tool_dir, stem)] = None
+                cards[(tool_dir, stem)] = data
                 continue
             try:
                 text = path.read_text(encoding="utf-8")
@@ -239,7 +249,10 @@ def _collect_tool_candidates(root: Path, skipped: list[str]) -> list[dict[str, A
             continue  # dangling card without a script file: not a recallable tool
         card_name = str(card.get("name") or "").strip()
         card_purpose = str(card.get("purpose") or "").strip()
-        card_status = str(card.get("status") or "").strip()
+        # Effective status (backlog §6): a ``verified`` claim whose on-disk
+        # canonical sha256 diverges from the card baseline (or whose script
+        # is missing) is downgraded to ``unverified_modified``.
+        card_status = effective_status(card, root / target["path"])
         raw_tags = card.get("tags")
         tags_text = (
             " ".join(str(t).strip() for t in raw_tags if str(t).strip())

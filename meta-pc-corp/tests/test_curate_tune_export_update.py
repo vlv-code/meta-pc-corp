@@ -1325,5 +1325,201 @@ class TestUpdateAttic(unittest.TestCase):
         )
 
 
+def _canon_hash(data: bytes) -> str:
+    """Independent contract hash: canonical line endings (CRLF/CR -> LF), then SHA-256."""
+    import hashlib
+
+    normalized = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(normalized).hexdigest()
+
+
+class TestPromoteToolCard(unittest.TestCase):
+    """Backlog item 6: promote stores the tool card; scan surfaces integrity state."""
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _promote_clean(self, name: str = "check_host.py") -> dict:
+        from scripts.curate_inbox import promote_draft
+
+        draft = self.root / "tools" / "drafts" / "clean_src.py"
+        draft.write_text(
+            "# status: draft\n# purpose: Inspect host health\nprint('host check')\n",
+            encoding="utf-8",
+        )
+        return promote_draft(
+            self.root,
+            "tools/drafts/clean_src.py",
+            target_name=name,
+            purpose="Inspect host health",
+            safety="read-only",
+        )
+
+    def test_promote_writes_full_schema_card_with_matching_sha256(self) -> None:
+        import re
+
+        res = self._promote_clean()
+        self.assertEqual(res["status"], "PROMOTED")
+        self.assertEqual(res.get("card"), "tools/scripts/check_host.meta.json")
+
+        card_file = self.root / "tools" / "scripts" / "check_host.meta.json"
+        self.assertTrue(card_file.is_file())
+        card = json.loads(card_file.read_text(encoding="utf-8"))
+
+        # Full backlog §6 schema present with honest types.
+        for field in (
+            "name",
+            "version",
+            "platform",
+            "status",
+            "safety",
+            "requires",
+            "tags",
+            "last_verified",
+            "successful_runs",
+            "failed_runs",
+            "sha256",
+        ):
+            self.assertIn(field, card, f"card missing field: {field}")
+        self.assertEqual(card["name"], "check_host")
+        self.assertEqual(card["status"], "verified")
+        self.assertEqual(card["safety"], "read-only")
+        self.assertEqual(card["requires"], [])
+        self.assertEqual(card["tags"], [])
+        self.assertEqual(card["successful_runs"], 0)
+        self.assertEqual(card["failed_runs"], 0)
+        self.assertRegex(card["last_verified"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertIsInstance(card["version"], str)
+        self.assertIsInstance(card["platform"], str)
+
+        # Card hash matches the promoted script (canonical bytes).
+        dest = self.root / "tools" / "scripts" / "check_host.py"
+        self.assertEqual(card["sha256"], _canon_hash(dest.read_bytes()))
+
+    def test_scan_surfaces_unverified_after_post_promote_modification(self) -> None:
+        from scripts.curate_inbox import scan_inbox_and_drafts
+
+        res = self._promote_clean()
+        self.assertEqual(res["status"], "PROMOTED")
+
+        clean_scan = scan_inbox_and_drafts(self.root)
+        self.assertEqual(clean_scan["unverified_tools"], [])
+        self.assertEqual(clean_scan["invalid_tool_cards"], [])
+
+        # Modify the promoted script behind the card's back -> invalidation.
+        dest = self.root / "tools" / "scripts" / "check_host.py"
+        dest.write_text(dest.read_text(encoding="utf-8") + "\nprint('mutated')\n", encoding="utf-8")
+
+        dirty_scan = scan_inbox_and_drafts(self.root)
+        self.assertEqual(
+            [item["path"] for item in dirty_scan["unverified_tools"]],
+            ["tools/scripts/check_host.py"],
+        )
+        self.assertEqual(
+            dirty_scan["unverified_tools"][0]["effective_status"], "unverified_modified"
+        )
+        self.assertEqual(dirty_scan["invalid_tool_cards"], [])
+
+
+class TestExportOSErrorScrubbing(unittest.TestCase):
+    """F2 micro-fix: library error reasons must never carry raw local roots.
+
+    OS exception text embedded in ``reason`` (read/decode failures) can carry
+    absolute local paths; emitted reports scrub them through the same
+    root-scrubbing applied elsewhere, preserving the named relative source
+    and rc != 0 semantics.
+    """
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _doc(self) -> Path:
+        doc = self.root / "knowledge" / "conventions" / "notes.md"
+        doc.write_text("Clean text\n", encoding="utf-8")
+        return doc
+
+    def test_oserror_read_reason_scrubbed_in_library_and_cli(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        doc = self._doc()
+        raw_root = str(self.root.resolve())
+        abs_doc = str(doc.resolve())
+
+        with mock.patch.object(
+            Path, "read_bytes", side_effect=OSError(13, "Permission denied", abs_doc)
+        ):
+            res_art = exp_mod.export_artifact(self.root, "knowledge/conventions/notes.md")
+            res_pack = exp_mod.export_context_pack(
+                self.root, relpaths=["knowledge/conventions/notes.md"]
+            )
+
+        for res in (res_art, res_pack):
+            self.assertEqual(res["status"], "ERROR")
+            self.assertEqual(res["source"], "knowledge/conventions/notes.md")
+            self.assertIn("cannot read source", res["reason"])
+            self.assertNotIn(raw_root, res["reason"])
+            self.assertNotIn(raw_root.replace("\\", "/"), res["reason"])
+            self.assertIn("<SANITIZED_PATH>", res["reason"])
+
+        # CLI keeps rc != 0 and the scrubbed reason in the emitted report.
+        buf = io.StringIO()
+        with mock.patch.object(
+            Path, "read_bytes", side_effect=OSError(13, "Permission denied", abs_doc)
+        ), redirect_stdout(buf):
+            rc = exp_mod.main(
+                [
+                    "artifact",
+                    "--root",
+                    str(self.root),
+                    "--path",
+                    "knowledge/conventions/notes.md",
+                    "--json",
+                ]
+            )
+        self.assertEqual(rc, 2)
+        self.assertNotIn(raw_root, buf.getvalue())
+        self.assertIn("cannot read source", buf.getvalue())
+
+    def test_decode_error_reasons_stay_scrubbed_and_named(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        doc = self._doc()
+        raw_root = str(self.root.resolve())
+
+        # The decode branch is defense-in-depth behind the binary sniff:
+        # neutralize the sniff so invalid UTF-8 reaches the decode handler.
+        with mock.patch.object(exp_mod, "_is_binary", return_value=False), mock.patch.object(
+            Path, "read_bytes", return_value=b"\xff\xfe bad bytes"
+        ):
+            res_art = exp_mod.export_artifact(self.root, "knowledge/conventions/notes.md")
+            res_pack = exp_mod.export_context_pack(
+                self.root, relpaths=["knowledge/conventions/notes.md"]
+            )
+
+        self.assertEqual(res_art["status"], "ERROR")
+        self.assertEqual(res_art["source"], "knowledge/conventions/notes.md")
+        self.assertIn("cannot decode source as UTF-8", res_art["reason"])
+        self.assertNotIn(raw_root, res_art["reason"])
+
+        self.assertEqual(res_pack["status"], "ERROR")
+        self.assertEqual(res_pack["source"], "knowledge/conventions/notes.md")
+        self.assertIn("cannot decode source", res_pack["reason"])
+        self.assertNotIn(raw_root, res_pack["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
