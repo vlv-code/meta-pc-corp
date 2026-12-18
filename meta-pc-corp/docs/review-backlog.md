@@ -49,6 +49,7 @@ Verified via official docs (Codex hooks, Gemini CLI hooks reference, GitHub Copi
 - Record `IN_PROGRESS` → `APPLIED` / `ROLLED_BACK` state transitions in the snapshot manifest to support recovery after crash/abrupt termination.
 
 ## 8. Cross-Agent End-to-End Acceptance Test (Agent A → Agent B) — Priority: P1
+> Status 2026-12-18: delivered ADDITIVELY per operator ruling (escalation `h-06ff1f97054a` → adjudication `h-777dd8c090fb`): the 10-step scenario lives in `tests/test_acceptance_e2e.py`; the `test_integrity.py` lifecycle e2e is retained untouched as the plumbing-mechanics pin; "replace" satisfied in substance.
 - Replace minimal lifecycle smoke test with a full 10-step acceptance scenario:
   1. Agent A (`claude-code`) initializes attic, solves inventory task, leaves script + `source-recipe` + `observations.md`/`failures.md` entry, promotes/tests tool, exits.
   2. Agent B (`codex`) starts with empty context, receives a differently worded task, discovers the tool + recipe + pitfall via `recall.py`, reuses them, and records the new outcome.
