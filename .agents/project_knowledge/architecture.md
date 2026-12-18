@@ -4,7 +4,7 @@
 
 ## 1. Component Map
 
-### 1.1 Wrapper layer (repository root — meta-project, engine-managed deployment 1.0.1 @ `f327e9f`)
+### 1.1 Wrapper layer (repository root — meta-project, engine-managed deployment 1.0.2 @ `64686e1`)
 
 | Component | Location | Role | Depends on |
 | :--- | :--- | :--- | :--- |
@@ -13,9 +13,9 @@
 | Wrapper skills | `skills/` (12) | Framework procedures: init/manage/decommission/ground/scan/tune/update/record-observation/sync-architecture/triage-incident/relay-handoff/relaunch-team | `scripts/` runtime |
 | Wrapper templates | `templates/` (15) | Canonical passport template, project_knowledge/team templates, release manifest, report schemas | — |
 | Workspace registry | `.agents/meta-project.json` | schema 1.1.0: scenario, installations (`zc-main`/`zcode`, active), roles (quad, active) | — |
-| Framework lock | `.agents/framework-lock.json` (gitignored) | engine pin state: v1.0.1 @ `f327e9f`, 65/69 components recorded, `source.repository` sanitized to `<LOCAL_SOURCE>` placeholder; 4 manual-domain components unrecorded (weak_spots §1) | `scripts/update_meta_project.py` |
+| Framework lock | `.agents/framework-lock.json` (gitignored) | engine pin state: v1.0.2 @ `64686e1`, 66/69 components recorded, `source.repository` sanitized to `<LOCAL_SOURCE>` placeholder; 3 protected manual-domain components unrecorded (weak_spots §1) | `scripts/update_meta_project.py` |
 | Meta-knowledge slices | `.agents/project_knowledge/` | `architecture.md`, `boundaries.md`, `observations.md`, `tasks.md`, `weak_spots.md` (+ `archive/`) — govern the WHOLE tree (wrapper + product) | `scripts/` runtime |
-| Shell skills | `.agents/skills/` | Workspace skill copies (engine runtime layout): 12 SKILL.md + init/manage resources + the 3 original shell skills; canonical-placement decision pending — split-brain vs root `skills/` (weak_spots §1) | `scripts/` runtime |
+| Shell skills | `.agents/skills/` | Workspace skill copies (engine runtime layout): 12 SKILL.md + init/manage resources + relay-handoff references (migrated from root `skills/` by the v1.0.2 engine `migrate` op) + the 3 original shell skills; canonical-placement decision pending — split-brain persists for init/manage/update references (weak_spots §1) | `scripts/` runtime |
 | Audit reports | `.agents/reports/` | init / manage / tune / update JSON reports for installation `zc-main` | `_report_models`, `_report_intake` |
 | Marketplace manifests | `.claude-plugin/`, `.cursor-plugin/` (root) | Repository marketplace identity; plugin `source: "./meta-pc-corp"` forwards installs to the product subproject | product subproject |
 
@@ -34,10 +34,10 @@
 
 ## 2. Stack and Invariants
 - **Stack:** Python 3.10+ stdlib only in both layers (`pathlib`, `re`, `json`, `ast`, `hashlib`, `unittest`, `argparse`); Markdown; JSON manifests; Git.
-- **State + Single Source of Truth:** workspace truth = `.agents/meta-project.json` (registry); product design truth = `meta-pc-corp/docs/superpowers/specs/2026-12-17-meta-pc-corp-design.md` + `meta-pc-corp/tests/test_integrity.py` contracts; wrapper layer truth = engine-managed pinned upstream (framework_version 1.0.1, lock `.agents/framework-lock.json`, release manifest at `templates/release_manifest.json`).
+- **State + Single Source of Truth:** workspace truth = `.agents/meta-project.json` (registry); product design truth = `meta-pc-corp/docs/superpowers/specs/2026-12-17-meta-pc-corp-design.md` + `meta-pc-corp/tests/test_integrity.py` contracts; wrapper layer truth = engine-managed pinned upstream (framework_version 1.0.2, lock `.agents/framework-lock.json`, release manifest at `templates/release_manifest.json`).
 - **Cross-border contracts:** hook stdout = exactly one JSON object (diagnostics to stderr); product privacy profiles `corp-attic` / `portable-export` (findings never echo raw secret values); product CLI exit codes `0` ok / `1` finding / `2` usage-or-fail-closed; product manifests schema-validated by the product integrity suite; root marketplace manifests forward plugin source to `./meta-pc-corp`.
 - **Layer invariant (coexistence):** wrapper tooling runs from the repository root (`scripts/...` — namespace packaging, no `__init__.py`); product tooling runs from `meta-pc-corp/` (regular package). The two trees never cross-import. The dispatcher's `_find_repo_root` upward search always resolves to the repository root (the product tree carries no separate `.agents/`), so wrapper hooks govern product files too, through this workspace's `boundaries.md`.
-- **Structural shadowing resolution:** the historical import-shadowing defect (regular `scripts/` package beating the framework's namespace portions, see `observations.md`) cannot trigger from this layout (the only regular product package is never on the dispatcher's sys.path; repo_root = repository root), and upstream v1.0.1 additionally fixed the framework side (bare-import-first fallbacks + Wave R robust loader). The plugin-cache hotfix is retired; `hooks/dispatch.py` is pristine v1.0.1 and lock-recorded.
+- **Structural shadowing resolution:** the historical import-shadowing defect (regular `scripts/` package beating the framework's namespace portions, see `observations.md`) cannot trigger from this layout (the only regular product package is never on the dispatcher's sys.path; repo_root = repository root), and upstream v1.0.1 additionally fixed the framework side (bare-import-first fallbacks + Wave R robust loader). The plugin-cache hotfix is retired; `hooks/dispatch.py` is pristine v1.0.2 and lock-recorded.
 
 *(Section 3 "End-to-End Data Flows" omitted per its conditional rule: single-layer CLI/framework project.)*
 

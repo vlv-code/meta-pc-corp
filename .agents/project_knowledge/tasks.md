@@ -41,10 +41,12 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 9 (product P0 §3): cross-process `attic_lock()` in product `_common.py` + concurrent-writers stress test
 - [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 10: verify live harness distribution — root marketplace forward (`claude plugin marketplace add .`) and subdirectory installs for Antigravity/Gemini
 
+- [x] [meta-pc-corp::zcode::zc-main::agent-quality-guardian @ 2026-12-18 21:04] update-meta-project wave 2 (user-direct, full package decision "1"): wrapper v1.0.1 → v1.0.2 — retired the inert `_report_models.py` inline waiver (user-confirmed; file restored byte-identical to upstream and adopted into the lock), applied the 14-component scope via engine companion closure (6 updates + 3 relay-handoff reference migrations + 1 adopt; report `apply-20261218T135811Z-471d1bf5`), lock 66/69 @ `64686e1`, team-prompt resync (4 files, 0 drift), verification battery all green (10/10 @ 149.42s; product gate CLEAN 76; tracked sweep CLEAN 197/1 waived-INFO; boundary 100% @ 206); manual domain now = 3 protected components; session-reload note issued
+
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] **Assignment 1:** Product v1.1 hardening wave per meta-pc-corp/docs/review-backlog.md - full backlog mapped and routed (P0 s1-s5, P1 s6-s8)
   - plan: meta-pc-corp/docs/review-backlog.md
   - mode: route
-  - status: open — 6 of 11 tasks closed
+  - status: open — 7 of 12 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 11: product P0-1 recall.py deterministic recall + AGENTS.md working loop (execution tracking for Step 7)
   - goal: Backlog item 1: zero-dependency recall.py --query --budget --json, structured sections, stable IDs, working-loop template update
   - decided: n/a
@@ -69,12 +71,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: n/a
   - open: n/a
   - next: queued after P0 code items; distribution verification route (intake-dispatcher + github-steward)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 15: product P0-5 privacy engine and export-sanitized hardening (previously unmapped in tasks.md)
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 15: product P0-5 privacy engine and export-sanitized hardening (previously unmapped in tasks.md)
   - goal: Backlog item 5: ignore_waivers on final export verification, --include-untracked audit-tree mode, binary refusal, SANITIZED_PENDING_REVIEW status
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: queued behind P0 items 1-3; dispatcher routes packet (intake-dispatcher)
+  - decided: release h-6436a0d5b2ce (12:51Z, TDD RED-first, baseline 06f7889); dev-lead completed pre-relaunch, result h-cac71348dd2b (13:00Z); verification hop interrupted by team relaunch (manage-20261218T142253Z), re-routed post-relaunch
+  - done: code in tree (4 product files +556/-31 vs 06f7889; markers verified on disk: --export-verification/ignore_waivers, --include-untracked, REFUSED_BINARY x3 paths, SANITIZED_PENDING_REVIEW); claimed gates battery 10/10 @146.25s, product CLEAN rc=0 76, tracked CLEAN rc=0 200/1 waived-INFO; disclosure: _privacy.py untouched
+  - open: guardian independent verification h-81b245924c9d (delivered to the fresh guardian chat recorded in the manage launch section, 14:57Z)
+  - next: await guardian verdict; on PASS route commit hop (C9) to github-steward, then close Step 15 and unblock Step 14 (intake-dispatcher)
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 16: product P1-6 script lifecycle cards with SHA-256 integrity
   - goal: Backlog item 6: extended lifecycle statuses, tools/scripts meta.json cards, unverified_modified invalidation surfaced in index/inspect/curate/recall
   - decided: n/a
@@ -111,6 +113,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: n/a
   - open: n/a
   - next: queued after Step 12 result; dispatcher routes packet (intake-dispatcher)
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 22:03] Step 22: C9 commit hop - un-mix contaminated tree, logical split plan, execute commits (operator word 2026-12-18); Step 14 reduced route rides the same steward hop
+  - goal: Clean the mixed uncommitted tree (Step 15 product + wrapper wave-2 v1.0.2 + knowledge + reports): keep session-id-bearing untracked manage reports out of the commit set, plan the logical commit split, execute commits on the operator word; then Step 14 reduced verification (honest PENDING Live cells, locally possible checks only)
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: route consolidated steward packet, await verdict (intake-dispatcher)
 
 ---
 
