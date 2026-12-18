@@ -48,7 +48,7 @@
 | `init-attic` | Workspace survey (`inspect_attic.py`), non-destructive scaffolding, host probe | Overwrite existing pages or force-init `FOREIGN_WORKSPACE` without confirmation |
 | `scan-attic` | Read-only integrity, boundary coverage, privacy, `[STALE]` audit, index rebuild | Mutate policies or re-initialize |
 | `curate-attic` | `inbox/` & `tools/drafts/` triage, `read_only: true` recipe refresh, compaction, archival | Edit Red-Zone policies (`AGENTS.md`, `policies/**`) or silently promote drafts |
-| `tune-attic` | Friction analysis (`analyze`), staged Red-Zone plan + single-command `apply` / `restore` | Run `apply` in unprompted/background passes or delete corporate knowledge |
+| `tune-attic` | Friction analysis (`analyze`), staged Red-Zone plan + single-command `apply` / `restore` under operator-binding controls: `--confirm-sha256` plan binding (raw plan bytes), per-target `base_sha256` TOCTOU preflight (whole-plan atomic refusal), Red-policy gate with logged `ATTIC_ALLOW_RED_ZONE=1` override, `IN_PROGRESS`/`APPLIED`/`ROLLED_BACK` manifest state machine with `restore` recovery | Run `apply` in unprompted/background passes or delete corporate knowledge |
 | `harvest-artifact` | Harden drafts, privacy scan, operator-confirmed `promote`, capture `workflows/` | Skip privacy checks or promote executable scripts without confirmation |
 | `export-sanitized` | Single-artifact and `context-pack` export under `portable-export` with verification | Export raw secrets or bypass post-redaction verification |
 | `ground-attic` | Context recovery from `AGENTS.md`, `.attic/index.md`, `inspect_attic.py`, `check-tasks` | Alter policies to silence discrepancies |

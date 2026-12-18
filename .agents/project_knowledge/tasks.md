@@ -46,7 +46,7 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] **Assignment 1:** Product v1.1 hardening wave per meta-pc-corp/docs/review-backlog.md - full backlog mapped and routed (P0 s1-s5, P1 s6-s8)
   - plan: meta-pc-corp/docs/review-backlog.md
   - mode: route
-  - status: open — 11 of 14 tasks closed
+  - status: open — 14 of 16 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 11: product P0-1 recall.py deterministic recall + AGENTS.md working loop (execution tracking for Step 7)
   - goal: Backlog item 1: zero-dependency recall.py --query --budget --json, structured sections, stable IDs, working-loop template update
   - decided: n/a
@@ -83,18 +83,18 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: dev-lead execution complete (Step 23 [x], result h-98a559d59685): GREEN - battery 10/10 @109.58s, product CLEAN 77, tracked CLEAN 200/0/0/1, 17 additions-only tests, new module _toolcards.py (untracked); F2 root cause found (Windows OSError repr double-backslash escaping) - _scrub_root strengthened for all callers, [runtime] observation recorded
   - open: guardian independent verification h-0dd98e3268b6 (delivered post-result, start_now); C10 surface note - _toolcards.py must be staged explicitly, suggested split product + team-state
   - next: await guardian verdict; on PASS - architecture.md sync (_toolcards line, DoD Step A), close Step 16, propose C10 commit hop to operator (word required) (intake-dispatcher)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 17: product P1-7 tune_attic apply tighter controls
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 17: product P1-7 tune_attic apply tighter controls
   - goal: Backlog item 7: --confirm-sha256 binding, per-target base_sha256 TOCTOU guard, Red-deny refusal without override, IN_PROGRESS/APPLIED/ROLLED_BACK manifest transitions
-  - decided: operator-approved sequential routing (2026-12-18): Step 17 release routes after the C10 commit hop closes (settled tree = clean baseline for dev-lead)
-  - done: n/a
-  - open: C10 in flight (Step 24, steward)
-  - next: on C10 verdict + Step 24 close - compose and route Step 17 release packet on the new HEAD (intake-dispatcher)
+  - decided: operator-approved sequential routing (2026-12-18): Step 17 release routes after the C10 commit hop closes (settled tree = clean baseline for dev-lead); C10 closed (HEAD 5366a4d), release routed on that HEAD
+  - done: dev-lead execution complete (Step 25 [x], result h-766dd0f0e4d0): GREEN - battery 10/10 @84.34s (test_integrity green UNEDITED, zero Red-zone contact), product CLEAN 77, tracked CLEAN 201/0/0/1, RED 14/15 first-run, zero existing-test edits; design: CLI-required --confirm-sha256 (raw plan bytes), canonical base_sha256 TOCTOU preflight (whole-plan atomic refusal), red-policy gate with logged ATTIC_ALLOW_RED_ZONE=1 override, IN_PROGRESS/APPLIED/ROLLED_BACK manifest state machine (honest refusal + restore recovery, no idempotent resume); adjudication candidate flagged: confirm enforced on CLI surface only - library-level would need sanctioned test_integrity e2e revision
+  - open: guardian verification h-5fdfc1e8fc1b (delivered post-result); adjudication provisional (dispatcher): accept CLI-surface enforcement as faithful to backlog literal - library-level = optional operator upgrade, pending guardian recommendation
+  - next: await guardian verdict; on PASS - architecture.md Step A sync, close Step 17, surface adjudication + C11 proposal to operator (intake-dispatcher)
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 18: product P1-8 cross-agent E2E acceptance test
   - goal: Backlog item 8: 10-step Agent A to Agent B discovery/reuse scenario replacing lifecycle smoke test
-  - decided: n/a
+  - decided: operator-approved sequential routing (2026-12-18, «C11 сейчас → Step 18»): Step 18 release routes on the new HEAD after the C11 commit hop closes; P1 items 6-7 closed (Steps 16/17 PASS)
   - done: n/a
-  - open: n/a
-  - next: queued after P1 items 6-7 (intake-dispatcher)
+  - open: C11 in flight (Step 26, steward)
+  - next: on C11 verdict + Step 26 close - compose and route Step 18 release packet (backlog s8, 10-step Agent A->B E2E) on the new HEAD (intake-dispatcher)
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 16:45] Step 19: product DOMAIN_ACCOUNT regex alignment to wrapper 1.0.1 (relay from quality-guardian, packet h-a40d39fff94d)
   - goal: Align product _privacy.py DOMAIN_ACCOUNT regex to the wrapper 1.0.1 exclusion form; clear whole-repo walk-mode BLOCK x2 (scripts/_privacy.py L162/L173 self-reference); TDD RED-first, product tree only
   - decided: n/a
@@ -120,12 +120,19 @@ Before starting work, every agent MUST review the active task list and, if neces
   - open: steward packet h-73d70edfd191 delivered (15:04Z, start_now); first 5-min wait: status running
   - next: await steward verdict (doorbell + watch); on arrival cross-check commit surfaces vs plan, close Step 22, then adjudicate F2 follow-up routing (intake-dispatcher)
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-18 22:29] Step 23: dev-lead execution of dispatcher Step 16 (packet h-f92240bffef5): backlog s6 script lifecycle cards + SHA-256 integrity + F2 export-reason micro-fix
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 22:39] Step 24: C10 commit hop - Step 16 wave (product + team-state split, explicit _toolcards.py staging), operator word 2026-12-18
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 22:39] Step 24: C10 commit hop - Step 16 wave (product + team-state split, explicit _toolcards.py staging), operator word 2026-12-18
   - goal: Commit the verified Step 16 wave: product commit (5 scripts + 4 tests + untracked _toolcards.py staged explicitly) + team-state commit (knowledge slices, ledger, telemetry); final gates sweep+product; worktree clean; no push
   - decided: n/a
   - done: n/a
   - open: n/a
   - next: route C10 packet to steward; on verdict close Step 24, then route Step 17 (P1-7) to dev-lead (intake-dispatcher)
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-18 22:50] Step 25: dev-lead execution of dispatcher Step 17 (packet h-a0ba46f5f762): backlog s7 tune_attic apply tighter controls
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 23:08] Step 26: C11 commit hop - Step 17 wave (product tune_attic controls + team-state split), operator word 2026-12-18; Step 18 routes on the new HEAD after verdict
+  - goal: Commit the verified Step 17 wave: product commit (tune_attic.py + test additions) + team-state commit (ledger/telemetry/weak_spots/architecture sync); final gates sweep+product; worktree clean; no push; then route Step 18 (P1-8) to dev-lead
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: route C11 packet to steward; on verdict close Step 26, then compose and route Step 18 release on the new HEAD (intake-dispatcher)
 
 ---
 
