@@ -46,7 +46,7 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] **Assignment 1:** Product v1.1 hardening wave per meta-pc-corp/docs/review-backlog.md - full backlog mapped and routed (P0 s1-s5, P1 s6-s8)
   - plan: meta-pc-corp/docs/review-backlog.md
   - mode: route
-  - status: open — 14 of 16 tasks closed
+  - status: open — 17 of 18 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 11: product P0-1 recall.py deterministic recall + AGENTS.md working loop (execution tracking for Step 7)
   - goal: Backlog item 1: zero-dependency recall.py --query --budget --json, structured sections, stable IDs, working-loop template update
   - decided: n/a
@@ -89,12 +89,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: dev-lead execution complete (Step 25 [x], result h-766dd0f0e4d0): GREEN - battery 10/10 @84.34s (test_integrity green UNEDITED, zero Red-zone contact), product CLEAN 77, tracked CLEAN 201/0/0/1, RED 14/15 first-run, zero existing-test edits; design: CLI-required --confirm-sha256 (raw plan bytes), canonical base_sha256 TOCTOU preflight (whole-plan atomic refusal), red-policy gate with logged ATTIC_ALLOW_RED_ZONE=1 override, IN_PROGRESS/APPLIED/ROLLED_BACK manifest state machine (honest refusal + restore recovery, no idempotent resume); adjudication candidate flagged: confirm enforced on CLI surface only - library-level would need sanctioned test_integrity e2e revision
   - open: guardian verification h-5fdfc1e8fc1b (delivered post-result); adjudication provisional (dispatcher): accept CLI-surface enforcement as faithful to backlog literal - library-level = optional operator upgrade, pending guardian recommendation
   - next: await guardian verdict; on PASS - architecture.md Step A sync, close Step 17, surface adjudication + C11 proposal to operator (intake-dispatcher)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 18: product P1-8 cross-agent E2E acceptance test
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 18: product P1-8 cross-agent E2E acceptance test
   - goal: Backlog item 8: 10-step Agent A to Agent B discovery/reuse scenario replacing lifecycle smoke test
-  - decided: operator-approved sequential routing (2026-12-18, «C11 сейчас → Step 18»): Step 18 release routes on the new HEAD after the C11 commit hop closes; P1 items 6-7 closed (Steps 16/17 PASS)
-  - done: n/a
-  - open: C11 in flight (Step 26, steward)
-  - next: on C11 verdict + Step 26 close - compose and route Step 18 release packet (backlog s8, 10-step Agent A->B E2E) on the new HEAD (intake-dispatcher)
+  - decided: operator-approved sequential routing (2026-12-18, «C11 сейчас → Step 18»); release routed on HEAD 45a12ac; Red tripwire FIRED (target = test_integrity.py e2e L165-256, dispatcher-verified: sole journey test in suite, Red zone) - dev-lead HELD, escalation h-06ff1f97054a; operator ruling 2026-12-18: OPTION B APPROVED (additive, zero Red contact; integrity e2e retained; backlog s8 one-line status note in scope)
+  - done: dev-lead execution complete (Step 27 [x], result h-2ba5ea3fe0ea): additive route per Option B - new module tests/test_acceptance_e2e.py (~330 lines, battery 11/11 @113.26s), backlog s8 one-line status note (L52), integrity diff EMPTY (dispatcher-verified on disk), product surface = exactly 2 claimed paths; honest RED disclosure: test-only step first-run green, teeth via in-process bite-probes P1/P2 caught + P3 behavior; gates product CLEAN 78, tracked CLEAN 201/0/0/1; flags: wrapper AGENTS.md "10 modules" stale (C12 routing), weak_spots not refreshed (no new coupling - dispatcher concurs)
+  - open: guardian verification h-bb5536f03fd4 (delivered post-result, start_now); RED-disclosure sufficiency judgment requested in checklist item 4
+  - next: await guardian verdict; on PASS close Step 18 + propose C12 (stage new module explicitly; AGENTS.md count sync candidate), then Assignment 1 closeout (intake-dispatcher)
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 16:45] Step 19: product DOMAIN_ACCOUNT regex alignment to wrapper 1.0.1 (relay from quality-guardian, packet h-a40d39fff94d)
   - goal: Align product _privacy.py DOMAIN_ACCOUNT regex to the wrapper 1.0.1 exclusion form; clear whole-repo walk-mode BLOCK x2 (scripts/_privacy.py L162/L173 self-reference); TDD RED-first, product tree only
   - decided: n/a
@@ -127,12 +127,24 @@ Before starting work, every agent MUST review the active task list and, if neces
   - open: n/a
   - next: route C10 packet to steward; on verdict close Step 24, then route Step 17 (P1-7) to dev-lead (intake-dispatcher)
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-18 22:50] Step 25: dev-lead execution of dispatcher Step 17 (packet h-a0ba46f5f762): backlog s7 tune_attic apply tighter controls
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 23:08] Step 26: C11 commit hop - Step 17 wave (product tune_attic controls + team-state split), operator word 2026-12-18; Step 18 routes on the new HEAD after verdict
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 23:08] Step 26: C11 commit hop - Step 17 wave (product tune_attic controls + team-state split), operator word 2026-12-18; Step 18 routes on the new HEAD after verdict
   - goal: Commit the verified Step 17 wave: product commit (tune_attic.py + test additions) + team-state commit (ledger/telemetry/weak_spots/architecture sync); final gates sweep+product; worktree clean; no push; then route Step 18 (P1-8) to dev-lead
   - decided: n/a
   - done: n/a
   - open: n/a
   - next: route C11 packet to steward; on verdict close Step 26, then compose and route Step 18 release on the new HEAD (intake-dispatcher)
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-18 23:13] Step 27: dev-lead execution of dispatcher Step 18 (packet h-d292f1680531): cross-agent E2E acceptance test - HELD on Red tripwire escalation
+  - goal: replace the minimal lifecycle smoke test with the 10-step Agent A -> Agent B acceptance scenario per backlog s8
+  - decided: grounding complete: the only lifecycle e2e in the suite is tests/test_integrity.py::test_end_to_end_init_curate_tune_export_lifecycle (L165); docs-wide survey shows the backlog line is the only smoke-test reference; target is a *integrity* test -> packet Red tripwire fires exactly
+  - done: grounding survey done; no scenario code written (rename-and-add prohibited by tripwire); PATH/env quirk observed and logged
+  - open: dispatcher adjudication pending: Option A operator-sanctioned integrity-e2e replacement vs Option B additive non-Red scenario test (dev-lead recommends B)
+  - next: await dispatcher adjudication of escalation packet; on ruling, implement the 10-step scenario immediately (design ready)
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 23:42] Step 28: C12 commit hop - Step 18 wave (product module + backlog note + team-state + AGENTS.md count-sync), operator word 2026-12-18; Assignment 1 closeout after verdict
+  - goal: Commit the verified Step 18 wave: product commit (test_acceptance_e2e.py staged explicitly + backlog s8 note), team-state commit (knowledge/profiles), AGENTS.md module-count doc-parity (L20/L98 10->11); final gates; worktree clean; no push
+  - decided: operator word «C12 сейчас» (2026-12-18, via dispatcher intake); AGENTS.md two-spot count sync inside the authorized surface (L20 skills-count stays untouched); Steps 6/10 disposition = leave open (init-agent rows, not mine to close - noted environment-blocked/deferred in closeout)
+  - done: n/a
+  - open: C12 packet h-dd558f47aa84 routed to steward (dry-run verified, stored)
+  - next: route C12 packet to steward; on verdict: cross-check, close Step 28, then assignment-close 1 + closeout report (Steps 6/10 noted environment-blocked/deferred per operator)
 
 ---
 
