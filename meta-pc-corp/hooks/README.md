@@ -81,3 +81,5 @@ Legacy warn-era workspaces (wildcard or local-model allowlists) verify exactly a
 | Gemini CLI | PASS | PASS | PENDING |
 | GitHub Copilot | PASS | PASS | PENDING |
 | Cursor | PASS | PASS | PENDING |
+
+**Live-column status (audit 2026-12-18, Step 14 reduced route):** the `Schema` and `Integration` cells were re-verified against the implemented code — `install.py` carries a per-harness schema builder for all 7 rows (config paths exactly as listed above), `dispatch.py` accepts all 7 as `--harness` choices with per-harness decision/exit-code mapping, and the `verify` surface (5 probes under the declared `local/attic-verify` identity with honest fail-closed preflight) matches the "Verify Probes and Access Profiles" section. `Live` stays `PENDING` for every harness: the target harness CLIs (`codex`, `gemini`, `copilot`, `claude`, `agentapi`) are absent from the operator's current host PATH (probe 2026-12-18), so live client verification is environmentally impossible here. Live runs are deferred to a host that carries the target CLIs; a `Live` cell is flipped only by an actual live run (backlog §4 rule), never by static audit.
