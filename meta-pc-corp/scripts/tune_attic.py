@@ -1,8 +1,54 @@
 #!/usr/bin/env python3
-"""Friction analyzer and atomic, snapshot-backed Red-Zone batch tuner CLI."""
+"""Friction analyzer and atomic, snapshot-backed Red-Zone batch tuner CLI.
+
+Backlog §7 (Step 17) apply controls — design decisions (the contract):
+
+- **Plan binding (``--confirm-sha256``).** The CLI apply surface requires
+  ``--confirm-sha256 <plan_sha256>``: the SHA-256 of the plan file's RAW
+  bytes (what ``sha256sum``/``certutil`` compute directly), binding operator
+  approval to the exact file. The library verifies a supplied confirmation
+  against the very bytes it parses (single read — no re-read race); a
+  mismatch refuses as ``REFUSED_CONFIRM`` naming the actual plan hash.
+  Direct library calls without a confirmation stay backward compatible —
+  that posture is pinned by the Red-Zone e2e contract test in
+  ``tests/test_integrity.py`` (not editable here); tightening it would need
+  a sanctioned e2e revision (flagged to the intake dispatcher, not done).
+- **TOCTOU guard (per-entry ``base_sha256``).** Plan entries may declare
+  ``base_sha256``: the canonical (CRLF/CR -> LF normalized) SHA-256 of the
+  target's expected pre-image — the same hashing primitive and convention
+  as the tool lifecycle cards (``scripts/_toolcards.canonical_sha256``), so
+  a tune apply that mutates a carded tool leaves its card diverged and
+  ``unverified_modified`` surfaces naturally on the next index/recall/scan
+  read (no new coupling beyond the shared primitive). Verification runs in
+  pre-flight, BEFORE any snapshot or write: any drift — including a declared
+  base for a missing/unreadable file — refuses the WHOLE plan as
+  ``REFUSED_TOCTOU`` naming every drifted target (batch atomicity preserved;
+  no partial application). Invalid hex is a malformed-plan ``ERROR``.
+- **Red-Zone Policy gate.** The effective policy resolved from the deployed
+  ``policies/boundaries.md`` (``resolve_red_policy``, fail-closed to deny on
+  parse error) gates apply: ``deny`` refuses as ``REFUSED_RED_POLICY``
+  unless ``ATTIC_ALLOW_RED_ZONE`` is exported and exactly ``"1"`` (the
+  sanctioned operator override — explicit only, never implicit). Exercising
+  the override is logged for honest visibility: the result and the apply
+  report carry ``red_zone_override: true``, and the CLI status line marks it.
+  A workspace without boundaries.md has no directive to enforce (the
+  pre-existing red-target validation still fails closed there).
+- **Recovery state machine (snapshot manifest).** ``manifest.json`` gains a
+  ``state`` field: ``IN_PROGRESS`` (written before the first target edit)
+  -> ``APPLIED`` (all edits written) or ``ROLLED_BACK`` (write-error rollback
+  — ``failed_path`` recorded — or operator ``restore``, which marks it too).
+  A crash between states leaves ``IN_PROGRESS`` legible on disk: re-apply
+  refuses honestly (``REFUSED_EXISTS`` + ``manifest_state``) pointing at
+  ``tune_attic restore --plan <manifest>`` as the recovery path (restore
+  rewrites the pre-apply bytes from the snapshot and marks ``ROLLED_BACK``;
+  re-apply then needs a fresh confirmation). Idempotent resume is
+  deliberately NOT offered — honest refusal plus a tested recovery path is
+  the simpler, safer contract.
+"""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -22,9 +68,15 @@ try:
         workspace_lock,
     )
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
+    from scripts._toolcards import canonical_sha256
     from scripts.build_index import build_index, collect_book_state
     from scripts.check_access import parse_access_policy
-    from scripts.check_boundaries import BoundarySpec, classify_path, parse_boundaries
+    from scripts.check_boundaries import (
+        BoundarySpec,
+        classify_path,
+        parse_boundaries,
+        resolve_red_policy,
+    )
     from scripts.compact_memory import compact_experience
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -38,12 +90,20 @@ except ImportError:
         workspace_lock,
     )
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
+    from scripts._toolcards import canonical_sha256
     from scripts.build_index import build_index, collect_book_state
     from scripts.check_access import parse_access_policy
-    from scripts.check_boundaries import BoundarySpec, classify_path, parse_boundaries
+    from scripts.check_boundaries import (
+        BoundarySpec,
+        classify_path,
+        parse_boundaries,
+        resolve_red_policy,
+    )
     from scripts.compact_memory import compact_experience
 
 _PLAN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_RED_ZONE_OVERRIDE_ENV = "ATTIC_ALLOW_RED_ZONE"
 _STATIC_ALLOWED_EXACT = frozenset({"AGENTS.md", ".gitignore"})
 _FORBIDDEN_TUNING_EXACT = frozenset({
     ATTIC_DIR,
@@ -223,12 +283,47 @@ def _rollback_entries(
 
 
 @workspace_lock
-def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
-    """Validate, snapshot, and atomically apply a batch Red-Zone tuning plan."""
+def apply_tune_plan(
+    root: Path, plan_path: Path, *, confirm_sha256: str | None = None
+) -> dict[str, object]:
+    """Validate, snapshot, and atomically apply a batch Red-Zone tuning plan.
+
+    ``confirm_sha256`` (optional keyword): when supplied, must equal the
+    SHA-256 of the plan file's raw bytes — verified against the exact bytes
+    parsed here (single read, no re-read race). ``None`` keeps the
+    backward-compatible posture documented in the module docstring; the CLI
+    apply surface always supplies it (``--confirm-sha256`` is required).
+    """
     root_res = Path(root).resolve()
-    plan_data, load_err = _load_json_dict(Path(plan_path))
-    if load_err or plan_data is None:
-        return {"status": "ERROR", "reason": load_err or "invalid plan"}
+    try:
+        raw_plan = Path(plan_path).read_bytes()
+    except OSError as exc:
+        return {"status": "ERROR", "reason": f"cannot read plan file: {exc}"}
+    plan_sha = hashlib.sha256(raw_plan).hexdigest()
+
+    if confirm_sha256 is not None:
+        provided = str(confirm_sha256).strip()
+        if not _SHA256_HEX_RE.match(provided):
+            return {
+                "status": "REFUSED_CONFIRM",
+                "reason": "--confirm-sha256 must be a 64-char hex digest",
+            }
+        if provided.lower() != plan_sha:
+            return {
+                "status": "REFUSED_CONFIRM",
+                "plan_sha256": plan_sha,
+                "reason": (
+                    "plan file hash does not match operator confirmation "
+                    "(tamper or wrong file)"
+                ),
+            }
+
+    try:
+        plan_data = json.loads(raw_plan.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {"status": "ERROR", "reason": f"invalid JSON in plan file: {exc}"}
+    if not isinstance(plan_data, dict):
+        return {"status": "ERROR", "reason": "JSON root must be an object in plan file"}
 
     plan_id = _validate_plan_id(plan_data.get("plan_id"))
     if plan_id is None:
@@ -244,9 +339,31 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
     boundaries_path = root_res / "policies" / "boundaries.md"
     boundary_spec = parse_boundaries(boundaries_path) if boundaries_path.is_file() else None
 
+    # Backlog §7: Red-Zone Policy gate — a deployed `deny` refuses apply
+    # unless the sanctioned operator override is explicitly exported; the
+    # resolved policy fails closed to deny on a corrupt boundaries.md.
+    red_zone_override = False
+    if boundary_spec is not None:
+        effective_policy = resolve_red_policy(boundary_spec)
+        if effective_policy == "deny":
+            if os.environ.get(_RED_ZONE_OVERRIDE_ENV) == "1":
+                red_zone_override = True
+            else:
+                return {
+                    "status": "REFUSED_RED_POLICY",
+                    "plan_id": plan_id,
+                    "red_policy": effective_policy,
+                    "reason": (
+                        "Red-Zone Policy: deny — apply refused; export "
+                        "ATTIC_ALLOW_RED_ZONE=1 explicitly to override "
+                        "(the exercise is logged in the result and report)"
+                    ),
+                }
+
     # Pre-flight validation BEFORE touching any file on disk
     normalized_edits: list[tuple[str, str]] = []
     seen_paths: set[str] = set()
+    drifted: list[dict[str, str]] = []
 
     for idx, item in enumerate(raw_edits):
         if not isinstance(item, dict):
@@ -318,18 +435,73 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
                 "reason": f"policy validation failed for {rel}: {policy_err}",
             }
 
+        # Backlog §7 TOCTOU guard: a declared base_sha256 must match the
+        # on-disk canonical hash at apply time. All drift is collected and
+        # refused below, before any snapshot or write (batch atomicity).
+        raw_base = item.get("base_sha256")
+        if raw_base is not None:
+            if not isinstance(raw_base, str) or not _SHA256_HEX_RE.match(raw_base.strip()):
+                return {
+                    "status": "ERROR",
+                    "plan_id": plan_id,
+                    "path": rel,
+                    "reason": f"edit[{idx}].base_sha256 must be a 64-char hex digest",
+                }
+            expected_base = raw_base.strip().lower()
+            disk_hash = canonical_sha256(root_res / rel)
+            if disk_hash is None or disk_hash != expected_base:
+                drifted.append(
+                    {
+                        "path": rel,
+                        "expected_sha256": expected_base,
+                        "actual": disk_hash if disk_hash is not None else "missing-or-unreadable",
+                    }
+                )
+
         normalized_edits.append((rel, content_lf))
+
+    if drifted:
+        return {
+            "status": "REFUSED_TOCTOU",
+            "plan_id": plan_id,
+            "drifted_paths": [entry["path"] for entry in drifted],
+            "drift": drifted,
+            "reason": (
+                "plan base_sha256 drifted from the on-disk content for: "
+                + ", ".join(entry["path"] for entry in drifted)
+                + " — nothing was modified; re-author the plan against current bytes"
+            ),
+        }
 
     # Create snapshot BEFORE applying edits (fail closed if snapshot already exists)
     snapshot_rel = f"{ATTIC_DIR}/reports/snapshots/{plan_id}"
     snapshot_dir = root_res / snapshot_rel
-    if (snapshot_dir / "manifest.json").exists():
-        return {
+    manifest_rel_path = snapshot_dir / "manifest.json"
+    if manifest_rel_path.exists():
+        existing_state: str | None = None
+        prior_manifest, _prior_err = _load_json_dict(manifest_rel_path)
+        if prior_manifest is not None:
+            raw_state = prior_manifest.get("state")
+            if isinstance(raw_state, str) and raw_state.strip():
+                existing_state = raw_state.strip()
+        result: dict[str, object] = {
             "status": "REFUSED_EXISTS",
             "plan_id": plan_id,
             "snapshot_dir": snapshot_rel,
             "reason": f"snapshot already exists for plan_id: {plan_id}",
         }
+        if existing_state is not None:
+            result["manifest_state"] = existing_state
+        if existing_state == "IN_PROGRESS":
+            # Crash-recovery legibility: the manifest says a previous apply
+            # died mid-flight. The recovery path is restore, never resume.
+            result["reason"] = (
+                f"snapshot already exists for plan_id: {plan_id} in state "
+                f"IN_PROGRESS (a previous apply likely crashed mid-flight) — "
+                f"recover with: tune_attic restore --plan <manifest.json>, "
+                f"then re-apply with a fresh --confirm-sha256"
+            )
+        return result
     snapshot_entries: list[dict[str, Any]] = []
 
     for rel, _ in normalized_edits:
@@ -341,14 +513,18 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
         else:
             snapshot_entries.append({"path": rel, "existed": False, "snapshot_file": None})
 
-    manifest = {
+    manifest: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "plan_id": plan_id,
         "created_at": utc_now_iso(),
+        # Backlog §7 recovery state machine: IN_PROGRESS before the first
+        # target edit; APPLIED / ROLLED_BACK after. A crash leaves IN_PROGRESS
+        # legible on disk (see the REFUSED_EXISTS branch above).
+        "state": "IN_PROGRESS",
         "entries": snapshot_entries,
     }
     atomic_write_text(
-        snapshot_dir / "manifest.json",
+        manifest_rel_path,
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
     )
 
@@ -360,6 +536,14 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
             applied_entries.append(snapshot_entries[idx])
         except Exception as exc:  # noqa: BLE001 - intentional fail-safe rollback on any write failure
             rolled = _rollback_entries(root_res, snapshot_dir, applied_entries)
+            manifest["state"] = "ROLLED_BACK"
+            manifest["rolled_back_at"] = utc_now_iso()
+            manifest["failed_path"] = rel
+            manifest["error"] = str(exc)
+            atomic_write_text(
+                manifest_rel_path,
+                json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            )
             return {
                 "status": "ROLLED_BACK",
                 "plan_id": plan_id,
@@ -367,6 +551,13 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
                 "error": str(exc),
                 "rolled_back_paths": rolled,
             }
+
+    manifest["state"] = "APPLIED"
+    manifest["applied_at"] = utc_now_iso()
+    atomic_write_text(
+        manifest_rel_path,
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+    )
 
     if (root_res / ATTIC_DIR).is_dir():
         build_index(root_res, write=True)
@@ -380,6 +571,10 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
         "generated_at": utc_now_iso(),
         "applied_paths": applied_paths,
         "snapshot_dir": snapshot_rel,
+        # Backlog §7 audit trail: the approved plan hash and whether the
+        # sanctioned Red-Zone override was exercised.
+        "plan_sha256": plan_sha,
+        "red_zone_override": red_zone_override,
     }
     atomic_write_text(
         root_res / report_rel,
@@ -392,6 +587,8 @@ def apply_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
         "applied_paths": applied_paths,
         "snapshot_dir": snapshot_rel,
         "report_path": report_rel,
+        "plan_sha256": plan_sha,
+        "red_zone_override": red_zone_override,
     }
 
 
@@ -477,6 +674,24 @@ def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
                 dest.unlink()
         restored_paths.append(rel)
 
+    # Backlog §7 recovery state machine: a successful restore IS a rollback —
+    # mark the manifest (best effort, reported honestly when it cannot be).
+    manifest_state_updated = False
+    manifest_path = snapshot_dir_resolved / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest_data, _m_err = _load_json_dict(manifest_path)
+            if manifest_data is not None:
+                manifest_data["state"] = "ROLLED_BACK"
+                manifest_data["rolled_back_at"] = utc_now_iso()
+                atomic_write_text(
+                    manifest_path,
+                    json.dumps(manifest_data, indent=2, ensure_ascii=False) + "\n",
+                )
+                manifest_state_updated = True
+        except (OSError, UnicodeDecodeError, ValueError):
+            manifest_state_updated = False
+
     if (root_res / ATTIC_DIR).is_dir():
         build_index(root_res, write=True)
 
@@ -484,6 +699,7 @@ def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
         "status": "RESTORED",
         "plan_id": plan_id,
         "restored_paths": restored_paths,
+        "manifest_state_updated": manifest_state_updated,
     }
 
 
@@ -509,6 +725,14 @@ def main(argv: list[str] | None = None) -> int:
     p_apply = sub.add_parser("apply", help="Apply a JSON batch Red-Zone tune plan")
     p_apply.add_argument("--root", default=None, help="Attic workspace root")
     p_apply.add_argument("--plan", required=True, help="Path to JSON tune plan")
+    p_apply.add_argument(
+        "--confirm-sha256",
+        required=True,
+        metavar="PLAN_SHA256",
+        help="SHA-256 (hex) of the plan file's raw bytes — binds operator "
+        "approval to this exact plan; a mismatch refuses (backlog §7). "
+        "Missing -> fail-closed usage error (rc=2).",
+    )
     p_apply.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_restore = sub.add_parser("restore", help="Restore a previously applied tune plan from snapshot")
@@ -532,7 +756,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "analyze":
             result = analyze_friction(root)
         elif args.command == "apply":
-            result = apply_tune_plan(root, Path(args.plan))
+            result = apply_tune_plan(
+                root, Path(args.plan), confirm_sha256=args.confirm_sha256
+            )
         else:
             result = restore_tune_plan(root, Path(args.plan))
     except (ValueError, OSError, UnicodeDecodeError) as exc:
@@ -550,7 +776,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({**result, "rc": rc}, indent=2, ensure_ascii=False))
     else:
         if rc == 0:
-            print(f"[TUNE] status={status}")
+            override_note = (
+                " red_zone_override=true" if result.get("red_zone_override") else ""
+            )
+            print(f"[TUNE] status={status}{override_note}")
         else:
             msg = result.get("reason") or result.get("error") or status
             sys.stderr.write(f"[TUNE-{status}] {msg}\n")

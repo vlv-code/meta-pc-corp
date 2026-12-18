@@ -1521,5 +1521,393 @@ class TestExportOSErrorScrubbing(unittest.TestCase):
         self.assertNotIn(raw_root, res_pack["reason"])
 
 
+def _canon_hash(data: bytes) -> str:
+    """Contract hash: canonical line endings (CRLF/CR -> LF), then SHA-256."""
+    import hashlib
+
+    return hashlib.sha256(data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")).hexdigest()
+
+
+def _raw_sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+class TestTuneApplyControls(unittest.TestCase):
+    """Backlog §7 (packet h-a0ba46f5f762): tighter tune apply controls.
+
+    Contract pins:
+
+    - CLI ``apply`` requires ``--confirm-sha256`` (argparse-enforced,
+      fail-closed usage error rc=2 when absent); a supplied confirmation is
+      verified by the library against the exact plan bytes it parses
+      (mismatch -> ``REFUSED_CONFIRM``, rc=1). Direct library calls without a
+      confirmation stay backward compatible (pinned by the Red-Zone e2e in
+      ``test_integrity.py``): the CLI is the operator-binding surface.
+    - Per-entry ``base_sha256`` (canonical LF-normalized sha256 of the
+      pre-image) is verified in pre-flight BEFORE any snapshot/write; any
+      drift — or a declared base for a missing file — refuses the whole plan
+      as ``REFUSED_TOCTOU`` naming every drifted target.
+    - Deployed ``Red-Zone Policy: deny`` refuses apply
+      (``REFUSED_RED_POLICY``) unless ``ATTIC_ALLOW_RED_ZONE=1`` is
+      explicitly exported; exercising the override is logged (result +
+      report carry ``red_zone_override``).
+    - Snapshot manifest carries a state machine:
+      ``IN_PROGRESS -> APPLIED / ROLLED_BACK``. A crash leaving
+      ``IN_PROGRESS`` refuses re-apply honestly (pointing at ``restore``);
+      ``restore`` marks ``ROLLED_BACK``.
+    """
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # -- helpers ----------------------------------------------------------
+
+    def _plan(self, plan_id: str, edits: list[dict]) -> Path:
+        plan_file = Path(self._tmp.name) / f"plan-{plan_id}.json"
+        plan_file.write_text(
+            json.dumps({"plan_id": plan_id, "edits": edits}), encoding="utf-8"
+        )
+        return plan_file
+
+    def _agents_edit(self, tag: str = "# tuned") -> dict:
+        orig = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        return {"path": "AGENTS.md", "content": orig + "\n" + tag + "\n"}
+
+    def _set_deny_policy(self) -> None:
+        bp = self.root / "policies" / "boundaries.md"
+        text = bp.read_text(encoding="utf-8").replace(
+            "Red-Zone Policy: ask", "Red-Zone Policy: deny"
+        )
+        self.assertIn("Red-Zone Policy: deny", text)
+        bp.write_text(text, encoding="utf-8")
+
+    def _clean_env(self):
+        env = {k: v for k, v in os.environ.items() if k != "ATTIC_ALLOW_RED_ZONE"}
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def _run_main(self, argv: list[str]) -> tuple[int, str, str]:
+        import scripts.tune_attic as tune_mod
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = tune_mod.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    # -- confirm-sha256 operator binding ----------------------------------
+
+    def test_cli_apply_without_confirm_flag_is_usage_error(self) -> None:
+        import scripts.tune_attic as tune_mod
+
+        plan = self._plan("ctl-noconfirm", [self._agents_edit()])
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertRaises(SystemExit) as ctx, redirect_stdout(out), redirect_stderr(err):
+            tune_mod.main(
+                ["apply", "--root", str(self.root), "--plan", str(plan), "--json"]
+            )
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("--confirm-sha256", err.getvalue() + out.getvalue())
+        # Refused fail-closed: nothing was modified.
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+
+    def test_cli_apply_confirm_mismatch_refused(self) -> None:
+        plan = self._plan("ctl-mismatch", [self._agents_edit()])
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        rc, out, _err = self._run_main(
+            [
+                "apply",
+                "--root",
+                str(self.root),
+                "--plan",
+                str(plan),
+                "--confirm-sha256",
+                "0" * 64,
+                "--json",
+            ]
+        )
+        self.assertEqual(rc, 1)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "REFUSED_CONFIRM")
+        self.assertEqual(payload["plan_sha256"], _raw_sha256(plan))
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        snapshot_manifest = (
+            self.root / ".attic" / "reports" / "snapshots" / "ctl-mismatch" / "manifest.json"
+        )
+        self.assertFalse(snapshot_manifest.exists())
+
+    def test_cli_apply_confirm_match_applies(self) -> None:
+        plan = self._plan("ctl-match", [self._agents_edit()])
+        rc, out, _err = self._run_main(
+            [
+                "apply",
+                "--root",
+                str(self.root),
+                "--plan",
+                str(plan),
+                "--confirm-sha256",
+                _raw_sha256(plan),
+                "--json",
+            ]
+        )
+        self.assertEqual(rc, 0, out)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "APPLIED")
+        self.assertIn("# tuned", (self.root / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_library_confirm_enforced_when_supplied(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        plan_bad = self._plan("lib-bad-confirm", [self._agents_edit()])
+        res = apply_tune_plan(self.root, plan_bad, confirm_sha256="f" * 64)
+        self.assertEqual(res["status"], "REFUSED_CONFIRM")
+        self.assertEqual(res["plan_sha256"], _raw_sha256(plan_bad))
+
+        plan_ok = self._plan("lib-ok-confirm", [self._agents_edit()])
+        res_ok = apply_tune_plan(self.root, plan_ok, confirm_sha256=_raw_sha256(plan_ok))
+        self.assertEqual(res_ok["status"], "APPLIED")
+
+    def test_library_without_confirm_keeps_backward_compat(self) -> None:
+        # Contract pin: the Red-Zone e2e (test_integrity.py) calls the
+        # library without a confirmation and expects APPLIED; the operator
+        # binding lives on the CLI surface (documented in tune_attic).
+        from scripts.tune_attic import apply_tune_plan
+
+        plan = self._plan("lib-nocompat", [self._agents_edit()])
+        res = apply_tune_plan(self.root, plan)
+        self.assertEqual(res["status"], "APPLIED")
+
+    # -- TOCTOU base_sha256 guard ------------------------------------------
+
+    def test_toctou_matching_base_applies(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        orig = (self.root / "AGENTS.md").read_bytes()
+        edit = self._agents_edit()
+        edit["base_sha256"] = _canon_hash(orig)
+        plan = self._plan("toctou-ok", [edit])
+        res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "APPLIED")
+
+    def test_toctou_drift_refuses_whole_plan_before_writes(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        orig_gitignore = (self.root / ".gitignore").read_text(encoding="utf-8")
+        edit_ok = self._agents_edit()
+        edit_ok["base_sha256"] = _canon_hash(orig_agents.encode("utf-8"))
+        edit_stale = {
+            "path": ".gitignore",
+            "content": orig_gitignore + "\n# tuned\n",
+            "base_sha256": _canon_hash(b"stale pre-image\n"),
+        }
+        plan = self._plan("toctou-drift", [edit_ok, edit_stale])
+        res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "REFUSED_TOCTOU")
+        self.assertEqual(res["drifted_paths"], [".gitignore"])
+        # Fail-closed: no partial writes, no snapshot, nothing named drifted touched.
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertEqual((self.root / ".gitignore").read_text(encoding="utf-8"), orig_gitignore)
+        self.assertFalse(
+            (self.root / ".attic" / "reports" / "snapshots" / "toctou-drift").exists()
+        )
+
+    def test_toctou_detects_mid_flight_mutation(self) -> None:
+        # True TOCTOU: both bases correct at plan time, one target mutated
+        # between plan authoring and apply -> that target refused.
+        from scripts.tune_attic import apply_tune_plan
+
+        agents_edit = self._agents_edit()
+        agents_edit["base_sha256"] = _canon_hash(
+            (self.root / "AGENTS.md").read_bytes()
+        )
+        git_edit = {
+            "path": ".gitignore",
+            "content": (self.root / ".gitignore").read_text(encoding="utf-8") + "\n# t\n",
+            "base_sha256": _canon_hash((self.root / ".gitignore").read_bytes()),
+        }
+        plan = self._plan("toctou-midflight", [agents_edit, git_edit])
+        confirm = _raw_sha256(plan)
+        (self.root / "AGENTS.md").write_text(
+            (self.root / "AGENTS.md").read_text(encoding="utf-8") + "\n# raced\n",
+            encoding="utf-8",
+        )
+        res = apply_tune_plan(self.root, plan, confirm_sha256=confirm)
+        self.assertEqual(res["status"], "REFUSED_TOCTOU")
+        self.assertEqual(res["drifted_paths"], ["AGENTS.md"])
+        # The second (non-drifted) target was NOT applied.
+        self.assertNotIn("# t", (self.root / ".gitignore").read_text(encoding="utf-8"))
+
+    def test_toctou_missing_file_with_declared_base_refused(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        orig = (self.root / "AGENTS.md").read_bytes()
+        edit = self._agents_edit()
+        edit["base_sha256"] = _canon_hash(orig)
+        plan = self._plan("toctou-missing", [edit])
+        (self.root / "AGENTS.md").unlink()
+        res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "REFUSED_TOCTOU")
+        self.assertEqual(res["drifted_paths"], ["AGENTS.md"])
+
+    def test_toctou_invalid_hex_is_plan_error(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        edit = self._agents_edit()
+        edit["base_sha256"] = "XYZ"
+        plan = self._plan("toctou-badhex", [edit])
+        res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "ERROR")
+
+    # -- Red-Zone Policy deny gate ------------------------------------------
+
+    def test_deny_policy_refuses_without_override(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        self._set_deny_policy()
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        plan = self._plan("deny-nooverride", [self._agents_edit()])
+        with self._clean_env():
+            res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "REFUSED_RED_POLICY")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertFalse(
+            (self.root / ".attic" / "reports" / "snapshots" / "deny-nooverride").exists()
+        )
+
+    def test_deny_policy_override_env_allows_and_logs(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        self._set_deny_policy()
+        plan = self._plan("deny-override", [self._agents_edit()])
+        env = dict(os.environ)
+        env["ATTIC_ALLOW_RED_ZONE"] = "1"
+        with mock.patch.dict(os.environ, env, clear=True):
+            res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "APPLIED")
+        self.assertTrue(res.get("red_zone_override"))
+        report = self.root / str(res["report_path"])
+        report_data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertTrue(report_data["red_zone_override"])
+
+    # -- manifest state machine + crash recovery ----------------------------
+
+    def test_manifest_state_applied_then_restore_marks_rolled_back(self) -> None:
+        from scripts.tune_attic import apply_tune_plan, restore_tune_plan
+
+        plan = self._plan("state-flow", [self._agents_edit()])
+        res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(res["status"], "APPLIED")
+        manifest = json.loads(
+            (
+                self.root
+                / ".attic"
+                / "reports"
+                / "snapshots"
+                / "state-flow"
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["state"], "APPLIED")
+
+        restored = restore_tune_plan(self.root, plan)
+        self.assertEqual(restored["status"], "RESTORED")
+        manifest_after = json.loads(
+            (
+                self.root
+                / ".attic"
+                / "reports"
+                / "snapshots"
+                / "state-flow"
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest_after["state"], "ROLLED_BACK")
+
+    def test_crash_between_states_leaves_in_progress_and_recovery(self) -> None:
+        import scripts.tune_attic as tune_mod
+        from scripts.tune_attic import apply_tune_plan, restore_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        plan = self._plan("crash-state", [self._agents_edit()])
+        manifest_path = (
+            self.root / ".attic" / "reports" / "snapshots" / "crash-state" / "manifest.json"
+        )
+
+        real_write = tune_mod.atomic_write_text
+
+        def _crash_on_target(path: Path, text: str) -> None:
+            if Path(path).name == "AGENTS.md":
+                # BaseException family: escapes the write-error rollback and
+                # simulates abrupt termination mid-apply.
+                raise KeyboardInterrupt("simulated crash")
+            real_write(path, text)
+
+        with mock.patch.object(tune_mod, "atomic_write_text", side_effect=_crash_on_target):
+            with self.assertRaises(KeyboardInterrupt):
+                apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+
+        # Crash legibility: the manifest says IN_PROGRESS.
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["state"], "IN_PROGRESS")
+
+        # Re-apply refuses honestly and points at the recovery path.
+        second = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+        self.assertEqual(second["status"], "REFUSED_EXISTS")
+        self.assertEqual(second["manifest_state"], "IN_PROGRESS")
+        self.assertIn("restore", str(second.get("reason", "")).lower())
+
+        # Recovery: restore returns the workspace to pre-apply bytes and
+        # marks the manifest ROLLED_BACK.
+        restored = restore_tune_plan(self.root, plan)
+        self.assertEqual(restored["status"], "RESTORED")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        manifest_final = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest_final["state"], "ROLLED_BACK")
+
+    def test_rollback_marks_manifest_rolled_back(self) -> None:
+        import scripts.tune_attic as tune_mod
+        from scripts.tune_attic import apply_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        plan = self._plan(
+            "rollback-state",
+            [
+                self._agents_edit(),
+                {
+                    "path": ".gitignore",
+                    "content": (self.root / ".gitignore").read_text(encoding="utf-8") + "\n# t\n",
+                },
+            ],
+        )
+        real_write = tune_mod.atomic_write_text
+
+        def _fail_second_target(path: Path, text: str) -> None:
+            if Path(path).name == ".gitignore":
+                raise OSError("simulated disk full")
+            real_write(path, text)
+
+        with mock.patch.object(tune_mod, "atomic_write_text", side_effect=_fail_second_target):
+            res = apply_tune_plan(self.root, plan, confirm_sha256=_raw_sha256(plan))
+
+        self.assertEqual(res["status"], "ROLLED_BACK")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        manifest = json.loads(
+            (
+                self.root / ".attic" / "reports" / "snapshots" / "rollback-state" / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["state"], "ROLLED_BACK")
+        self.assertEqual(manifest.get("failed_path"), ".gitignore")
+
+
 if __name__ == "__main__":
     unittest.main()
