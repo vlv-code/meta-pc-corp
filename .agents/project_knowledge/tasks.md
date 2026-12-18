@@ -46,7 +46,7 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] **Assignment 1:** Product v1.1 hardening wave per meta-pc-corp/docs/review-backlog.md - full backlog mapped and routed (P0 s1-s5, P1 s6-s8)
   - plan: meta-pc-corp/docs/review-backlog.md
   - mode: route
-  - status: open — 7 of 12 tasks closed
+  - status: open — 11 of 14 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 11: product P0-1 recall.py deterministic recall + AGENTS.md working loop (execution tracking for Step 7)
   - goal: Backlog item 1: zero-dependency recall.py --query --budget --json, structured sections, stable IDs, working-loop template update
   - decided: n/a
@@ -65,30 +65,30 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: n/a
   - open: n/a
   - next: queued behind item 1; dispatcher routes packet on predecessor close (intake-dispatcher)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 14: product P0-4 live harness hook verification, truth-matrix Live column (sister to Step 10)
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 14: product P0-4 live harness hook verification, truth-matrix Live column (sister to Step 10)
   - goal: Backlog item 4 remainder: live verification of hook integration per harness, flip Live PENDING cells honestly
-  - decided: n/a
+  - decided: operator chose REDUCED route (2026-12-18) after host probe - codex/gemini/copilot/claude/agentapi CLIs absent, live verification environmentally blocked; Live cells stay honestly PENDING; local checks + honest blocker documentation instead
   - done: n/a
-  - open: n/a
-  - next: queued after P0 code items; distribution verification route (intake-dispatcher + github-steward)
+  - open: steward executes reduced route inside packet h-73d70edfd191 (scope 2, sequential after the C9 commit hop scope 1)
+  - next: await steward verdict; record audit findings + documented-PENDING state, flip no Live cell (intake-dispatcher)
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 15: product P0-5 privacy engine and export-sanitized hardening (previously unmapped in tasks.md)
   - goal: Backlog item 5: ignore_waivers on final export verification, --include-untracked audit-tree mode, binary refusal, SANITIZED_PENDING_REVIEW status
   - decided: release h-6436a0d5b2ce (12:51Z, TDD RED-first, baseline 06f7889); dev-lead completed pre-relaunch, result h-cac71348dd2b (13:00Z); verification hop interrupted by team relaunch (manage-20261218T142253Z), re-routed post-relaunch
   - done: code in tree (4 product files +556/-31 vs 06f7889; markers verified on disk: --export-verification/ignore_waivers, --include-untracked, REFUSED_BINARY x3 paths, SANITIZED_PENDING_REVIEW); claimed gates battery 10/10 @146.25s, product CLEAN rc=0 76, tracked CLEAN rc=0 200/1 waived-INFO; disclosure: _privacy.py untouched
   - open: guardian independent verification h-81b245924c9d (delivered to the fresh guardian chat recorded in the manage launch section, 14:57Z)
   - next: await guardian verdict; on PASS route commit hop (C9) to github-steward, then close Step 15 and unblock Step 14 (intake-dispatcher)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 16: product P1-6 script lifecycle cards with SHA-256 integrity
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 16: product P1-6 script lifecycle cards with SHA-256 integrity
   - goal: Backlog item 6: extended lifecycle statuses, tools/scripts meta.json cards, unverified_modified invalidation surfaced in index/inspect/curate/recall
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: queued after P0 wave (intake-dispatcher)
+  - decided: P1 routing per open Assignment 1 (full backlog mapped and routed; operator wave authorization 2026-12-18); F2 (guardian h-fdefd3705ccc) folded in as secondary scope, L265 informational out of scope; baseline ab75351 (clean tree after C9)
+  - done: dev-lead execution complete (Step 23 [x], result h-98a559d59685): GREEN - battery 10/10 @109.58s, product CLEAN 77, tracked CLEAN 200/0/0/1, 17 additions-only tests, new module _toolcards.py (untracked); F2 root cause found (Windows OSError repr double-backslash escaping) - _scrub_root strengthened for all callers, [runtime] observation recorded
+  - open: guardian independent verification h-0dd98e3268b6 (delivered post-result, start_now); C10 surface note - _toolcards.py must be staged explicitly, suggested split product + team-state
+  - next: await guardian verdict; on PASS - architecture.md sync (_toolcards line, DoD Step A), close Step 16, propose C10 commit hop to operator (word required) (intake-dispatcher)
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 17: product P1-7 tune_attic apply tighter controls
   - goal: Backlog item 7: --confirm-sha256 binding, per-target base_sha256 TOCTOU guard, Red-deny refusal without override, IN_PROGRESS/APPLIED/ROLLED_BACK manifest transitions
-  - decided: n/a
+  - decided: operator-approved sequential routing (2026-12-18): Step 17 release routes after the C10 commit hop closes (settled tree = clean baseline for dev-lead)
   - done: n/a
-  - open: n/a
-  - next: queued after P0 wave (intake-dispatcher)
+  - open: C10 in flight (Step 24, steward)
+  - next: on C10 verdict + Step 24 close - compose and route Step 17 release packet on the new HEAD (intake-dispatcher)
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 18: product P1-8 cross-agent E2E acceptance test
   - goal: Backlog item 8: 10-step Agent A to Agent B discovery/reuse scenario replacing lifecycle smoke test
   - decided: n/a
@@ -113,12 +113,19 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: n/a
   - open: n/a
   - next: queued after Step 12 result; dispatcher routes packet (intake-dispatcher)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 22:03] Step 22: C9 commit hop - un-mix contaminated tree, logical split plan, execute commits (operator word 2026-12-18); Step 14 reduced route rides the same steward hop
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 22:03] Step 22: C9 commit hop - un-mix contaminated tree, logical split plan, execute commits (operator word 2026-12-18); Step 14 reduced route rides the same steward hop
   - goal: Clean the mixed uncommitted tree (Step 15 product + wrapper wave-2 v1.0.2 + knowledge + reports): keep session-id-bearing untracked manage reports out of the commit set, plan the logical commit split, execute commits on the operator word; then Step 14 reduced verification (honest PENDING Live cells, locally possible checks only)
   - decided: n/a
   - done: n/a
+  - open: steward packet h-73d70edfd191 delivered (15:04Z, start_now); first 5-min wait: status running
+  - next: await steward verdict (doorbell + watch); on arrival cross-check commit surfaces vs plan, close Step 22, then adjudicate F2 follow-up routing (intake-dispatcher)
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-18 22:29] Step 23: dev-lead execution of dispatcher Step 16 (packet h-f92240bffef5): backlog s6 script lifecycle cards + SHA-256 integrity + F2 export-reason micro-fix
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 22:39] Step 24: C10 commit hop - Step 16 wave (product + team-state split, explicit _toolcards.py staging), operator word 2026-12-18
+  - goal: Commit the verified Step 16 wave: product commit (5 scripts + 4 tests + untracked _toolcards.py staged explicitly) + team-state commit (knowledge slices, ledger, telemetry); final gates sweep+product; worktree clean; no push
+  - decided: n/a
+  - done: n/a
   - open: n/a
-  - next: route consolidated steward packet, await verdict (intake-dispatcher)
+  - next: route C10 packet to steward; on verdict close Step 24, then route Step 17 (P1-7) to dev-lead (intake-dispatcher)
 
 ---
 
