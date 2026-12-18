@@ -1218,6 +1218,92 @@ def _cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_watch(args: argparse.Namespace) -> int:
+    """The receiving-side wake (packet h-9e4356c41ae9, Lane W): poll one
+    role's inbox and exit on the first new packet (or --expect N).
+
+    READ-ONLY: the only file operations are the tolerant inbox listing and
+    reads every other receiver command uses; watch writes nothing, so the
+    tree is byte-identical around a run. The compact line (packet id |
+    kind | subject | body chars) and the [WATCH] summary are the ad-hoc
+    watcher's documented shape; --known-ids carries the ack-hygiene restart
+    rule (the ids already read, so a restart never false-triggers on them).
+    Without --timeout-minutes the watch runs until a packet arrives or the
+    caller kills it — the discipline lives in dispatcher-loop.md."""
+    repo_root = _require_repo_root(args.repo_root)
+    registry = _load_and_validate_registry(repo_root)
+    _require_relay_enabled(registry)
+    role_id = _require_valid_role(registry, args.role, "--role")
+    inbox_dir, _ = _role_dirs(repo_root, role_id)
+
+    known: set = set()
+    raw_known = getattr(args, "known_ids", None)
+    if raw_known:
+        known = {
+            part.strip() for part in str(raw_known).split(",") if part.strip()
+        }
+    expect = max(1, int(getattr(args, "expect", 1) or 1))
+    interval = max(0.05, float(getattr(args, "interval_seconds", 20)))
+    timeout_minutes = getattr(args, "timeout_minutes", None)
+    deadline = (
+        time.monotonic() + float(timeout_minutes) * 60.0
+        if timeout_minutes is not None
+        else None
+    )
+
+    def _poll() -> Tuple[List[Dict[str, Any]], int]:
+        pending_total = 0
+        new: List[Dict[str, Any]] = []
+        for path in _iter_packet_files(inbox_dir):
+            pending_total += 1
+            pkt = _read_packet_file(path)
+            if pkt is None:
+                continue  # a concurrent ack may have moved it mid-list
+            pid = str(pkt.get("packet_id") or "")
+            if pid and pid in known:
+                continue
+            new.append(pkt)
+        return new, pending_total
+
+    while True:
+        new, pending_total = _poll()
+        timed_out = False
+        if len(new) < expect:
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+            else:
+                time.sleep(interval)
+                continue
+        if args.json:
+            print(json.dumps({
+                "role": role_id,
+                "new": new,
+                "pending_total": pending_total,
+                "timed_out": timed_out,
+                "expect": expect,
+                "known_ids_filtered": len(known),
+            }, ensure_ascii=False))
+            return 0
+        for pkt in new:
+            pid = str(pkt.get("packet_id") or "-")
+            kind = str(pkt.get("kind") or "-")
+            subject = str(pkt.get("subject") or "")
+            body_chars = len(str(pkt.get("body") or ""))
+            print(f"{pid} | {kind} | {subject} | {body_chars}")
+        if timed_out:
+            print(
+                f"[WATCH] timed out after {timeout_minutes} minute(s): no new "
+                f"packet(s) for {role_id} (inbox pending: {pending_total})"
+            )
+        else:
+            print(
+                f"[WATCH] {len(new)} new packet(s) for {role_id}; inbox "
+                f"pending: {pending_total}; ack first, then restart watch "
+                f"(dispatcher-loop.md)"
+            )
+        return 0
+
+
 def _cmd_read(args: argparse.Namespace) -> int:
     repo_root = _require_repo_root(args.repo_root)
     registry = _load_and_validate_registry(repo_root)
@@ -3077,6 +3163,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--repo-root", default=None, help="Repository root path")
     p_list.add_argument("--json", action="store_true", help="Emit JSON array")
 
+    p_watch = sub.add_parser(
+        "watch",
+        help="Receiver-side: poll a role inbox and exit on the first new packet",
+    )
+    p_watch.add_argument("--role", required=True, help="Role id whose inbox is watched")
+    p_watch.add_argument(
+        "--known-ids",
+        default=None,
+        help="CSV of packet ids already read; they never trigger the exit "
+             "(the ack-hygiene restart rule)",
+    )
+    p_watch.add_argument(
+        "--expect",
+        type=int,
+        default=1,
+        help="Exit once this many new packets have arrived (default 1)",
+    )
+    p_watch.add_argument(
+        "--interval-seconds",
+        type=float,
+        default=20.0,
+        help="Poll interval in seconds (default 20)",
+    )
+    p_watch.add_argument(
+        "--timeout-minutes",
+        type=float,
+        default=None,
+        help="Exit after this many minutes with a timed-out summary "
+             "(default: none - exit on packet or kill)",
+    )
+    p_watch.add_argument("--repo-root", default=None, help="Repository root path")
+    p_watch.add_argument("--json", action="store_true", help="Emit JSON output")
+
     p_read = sub.add_parser("read", help="Print the body of a handoff packet")
     p_read.add_argument("--role", required=True, help="Role id")
     p_read.add_argument("--packet", required=True, help="Packet id (h-...)")
@@ -3243,6 +3362,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     dispatch = {
         "send": _cmd_send,
         "list": _cmd_list,
+        "watch": _cmd_watch,
         "read": _cmd_read,
         "ack": _cmd_ack,
         "delivered": _cmd_delivered,

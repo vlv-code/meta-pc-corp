@@ -455,7 +455,11 @@ def _handle_session_start(
                     )
                     context_parts.append(
                         f"Handoff relay: {total} packet(s) pending — {breakdown}; "
-                        "read with: python scripts/handoff_channel.py list --role <your role>"
+                        "read with: python scripts/handoff_channel.py list --role <your role>; "
+                        # Lane W (packet h-9e4356c41ae9): the actionable
+                        # receiver-side wake — the session-start counterpart
+                        # of the dispatcher-loop watch discipline.
+                        "wake the receiver: python scripts/handoff_channel.py watch --role <receiver> --json"
                     )
         except Exception:
             pass
@@ -1227,6 +1231,30 @@ def _session_guard_decision(
             "a role chat is denied it (chain-protocol.md)."
         )
     if mode != "chain":
+        # The route doorbell (packet h-9e4356c41ae9, Lane D): under route a
+        # launched role chat keeps the full denial EXCEPT the two target
+        # tools whose SOLE target is the intake dispatcher's recorded chat -
+        # the report doorbell (prompt = packet id + subject; the packet
+        # itself stays the payload in the inbox and the doorbell never
+        # substitutes it). The dispatcher chat is the chain branch's own
+        # resolution below: launch.roles[dispatcher_role].session_id of the
+        # caller's launch record. Every other target, every other tool, an
+        # unrecorded dispatcher chat: denied exactly as before (fail closed).
+        if name in SESSION_TARGET_TOOLS:
+            targets = _target_session_ids(tool_input)
+            dispatcher_record = (launch.get("roles") if isinstance(launch, dict) else None) or {}
+            dispatcher_entry = dispatcher_record.get(dispatcher_role)
+            dispatcher_chat = (
+                dispatcher_entry.get("session_id")
+                if isinstance(dispatcher_entry, dict)
+                else None
+            )
+            if (
+                targets
+                and isinstance(dispatcher_chat, str) and dispatcher_chat
+                and all(target == dispatcher_chat for target in targets)
+            ):
+                return None  # the report doorbell: one target, the dispatcher
         return SESSION_GUARD_PREFIX + (
             f"{label} is denied to a role chat in route mode: packets reach other roles through "
             "the intake dispatcher. Store the packet with python scripts/handoff_channel.py send."

@@ -233,6 +233,34 @@ and whether the agentapi CLI's parser accepts a flag before the subcommand
 validation bound the realistic surface; obfuscation-resistance is not
 claimed, and this declaration is the boundary.
 
+## Receiving-side watch (route mode)
+
+The packet store has one wake primitive: `watch` — the receiver-side
+counterpart of the SessionStart banner hint (packet h-9e4356c41ae9).
+
+- The dispatcher launches it as a BACKGROUND task at EVERY routing batch:
+  `python scripts/handoff_channel.py watch --role agent-intake-dispatcher
+  --interval-seconds 20 --json`. It exits on the first new packet (or
+  `--expect N`), printing the compact line (packet id | kind | subject |
+  body chars) and the `[WATCH]` summary.
+- Restart the watch after EVERY ack batch — the false-trigger rule: **ack
+  first, then restart**. A restart before the ack reports the same packet
+  as new and the loop wakes on a ghost. `--known-ids <csv>` carries the ids
+  already read across a restart when the ack ordering is uncertain.
+- `--timeout-minutes` bounds a watch when a batch ends without a verdict;
+  without it the watch runs until a packet arrives or the task is killed.
+- `watch` is READ-ONLY: it never moves, acks or writes a packet — the tree
+  is byte-identical around a run.
+- At session start the pending banner ("Handoff relay: N packet(s)
+  pending") prints the same hint: run the `watch` command it carries
+  instead of waiting for the next batch.
+- Under route the role side has one interactive leg of its own — the report
+  doorbell (Rule 5's one exception, packet h-9e4356c41ae9): a launched role
+  chat may `SendToSession` the intake dispatcher's recorded chat with the
+  packet id + subject as the prompt. The doorbell is notification only — the
+  packet stays in the inbox — so `watch` is the belt: a doorbell without a
+  live watch still lands at the next session start via the banner hint.
+
 ## Wait budget
 
 - 5 waits × 5 minutes (`WaitSessions` accepts up to 300000 ms per call); a

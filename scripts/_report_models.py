@@ -303,7 +303,7 @@ def get_git_state(repo_root: Path) -> Dict[str, Any]:
         if proc.returncode == 0:
             raw_entries = proc.stdout.split(b"\x00")
             # Wave F M9: porcelain -z rename/copy entries carry TWO path
-            # fields — "XY NEW\0OLD\0" (non-z form: "R old -> new"). The # PRIVACY-WAIVE: DOMAIN_ACCOUNT
+            # fields — "XY NEW\0OLD\0" (non-z form: "R old -> new"). The
             # field following a rename/copy entry is the ORIGIN path with
             # no XY prefix; it must be consumed as the rename source and
             # never parsed as an independent entry (which previously left

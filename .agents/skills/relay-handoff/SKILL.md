@@ -131,6 +131,13 @@ may mark it.
    `chain` mode, in which roster peers send to each other:
    `references/chain-protocol.md`.
 
+Under `route` the push leg does not exist for a role chat: the packet waits in
+the inbox, and the target role's chat rings the **report doorbell** —
+`SendToSession` toward the intake dispatcher's recorded chat with the packet
+id + subject as the prompt (Rule 5's one exception, packet h-9e4356c41ae9).
+The doorbell is notification only — it never substitutes the packet — and the
+dispatcher's `watch` is the belt (`references/dispatcher-loop.md`).
+
 #### `antigravity-agentapi`: the sender delivers through the app CLI
 Automatic mode implies `handoff_relay: enabled`, the `orchestrator-hosted` binding and an
 `antigravity` harness on the sender's installation; `doctor` states all three. The sender
