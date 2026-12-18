@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.1.0",
+  "project_id": "meta-pc-corp",
+  "scenario": {
+    "profile": "active_development",
+    "deployment_mode": "shared_repo",
+    "collaboration_model": "triad",
+    "verification_policy": "strict_independent",
+    "delegation_level": "controlled",
+    "subagents": "enabled",
+    "handoff_relay": "enabled",
+    "constraints": [
+      "zero_dependency_core",
+      "fail_closed_boundaries",
+      "namespace_isolation",
+      "strict_portable_export_privacy"
+    ],
+    "unresolved_questions": []
+  },
+  "installations": {
+    "zc-main": {
+      "harness_id": "zcode",
+      "status": "active",
+      "collaboration_model": "quad",
+      "description": "Primary ZCode environment for meta-pc-corp development (quad: intake-dispatcher + compact trio; orchestrator-hosted + route confirmed by user via manage-meta-project 2026-12-18)",
+      "orchestration": {
+        "native_orchestrator": true,
+        "dispatcher_binding": "orchestrator-hosted",
+        "interaction_mode": "route"
+      }
+    }
+  },
+  "roles": {
+    "agent-intake-dispatcher": {
+      "description": "Intake Dispatcher",
+      "bindings": {
+        "zc-main": {
+          "actor_id": "meta-pc-corp::zcode::zc-main::agent-intake-dispatcher",
+          "status": "active",
+          "profile_path": ".agents/team/agent-intake-dispatcher/profile.md"
+        }
+      }
+    },
+    "agent-dev-lead": {
+      "description": "Lead Developer",
+      "bindings": {
+        "zc-main": {
+          "actor_id": "meta-pc-corp::zcode::zc-main::agent-dev-lead",
+          "status": "active",
+          "profile_path": ".agents/team/agent-dev-lead/profile.md"
+        }
+      }
+    },
+    "agent-quality-guardian": {
+      "description": "Quality & Meta-Architecture Guardian",
+      "bindings": {
+        "zc-main": {
+          "actor_id": "meta-pc-corp::zcode::zc-main::agent-quality-guardian",
+          "status": "active",
+          "profile_path": ".agents/team/agent-quality-guardian/profile.md"
+        }
+      }
+    },
+    "agent-github-steward": {
+      "description": "GitHub Steward & Release Captain",
+      "bindings": {
+        "zc-main": {
+          "actor_id": "meta-pc-corp::zcode::zc-main::agent-github-steward",
+          "status": "active",
+          "profile_path": ".agents/team/agent-github-steward/profile.md"
+        }
+      }
+    }
+  }
+}

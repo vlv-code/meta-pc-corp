@@ -1,0 +1,126 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "update",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::agent-quality-guardian",
+  "run_id": "apply-20261218T093438Z-34757eba",
+  "created_at": "2026-12-18T09:34:38Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "4001af0069d8963005cac339e36585c607cb8a70",
+    "branch": "main",
+    "is_clean": false,
+    "modified_files": [
+      ".agents/meta-project.json",
+      ".agents/project_knowledge/architecture.md",
+      ".agents/project_knowledge/boundaries.md",
+      ".agents/project_knowledge/observations.md",
+      ".agents/project_knowledge/tasks.md",
+      ".agents/project_knowledge/weak_spots.md",
+      ".agents/reports/zc-main/init/latest.json",
+      ".agents/skills/record-observation/SKILL.md",
+      ".gitignore",
+      "AGENTS.md",
+      "hooks/README.md",
+      "hooks/dispatch.py",
+      "meta-pc-corp/templates/AGENTS.md",
+      "scripts/_common.py",
+      "scripts/_inspect_classifier.py",
+      "scripts/_report_intake.py",
+      "scripts/_report_models.py",
+      "scripts/_update_bundle.py",
+      "scripts/_update_merge.py",
+      "scripts/check_boundaries.py",
+      "scripts/compact_memory.py",
+      "scripts/handoff_channel.py",
+      "scripts/inspect_meta_project.py",
+      "scripts/manage_reports.py",
+      "scripts/record_obs.py",
+      "scripts/record_step.py",
+      "scripts/sync_templates.py",
+      "scripts/triage_incident.py",
+      "scripts/update_meta_project.py",
+      "scripts/verify_identity.py",
+      "skills/init-meta-project/references/scenarios.md",
+      "skills/init-meta-project/resources/boundaries.md",
+      "skills/manage-meta-project/references/session-launch.md",
+      "skills/relay-handoff/references/channel-protocol.md",
+      "skills/relay-handoff/references/dispatcher-loop.md",
+      "templates/AGENTS.md",
+      "templates/project_knowledge/boundaries.md",
+      "templates/release_manifest.json",
+      "templates/reports/manage_report.json",
+      "templates/team/system_prompt.md",
+      ".agents/reports/zc-main/init/init-20261218T070428Z-8f50fe67.json",
+      ".agents/reports/zc-main/manage/",
+      ".agents/reports/zc-main/update/",
+      ".agents/skills/decommission-meta-project/",
+      ".agents/skills/init-meta-project/",
+      ".agents/skills/manage-meta-project/",
+      ".agents/skills/relaunch-team/",
+      ".agents/skills/relay-handoff/",
+      ".agents/skills/scan-meta-project/",
+      ".agents/skills/triage-incident/",
+      ".agents/skills/tune-meta-project/",
+      ".agents/skills/update-meta-project/",
+      ".agents/team/",
+      "meta-pc-corp/scripts/recall.py",
+      "meta-pc-corp/tests/test_recall.py",
+      "scripts/_privacy.py",
+      "scripts/check_privacy.py"
+    ],
+    "git_state_error": null
+  },
+  "input_fingerprints": [
+    {
+      "path": ".agents/meta-project.json",
+      "sha256": "e214c49373540721070bd297ed433bbaa7cf863680c14105e52ef53718ba099a"
+    },
+    {
+      "path": ".agents/project_knowledge/boundaries.md",
+      "sha256": "dcd531a5be8222fc168554207060e7febccb7247d25598faf1296f5bb60ec717"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "46b7d5533a16f4aa9d105f5cd243340f6cebdb97eee058523c353d93a9a4035a"
+    },
+    {
+      "path": ".agents/framework-lock.json",
+      "sha256": "bdaef518ef8bad9c9776ea73600cbc267fbb8653008afa658153907562296e77"
+    }
+  ],
+  "versions": {
+    "before": "f327e9fde3e55ccc3f848d3ac8578457457d50de",
+    "after": {
+      "framework_version": "1.0.1",
+      "commit_sha": "f327e9fde3e55ccc3f848d3ac8578457457d50de"
+    }
+  },
+  "source": {
+    "ref": "v1.0.1",
+    "commit_sha": "f327e9fde3e55ccc3f848d3ac8578457457d50de",
+    "origin": "upstream"
+  },
+  "affected_components": [
+    {
+      "path": "hooks/dispatch.py",
+      "kind": "script",
+      "action": "adopt"
+    }
+  ],
+  "approved_plan_file": null,
+  "executed_migrations": [],
+  "preserved_adaptations": [],
+  "conflicts": [],
+  "checks": [
+    {
+      "name": "update_apply",
+      "command": "python scripts/update_meta_project.py apply",
+      "status": "pass",
+      "output_summary": "1 components affected, 0 conflicts, 0 needs-base, 0 protected-refused, journal written to .agents/update-journal.json"
+    }
+  ],
+  "remaining_manual_actions": []
+}

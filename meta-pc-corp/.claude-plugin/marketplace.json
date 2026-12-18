@@ -1,0 +1,13 @@
+{
+  "name": "meta-pc-corp",
+  "owner": {
+    "name": "meta-pc-corp contributors"
+  },
+  "plugins": [
+    {
+      "name": "meta-pc-corp",
+      "source": "./",
+      "description": "Zero-dependency corporate workstation agent attic framework: AGENTS.md manual, structured knowledge/tools/experience/workflows pages, dual-profile privacy gate, and multi-harness hooks."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.pyc
+.superpowers/
+.pytest_cache/
+.env
+.env.*
+*.key
+*.pem
+
+# Meta-Project hygiene baseline (append-if-absent)
+__pycache__/
+*.pyc
+*.lock
+.agents/update-engine.lock
+.agents/update-plan.json
+.agents/update-journal.json
+.agents/framework-lock.json
+.agents/handoffs/
+
+# Private per-role working notes (dispatcher decision 2026-12-18, operator notified, reversible)
+.agents/team/*/notes.md

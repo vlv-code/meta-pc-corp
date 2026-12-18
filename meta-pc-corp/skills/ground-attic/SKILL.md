@@ -1,0 +1,40 @@
+---
+name: ground-attic
+license: MIT
+compatibility: "Requires Python 3.10+"
+description: Recover verified workspace context after session start, context compaction, or harness/model switching by inspecting AGENTS.md, .attic/index.md, attic state, access rules, and open PROBE tasks.
+---
+
+# ground-attic
+
+## When to invoke skill
+
+- Starting work in an unfamiliar or newly resumed corporate attic session.
+- Recovering orientation after context compaction or switching between AI harnesses/models.
+- Verifying which facts are confirmed vs. still open `[PROBE]` hypotheses in `experience/tasks.md`.
+
+## Responsibility Boundaries
+
+- **Owns:**
+  - Reading `AGENTS.md`, `.attic/index.md`, `policies/boundaries.md`, and `policies/access.md`.
+  - Running read-only state and task checks (`inspect_attic.py --read-only`, `triage_incident.py check-tasks`, `check_access.py`).
+  - Producing a clear grounded summary separating verified book facts from open hypotheses and `[STALE]` recipes.
+- **Must NOT do:**
+  - Mutate policies or workspace files to silence discrepancies.
+  - Treat unverified `[PROBE]` items or `[STALE]` `source-recipe` snapshots as confirmed ground truth.
+
+## Execution steps
+
+1. Read `AGENTS.md` and `.attic/index.md` first (do not scan all directories blindly).
+2. Run read-only workspace and task-ledger diagnostics:
+   ```bash
+   python .attic/scripts/inspect_attic.py --target . --read-only --json
+   python .attic/scripts/triage_incident.py --root . check-tasks --json
+   python .attic/scripts/check_access.py --root . --json
+   ```
+3. Open only the `knowledge/`, `tools/catalog.md`, `workflows/`, and `experience/` pages relevant to the active task.
+4. Report the grounded recovery brief:
+   - Attic state and registered harnesses / active access posture.
+   - Open `PROBE` / `FIX` items (`DIAG-NNN`) and unverified items from `experience/tasks.md`.
+   - `[STALE]` `source-recipe` pages and `inbox/` / `tools/drafts/` backlog requiring attention.
+   - Explicit separation between verified facts and open hypotheses.

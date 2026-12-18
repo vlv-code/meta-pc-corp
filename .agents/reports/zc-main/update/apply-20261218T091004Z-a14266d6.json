@@ -1,0 +1,289 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "update",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::agent-quality-guardian",
+  "run_id": "apply-20261218T091004Z-a14266d6",
+  "created_at": "2026-12-18T09:10:04Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "4001af0069d8963005cac339e36585c607cb8a70",
+    "branch": "main",
+    "is_clean": false,
+    "modified_files": [
+      ".agents/meta-project.json",
+      ".agents/project_knowledge/architecture.md",
+      ".agents/project_knowledge/boundaries.md",
+      ".agents/project_knowledge/observations.md",
+      ".agents/project_knowledge/tasks.md",
+      ".agents/project_knowledge/weak_spots.md",
+      ".agents/reports/zc-main/init/latest.json",
+      "AGENTS.md",
+      "meta-pc-corp/templates/AGENTS.md",
+      ".agents/framework-lock.json",
+      ".agents/reports/zc-main/init/init-20261218T070428Z-8f50fe67.json",
+      ".agents/reports/zc-main/manage/",
+      ".agents/team/",
+      "meta-pc-corp/scripts/recall.py",
+      "meta-pc-corp/tests/test_recall.py"
+    ],
+    "git_state_error": null
+  },
+  "input_fingerprints": [
+    {
+      "path": ".agents/meta-project.json",
+      "sha256": "e214c49373540721070bd297ed433bbaa7cf863680c14105e52ef53718ba099a"
+    },
+    {
+      "path": ".agents/project_knowledge/boundaries.md",
+      "sha256": "dcd531a5be8222fc168554207060e7febccb7247d25598faf1296f5bb60ec717"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "46b7d5533a16f4aa9d105f5cd243340f6cebdb97eee058523c353d93a9a4035a"
+    },
+    {
+      "path": ".agents/framework-lock.json",
+      "sha256": "f2e83bb38a9492ee696b1be21378469b14d7b311ce8509453633534a0e26f547"
+    }
+  ],
+  "versions": {
+    "before": "unknown",
+    "after": {
+      "framework_version": "1.0.0-beta.7",
+      "commit_sha": "a9e7648433d873d1790066f3caba65d8692abdd5"
+    }
+  },
+  "source": {
+    "ref": "v1.0.0-beta.7",
+    "commit_sha": "a9e7648433d873d1790066f3caba65d8692abdd5",
+    "origin": "upstream"
+  },
+  "affected_components": [
+    {
+      "path": "scripts/_common.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/verify_identity.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/_inspect_classifier.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/inspect_meta_project.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/_report_intake.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/manage_reports.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/record_obs.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/compact_memory.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/sync_templates.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/_update_bundle.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/_update_merge.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/update_meta_project.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/triage_incident.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/record_step.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "scripts/handoff_channel.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "hooks/install.py",
+      "kind": "script",
+      "action": "adopt"
+    },
+    {
+      "path": "hooks/hooks.json",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "hooks/README.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/init-meta-project/references/scenarios.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/manage-meta-project/references/competencies.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/manage-meta-project/references/session-launch.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/record-observation/SKILL.md",
+      "kind": "skill",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/sync-architecture/SKILL.md",
+      "kind": "skill",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/ground-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/update-meta-project/references/troubleshooting.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/relay-handoff/references/channel-protocol.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/relay-handoff/references/dispatcher-loop.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "skills/relay-handoff/references/chain-protocol.md",
+      "kind": "resource",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/AGENTS.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/global/AGENTS.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/project_knowledge/architecture.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/project_knowledge/observations.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/project_knowledge/tasks.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/project_knowledge/weak_spots.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/release_manifest.json",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/team/notes.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/team/profile.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/team/system_prompt.md",
+      "kind": "template",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/reports/init_report.json",
+      "kind": "report_schema",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/reports/manage_report.json",
+      "kind": "report_schema",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/reports/tune_report.json",
+      "kind": "report_schema",
+      "action": "adopt"
+    },
+    {
+      "path": "templates/reports/update_report.json",
+      "kind": "report_schema",
+      "action": "adopt"
+    }
+  ],
+  "approved_plan_file": null,
+  "executed_migrations": [],
+  "preserved_adaptations": [],
+  "conflicts": [],
+  "checks": [
+    {
+      "name": "update_apply",
+      "command": "python scripts/update_meta_project.py apply",
+      "status": "pass",
+      "output_summary": "42 components affected, 0 conflicts, 0 needs-base, 0 protected-refused, journal written to .agents/update-journal.json"
+    }
+  ],
+  "remaining_manual_actions": []
+}

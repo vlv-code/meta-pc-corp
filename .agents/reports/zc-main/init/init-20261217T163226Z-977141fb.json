@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "init",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::init-agent",
+  "run_id": "init-20261217T163226Z-977141fb",
+  "created_at": "2026-12-17T16:32:26Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "unknown",
+    "branch": "unknown",
+    "is_clean": false,
+    "modified_files": [
+      ".agents/",
+      ".claude-plugin/",
+      ".cursor-plugin/",
+      ".gitignore",
+      "AGENTS.md",
+      "LICENSE",
+      "README.md",
+      "README.ru.md",
+      "hooks/",
+      "meta-pc-corp/",
+      "scripts/",
+      "skills/",
+      "templates/"
+    ],
+    "git_state_error": "git rev-parse HEAD failed (rc=128); git rev-parse --abbrev-ref HEAD failed (rc=128)"
+  },
+  "input_fingerprints": {
+    ".agents/meta-project.json": "78d5b325ed38a04792de3ba39c8604b61051f34d0da373ee03e3cb2073cb9326",
+    ".agents/project_knowledge/boundaries.md": "53073ee65ad31a35f33db5c31c7718046e9646228415f4435b8dacbfbdc9e71f",
+    "AGENTS.md": "059c2c1760f454070940933565d9d9f31a173be0b76658e5ece52142866a44e6"
+  },
+  "references": {
+    "registry": ".agents/meta-project.json",
+    "passport": "AGENTS.md",
+    "boundaries": ".agents/project_knowledge/boundaries.md"
+  },
+  "scenario": {
+    "profile": "active_development",
+    "deployment_mode": "shared_repo",
+    "collaboration_model": "triad",
+    "verification_policy": "strict_independent",
+    "delegation_level": "controlled",
+    "subagents": "enabled",
+    "handoff_relay": "enabled",
+    "constraints": [
+      "zero_dependency_core",
+      "fail_closed_boundaries",
+      "namespace_isolation",
+      "strict_portable_export_privacy"
+    ],
+    "unresolved_questions": []
+  },
+  "environment": {
+    "capabilities": {
+      "native_sessions": {
+        "status": "available",
+        "detail": "zcode: ListProjects, ListModels, ListSessions, CreateSession, OpenSession, ReadSession, SendToSession, WaitSessions, InterruptSession, SendMessage"
+      }
+    },
+    "constraints": []
+  },
+  "components": {
+    "created": [
+      ".agents/reports/zc-main/init: this run's report + latest.json refresh"
+    ],
+    "modified": [
+      "scripts/_report_models.py (inline PRIVACY-WAIVE: DOMAIN_ACCOUNT at line 288 - documented verbatim deviation, the only one in the wrapper tree)",
+      ".agents/project_knowledge/weak_spots.md (audit-modes bullet rewritten for the zero-commit fresh repo)",
+      "AGENTS.md (section 5 whole-repo sweep bullet rewritten for walk mode until first commit)"
+    ],
+    "preserved": [
+      "Product tree meta-pc-corp/ byte-identical since the 8/8 battery run (zero-diff verified)",
+      ".agents/meta-project.json registry + scenario (reused per Repeat Run Invariant - no re-interview)",
+      "All other knowledge slices, shell skills, prior reports (history)",
+      "Full pre-erase history: git bundle backup ../meta-pc-corp-history-backup-20261217.bundle (22 commits, verified complete)"
+    ]
+  },
+  "checks": [
+    {
+      "name": "inspect_meta_project --read-only (fresh repo)",
+      "status": "pass",
+      "detail": "HEALTHY_REGISTERED for zc-main/zcode, runtime_context resolved, scenario present, missing=[], conflicts=[], foreign=[]"
+    },
+    {
+      "name": "capability matrix",
+      "status": "pass",
+      "detail": "read_instructions=available, local_checks=available, skills=available, roles=unavailable (deployment is manage-meta-project's exclusive responsibility), hooks=unavailable (git pre-commit boundary gate not installed - optional follow-up)"
+    },
+    {
+      "name": "zero-diff verification (Scenario 3)",
+      "status": "pass",
+      "detail": "189 files before and after; exactly 3 documented remediation edits (waiver + 2 wording updates); no temp files, no .lock files, no strays"
+    },
+    {
+      "name": "check_boundaries --audit-tree",
+      "status": "pass",
+      "detail": "100% coverage, 159 files audited (Green 10, Yellow 142, Red 7)"
+    },
+    {
+      "name": "product privacy audit (walk mode, product tree)",
+      "status": "pass",
+      "detail": "CLEAN rc=0, 73 files, 0 findings"
+    },
+    {
+      "name": "whole-tree privacy audit (walk mode)",
+      "status": "pass",
+      "detail": "CLEAN rc=0, 159 files, 3 findings all WAIVED-INLINE INFO (2 self-waived observation rows, 1 wrapper _report_models.py:288 waiver)"
+    },
+    {
+      "name": "product battery carryover",
+      "status": "pass",
+      "detail": "8/8 modules (117.4s) verified minutes earlier; product tree byte-identical since (zero-diff); NOTE: tracked-mode audit inside the battery is vacuous until the first genesis commit - walk mode is the operative gate meanwhile (weak_spots section 2)"
+    },
+    {
+      "name": "history erasure provenance",
+      "status": "pass",
+      "detail": "Operator instruction (2026-12-17): commits erasable; full history preserved in verified git bundle ../meta-pc-corp-history-backup-20261217.bundle (22 commits) OUTSIDE the repo; fresh git init -b main with 0 commits; global git user.name/user.email unset - genesis commit will need an identity"
+    },
+    {
+      "name": "scenario provenance (repeat run)",
+      "status": "pass",
+      "detail": "Repeat Run Invariant honored: existing scenario reused from registry, no re-interview; user-confirmed dimensions unchanged (active_development, shared_repo); team dimensions remain mirrored-from-meta-project recommendations pending manage confirmation"
+    }
+  ],
+  "recommendations_for_manage": {
+    "suggested_roles": [],
+    "target_topology": "",
+    "dispatcher_binding": "orchestrator-hosted",
+    "interaction_mode": "route"
+  },
+  "blockers_and_unresolved": [],
+  "next_step_readiness": {
+    "ready": true,
+    "next_skill": "manage-meta-project",
+    "note": "Genesis commit of the fresh repo is pending operator decision (needs git identity); optional follow-ups: install git pre-commit boundary gate, verify live harness distribution (tasks.md Step 10), upstream dispatch fix (Step 6)"
+  }
+}

@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "init",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::init-agent",
+  "run_id": "init-20261217T160113Z-24dc0375",
+  "created_at": "2026-12-17T16:01:13Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "5910b272f26de48d6a344a06dd4d7824f00e4dc0",
+    "branch": "main",
+    "is_clean": false,
+    "modified_files": [
+      ".gitignore",
+      "AGENTS.md",
+      "README.md",
+      "README.ru.md",
+      ".agents/"
+    ],
+    "git_state_error": null
+  },
+  "input_fingerprints": {
+    ".agents/meta-project.json": "78d5b325ed38a04792de3ba39c8604b61051f34d0da373ee03e3cb2073cb9326",
+    ".agents/project_knowledge/boundaries.md": "3bfe4ad0cb1740ff30e2f21224af77e29875c8ab1bfdf29d3adb92441170bf89",
+    "AGENTS.md": "0d04d0c83bfb3844c75ff2a5545b84e9996b9d20b279f59f33dc992c198695b8"
+  },
+  "references": {
+    "registry": ".agents/meta-project.json",
+    "passport": "AGENTS.md",
+    "boundaries": ".agents/project_knowledge/boundaries.md"
+  },
+  "scenario": {
+    "profile": "active_development",
+    "deployment_mode": "shared_repo",
+    "collaboration_model": "triad",
+    "verification_policy": "strict_independent",
+    "delegation_level": "controlled",
+    "subagents": "enabled",
+    "handoff_relay": "enabled",
+    "constraints": [
+      "zero_dependency_core",
+      "fail_closed_boundaries",
+      "namespace_isolation",
+      "strict_portable_export_privacy"
+    ],
+    "unresolved_questions": []
+  },
+  "environment": {
+    "capabilities": {
+      "native_sessions": {
+        "status": "available",
+        "detail": "zcode: ListProjects, ListModels, ListSessions, CreateSession, OpenSession, ReadSession, SendToSession, WaitSessions, InterruptSession, SendMessage"
+      }
+    },
+    "constraints": []
+  },
+  "components": {
+    "created": [
+      ".agents/meta-project.json",
+      ".agents/project_knowledge/architecture.md",
+      ".agents/project_knowledge/boundaries.md",
+      ".agents/project_knowledge/observations.md",
+      ".agents/project_knowledge/tasks.md",
+      ".agents/project_knowledge/weak_spots.md",
+      ".agents/runtime/ (25 files verbatim: 17 scripts + 4 hooks + release_manifest.json; framework_version 1.0.0-beta.7)",
+      ".agents/skills/record-observation/SKILL.md",
+      ".agents/skills/sync-architecture/SKILL.md",
+      ".agents/skills/ground-meta-project/SKILL.md",
+      ".agents/reports/zc-main/init/ (this run report + latest.json)"
+    ],
+    "modified": [
+      "AGENTS.md (restructured to canonical 8-section passport; former internals moved verbatim to architecture.md sections 1.1 and 4, nothing deleted)",
+      ".gitignore (Meta-Project hygiene baseline appended, append-if-absent)",
+      "README.md, README.ru.md (canonical META-PROJECT:ENTRY badge block)",
+      "ZCode plugin cache hooks/dispatch.py (local hotfix, 8 import sites bare-import-first; backup dispatch.py.orig-beta7; upstream fix pending)",
+      ".agents/runtime/scripts/_report_models.py (inline PRIVACY-WAIVE: DOMAIN_ACCOUNT at line 288 - documented verbatim deviation)"
+    ],
+    "preserved": [
+      "scripts/, hooks/, skills/, templates/, tests/, docs/, packaging manifests (meta-pc-corp product suite - untouched)",
+      "former AGENTS.md content (moved, not deleted)",
+      "runtime overlay byte-identity (24 of 25 deployed files verbatim; 1 documented inline waiver)"
+    ]
+  },
+  "checks": [
+    {
+      "name": "meta-pc-corp test battery",
+      "status": "pass",
+      "detail": "tests/run_parallel.py 8/8 modules in 124.5s incl. test_integrity full-tree portable-export privacy audit"
+    },
+    {
+      "name": "privacy audit portable-export (.agents tree walk)",
+      "status": "pass",
+      "detail": "CLEAN rc=0 over 31 files; 3 findings all WAIVED-INLINE (DOMAIN_ACCOUNT false positives on git porcelain comment literals, digests a999f829/af19fb81)"
+    },
+    {
+      "name": "inspect_meta_project read-only",
+      "status": "pass",
+      "detail": "HEALTHY_REGISTERED for zc-main/zcode, runtime_context resolved, missing_components=[], conflicts=[]"
+    },
+    {
+      "name": "check_boundaries audit-tree",
+      "status": "pass",
+      "detail": "100% boundary coverage, 104 files audited (Green 13, Yellow 86, Red 5)"
+    },
+    {
+      "name": "plugin dispatch.py hotfix verification",
+      "status": "pass",
+      "detail": "8 sites patched bare-import-first; verified allow-Yellow, ask-Red (boundaries.md), ledger write unblocked for unrecorded chat, neighbour-repo regression allow; backup dispatch.py.orig-beta7 kept in plugin cache"
+    },
+    {
+      "name": "scenario provenance",
+      "status": "pass",
+      "detail": "user-confirmed: .agents/runtime overlay placement, active_development, shared_repo. Mirrored from the recorded meta-project scenario as agent recommendations pending manage confirmation: triad/quad, strict_independent, controlled, subagents enabled, handoff_relay enabled, orchestrator-hosted+route. AGENTS.md internals moved (not deleted) per user instruction to align with the meta-project passport pattern."
+    }
+  ],
+  "recommendations_for_manage": {
+    "suggested_roles": [],
+    "target_topology": "",
+    "dispatcher_binding": "orchestrator-hosted",
+    "interaction_mode": "route"
+  },
+  "blockers_and_unresolved": [],
+  "next_step_readiness": {
+    "ready": true,
+    "next_skill": "manage-meta-project",
+    "note": "Role deployment is manage's exclusive responsibility; confirm dispatcher binding (standalone vs orchestrator-hosted) and interaction mode (route vs chain) at manage intake - recorded values are mirrored recommendations pending user confirmation"
+  }
+}

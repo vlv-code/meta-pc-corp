@@ -1,0 +1,219 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "init",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::init-agent",
+  "run_id": "init-20261217T162733Z-2ddf4628",
+  "created_at": "2026-12-17T16:27:33Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "5910b272f26de48d6a344a06dd4d7824f00e4dc0",
+    "branch": "main",
+    "is_clean": false,
+    "modified_files": [
+      ".gitignore",
+      "meta-pc-corp/.claude-plugin/marketplace.json",
+      "meta-pc-corp/.claude-plugin/plugin.json",
+      "meta-pc-corp/.cursor-plugin/marketplace.json",
+      "meta-pc-corp/.cursor-plugin/plugin.json",
+      "meta-pc-corp/AGENTS.md",
+      "meta-pc-corp/LICENSE",
+      "meta-pc-corp/README.md",
+      "meta-pc-corp/README.ru.md",
+      "meta-pc-corp/docs/review-backlog.md",
+      "meta-pc-corp/docs/superpowers/plans/2026-12-17-meta-pc-corp-v1.md",
+      "meta-pc-corp/docs/superpowers/specs/2026-12-17-meta-pc-corp-design.md",
+      "meta-pc-corp/gemini-extension.json",
+      "meta-pc-corp/hooks.json",
+      "meta-pc-corp/hooks/README.md",
+      "meta-pc-corp/hooks/dispatch.py",
+      "meta-pc-corp/hooks/hooks.json",
+      "meta-pc-corp/hooks/install.py",
+      "meta-pc-corp/plugin.json",
+      "meta-pc-corp/scripts/__init__.py",
+      "meta-pc-corp/scripts/_common.py",
+      "meta-pc-corp/scripts/_privacy.py",
+      "meta-pc-corp/scripts/build_index.py",
+      "meta-pc-corp/scripts/check_access.py",
+      "meta-pc-corp/scripts/check_boundaries.py",
+      "meta-pc-corp/scripts/check_privacy.py",
+      "meta-pc-corp/scripts/compact_memory.py",
+      "meta-pc-corp/scripts/curate_inbox.py",
+      "meta-pc-corp/scripts/export_sanitized.py",
+      "meta-pc-corp/scripts/init_attic.py",
+      "meta-pc-corp/scripts/inspect_attic.py",
+      "meta-pc-corp/scripts/record_exp.py",
+      "meta-pc-corp/scripts/triage_incident.py",
+      "meta-pc-corp/scripts/tune_attic.py",
+      "meta-pc-corp/scripts/update_attic.py",
+      "meta-pc-corp/skills/curate-attic/SKILL.md",
+      "meta-pc-corp/skills/export-sanitized/SKILL.md",
+      "meta-pc-corp/skills/ground-attic/SKILL.md",
+      "meta-pc-corp/skills/harvest-artifact/SKILL.md",
+      "meta-pc-corp/skills/init-attic/SKILL.md",
+      "meta-pc-corp/skills/record-experience/SKILL.md",
+      "meta-pc-corp/skills/scan-attic/SKILL.md",
+      "meta-pc-corp/skills/triage-attic/SKILL.md",
+      "meta-pc-corp/skills/tune-attic/SKILL.md",
+      "meta-pc-corp/skills/update-attic/SKILL.md",
+      "meta-pc-corp/templates/AGENTS.md",
+      "meta-pc-corp/templates/experience/failures.md",
+      "meta-pc-corp/templates/experience/observations.md",
+      "meta-pc-corp/templates/experience/solutions.md",
+      "meta-pc-corp/templates/experience/tasks.md",
+      "meta-pc-corp/templates/gitignore.tmpl",
+      "meta-pc-corp/templates/inbox/README.md",
+      "meta-pc-corp/templates/knowledge/conventions/README.md",
+      "meta-pc-corp/templates/knowledge/environment/README.md",
+      "meta-pc-corp/templates/knowledge/infrastructure/README.md",
+      "meta-pc-corp/templates/knowledge/organization/README.md",
+      "meta-pc-corp/templates/policies/access.md",
+      "meta-pc-corp/templates/policies/boundaries.md",
+      "meta-pc-corp/templates/reports/curate_report.json",
+      "meta-pc-corp/templates/reports/init_report.json",
+      "meta-pc-corp/templates/reports/tune_report.json",
+      "meta-pc-corp/templates/reports/update_report.json",
+      "meta-pc-corp/templates/tools/catalog.md",
+      "meta-pc-corp/templates/workflows/README.md",
+      "meta-pc-corp/tests/run_parallel.py",
+      "meta-pc-corp/tests/test_boundaries_and_access.py",
+      "meta-pc-corp/tests/test_build_index.py",
+      "meta-pc-corp/tests/test_common_and_privacy.py",
+      "meta-pc-corp/tests/test_curate_tune_export_update.py",
+      "meta-pc-corp/tests/test_experience_and_triage.py",
+      "meta-pc-corp/tests/test_hooks.py",
+      "meta-pc-corp/tests/test_inspect_and_init.py",
+      "meta-pc-corp/tests/test_integrity.py",
+      ".agents/",
+      ".claude-plugin/",
+      ".cursor-plugin/",
+      "AGENTS.md",
+      "LICENSE",
+      "README.md",
+      "README.ru.md",
+      "hooks/",
+      "meta-pc-corp/.gitignore",
+      "scripts/",
+      "skills/",
+      "templates/"
+    ],
+    "git_state_error": null
+  },
+  "input_fingerprints": {
+    ".agents/meta-project.json": "78d5b325ed38a04792de3ba39c8604b61051f34d0da373ee03e3cb2073cb9326",
+    ".agents/project_knowledge/boundaries.md": "53073ee65ad31a35f33db5c31c7718046e9646228415f4435b8dacbfbdc9e71f",
+    "AGENTS.md": "59bf9e8e169ee837f6bd59fa0b8d8805f0bd1d2b2c201f8dbcc4329331854bf2"
+  },
+  "references": {
+    "registry": ".agents/meta-project.json",
+    "passport": "AGENTS.md",
+    "boundaries": ".agents/project_knowledge/boundaries.md"
+  },
+  "scenario": {
+    "profile": "active_development",
+    "deployment_mode": "shared_repo",
+    "collaboration_model": "triad",
+    "verification_policy": "strict_independent",
+    "delegation_level": "controlled",
+    "subagents": "enabled",
+    "handoff_relay": "enabled",
+    "constraints": [
+      "zero_dependency_core",
+      "fail_closed_boundaries",
+      "namespace_isolation",
+      "strict_portable_export_privacy"
+    ],
+    "unresolved_questions": []
+  },
+  "environment": {
+    "capabilities": {
+      "native_sessions": {
+        "status": "available",
+        "detail": "zcode: ListProjects, ListModels, ListSessions, CreateSession, OpenSession, ReadSession, SendToSession, WaitSessions, InterruptSession, SendMessage"
+      }
+    },
+    "constraints": []
+  },
+  "components": {
+    "created": [
+      "Root wrapper deployment (verbatim meta-project 1.0.0-beta.7): scripts/ (17 manifest scripts), hooks/ (dispatch.py, install.py, hooks.json, README.md), skills/ (12), templates/ (15), LICENSE (meta-project MIT)",
+      "Root AGENTS.md (canonical 8-section passport for the two-layer repository)",
+      "Root README.md + README.ru.md (structure guide + canonical META-PROJECT:ENTRY badge)",
+      "Root .claude-plugin/marketplace.json + .cursor-plugin/marketplace.json (forward plugin source to ./meta-pc-corp)",
+      ".agents/project_knowledge: observation #3 (architecture: structural shadowing resolution)",
+      ".agents/reports/zc-main/init: this run's report + latest.json"
+    ],
+    "modified": [
+      ".agents/project_knowledge/{boundaries,architecture,tasks,weak_spots}.md (rewritten for the two-layer layout; observations.md preserved append-only)",
+      "meta-pc-corp/AGENTS.md (restored to HEAD content + repository-position note)",
+      "meta-pc-corp/README.md, meta-pc-corp/README.ru.md (restored to HEAD; badge moved to root README)",
+      "meta-pc-corp/.gitignore (created: product hygiene block)"
+    ],
+    "preserved": [
+      "Entire product tree relocated via git renames (scripts/, hooks/, skills/, templates/, tests/, docs/, manifests, LICENSE) - byte-identical to HEAD except AGENTS.md position note",
+      ".agents/meta-project.json registry (scenario + zc-main installation unchanged)",
+      ".agents/skills/ (3 shell skills, verbatim)",
+      "Prior init report init-20261217T160113Z-24dc0375 (history)",
+      "ZCode plugin cache hotfix (defense-in-depth; backup dispatch.py.orig-beta7)"
+    ],
+    "retired": [
+      ".agents/runtime/ overlay (25 files) - superseded by canonical root deployment; the _report_models.py:288 privacy waiver moved from the overlay copy to a documented known-false-positive note (root deployment stays verbatim)"
+    ]
+  },
+  "checks": [
+    {
+      "name": "product battery (meta-pc-corp/tests/run_parallel.py)",
+      "status": "pass",
+      "detail": "8/8 modules in 117.4s from the subproject directory - product tree is self-contained (REPO_ROOT=parents[1] in all test modules)"
+    },
+    {
+      "name": "product privacy audit (portable-export, product tree)",
+      "status": "pass",
+      "detail": "CLEAN rc=0, 73 files, 0 findings"
+    },
+    {
+      "name": "root inspect_meta_project --read-only",
+      "status": "pass",
+      "detail": "HEALTHY_REGISTERED for zc-main/zcode, runtime_context resolved, missing=[], conflicts=[], foreign_instructions=[] (nested product AGENTS.md not flagged)"
+    },
+    {
+      "name": "root check_boundaries --audit-tree",
+      "status": "pass",
+      "detail": "100% coverage, 158 files audited (Green 10, Yellow 141, Red 7) - wrapper + product + .agents fully mapped"
+    },
+    {
+      "name": "plugin hook probes (patched cache dispatch)",
+      "status": "pass",
+      "detail": "root Yellow allow; root Red (boundaries.md) ask; product-context Yellow allow (repo_root resolves to repository root from subproject cwd - single workspace governs both layers); product Red (templates/policies/boundaries.md) ask via *boundaries.md"
+    },
+    {
+      "name": "whole-repo privacy sweep (tracked-files mode)",
+      "status": "pass",
+      "detail": "CLEAN 73 files pre-commit (root runtime untracked); post-commit known false positive documented in weak_spots section 2"
+    },
+    {
+      "name": "wrapper deployment verbatim",
+      "status": "pass",
+      "detail": "cmp cache vs deployed _common.py OK; 17 scripts = release manifest subset (dist_battery/sync_dist_branch excluded); non-manifest artifacts stripped"
+    },
+    {
+      "name": "scenario provenance",
+      "status": "pass",
+      "detail": "user-confirmed: active_development, shared_repo; two-layer layout per operator instruction (wrapper at repository base, product nested like meta-project/meta-project in the plugin cache); team dimensions mirrored from the recorded meta-project scenario pending manage confirmation"
+    }
+  ],
+  "recommendations_for_manage": {
+    "suggested_roles": [],
+    "target_topology": "",
+    "dispatcher_binding": "orchestrator-hosted",
+    "interaction_mode": "route"
+  },
+  "blockers_and_unresolved": [],
+  "next_step_readiness": {
+    "ready": true,
+    "next_skill": "manage-meta-project",
+    "note": "Commit of the restructure is pending operator decision; upstream dispatch fix tracked in tasks.md Step 6; product P0 backlog in tasks.md Steps 7-9; live harness distribution verification in tasks.md Step 10"
+  }
+}

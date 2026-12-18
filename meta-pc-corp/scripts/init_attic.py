@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""Non-destructive attic workspace initializer for meta-pc-corp."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+import platform
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+try:
+    from scripts._common import (
+        ATTIC_DIR,
+        SCHEMA_VERSION,
+        atomic_write_text,
+        normalize_relpath,
+        today_iso,
+        utc_now_iso,
+    )
+    from scripts.build_index import build_index
+    from scripts.check_access import (
+        DEFAULT_ACCESS_PROFILE,
+        VALID_ACCESS_PROFILES,
+        get_access_profile,
+    )
+    from scripts.inspect_attic import inspect_workspace
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts._common import (
+        ATTIC_DIR,
+        SCHEMA_VERSION,
+        atomic_write_text,
+        normalize_relpath,
+        today_iso,
+        utc_now_iso,
+    )
+    from scripts.build_index import build_index
+    from scripts.check_access import (
+        DEFAULT_ACCESS_PROFILE,
+        VALID_ACCESS_PROFILES,
+        get_access_profile,
+    )
+    from scripts.inspect_attic import inspect_workspace
+
+_WORKSPACE_DIRS = (
+    "policies",
+    "knowledge/organization",
+    "knowledge/infrastructure",
+    "knowledge/environment",
+    "knowledge/conventions",
+    "tools/scripts",
+    "tools/utilities",
+    "tools/drafts",
+    "experience",
+    "workflows",
+    "inbox",
+    "workspace",
+    "archive/experience",
+    "archive/inbox",
+    f"{ATTIC_DIR}/scripts",
+    f"{ATTIC_DIR}/skills",
+    f"{ATTIC_DIR}/reports",
+    f"{ATTIC_DIR}/runtime",
+)
+
+_PROBE_TOOLS = (
+    "git",
+    "ssh",
+    "jq",
+    "curl",
+    "docker",
+    "kubectl",
+    "ansible",
+    "ldapsearch",
+    "pwsh",
+    "powershell",
+    "rg",
+    "python3",
+    "python",
+)
+
+_CUSTOM_NOTES_HEADING = "## Custom Notes"
+
+
+def probe_host_environment() -> dict[str, object]:
+    """Read-only workstation probe returning non-sensitive platform & tool metadata."""
+    raw_shell = os.environ.get("SHELL") or os.environ.get("COMSPEC") or ""
+    shell_name = Path(raw_shell.replace("\\", "/")).name if raw_shell.strip() else "unknown"
+    found_tools = sorted(tool for tool in _PROBE_TOOLS if shutil.which(tool) is not None)
+    return {
+        "os_system": platform.system(),
+        "os_release": platform.release(),
+        "machine": platform.machine(),
+        "python_version": platform.python_version(),
+        "shell": shell_name or "unknown",
+        "available_tools": found_tools,
+    }
+
+
+def _render_host_profile(host_info: dict[str, object], existing_text: str | None) -> str:
+    today = today_iso()
+    tools = host_info.get("available_tools", [])
+    tools_str = ", ".join(f"`{t}`" for t in tools) if isinstance(tools, list) and tools else "(none detected)"
+
+    lines = [
+        "---",
+        "title: Host Environment Profile",
+        "kind: source-recipe",
+        'source: "local workstation probe"',
+        'refresh_tool: ".attic/scripts/init_attic.py --probe-host"',
+        "read_only: true",
+        "ttl_days: 30",
+        f"last_verified: {today}",
+        "---",
+        "",
+        "# Host Environment Profile",
+        "",
+        "> Auto-generated read-only `source-recipe` by `.attic/scripts/init_attic.py --probe-host`.",
+        "",
+        "| Field | Value |",
+        "| --- | --- |",
+        f"| OS | `{host_info.get('os_system', '')} {host_info.get('os_release', '')}` |",
+        f"| Machine | `{host_info.get('machine', '')}` |",
+        f"| Python | `{host_info.get('python_version', '')}` |",
+        f"| Shell | `{host_info.get('shell', 'unknown')}` |",
+        f"| Available tools | {tools_str} |",
+        "",
+    ]
+
+    if existing_text and _CUSTOM_NOTES_HEADING in existing_text:
+        idx = existing_text.index(_CUSTOM_NOTES_HEADING)
+        custom_tail = existing_text[idx:].rstrip("\r\n") + "\n"
+        lines.append(custom_tail.rstrip("\n"))
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def _walk_sorted_files(directory: Path) -> list[tuple[Path, str]]:
+    found: list[tuple[Path, str]] = []
+    if not directory.is_dir():
+        return found
+    for dirpath, dirnames, filenames in os.walk(directory):
+        dirnames[:] = sorted(d for d in dirnames if d not in ("__pycache__", ".git"))
+        for name in sorted(filenames):
+            if name.endswith(".pyc"):
+                continue
+            full = Path(dirpath) / name
+            rel = normalize_relpath(full, directory)
+            found.append((full, rel))
+    found.sort(key=lambda item: item[1])
+    return found
+
+
+def _render_access_policy(template_text: str, profile_name: str) -> str:
+    """Render the policy template frontmatter for a selected access profile.
+
+    Only the YAML frontmatter block is replaced with the canonical profile
+    rendering; the template body (guidance sections) is preserved verbatim.
+    Raises ``ValueError`` when the template has no frontmatter block, so the
+    caller can fail closed instead of deploying an unprofiled policy.
+    """
+    normalized = template_text.replace("\r\n", "\n")
+    lines = normalized.split("\n")
+    end_idx: int | None = None
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                end_idx = idx
+                break
+    if end_idx is None:
+        raise ValueError("access policy template has no YAML frontmatter block")
+
+    profile = get_access_profile(profile_name)
+    body = "\n".join(lines[end_idx + 1 :])
+
+    def _inline_list(value: object) -> str:
+        items = [str(item) for item in value] if isinstance(value, list) else []
+        return "[" + ", ".join(items) + "]"
+
+    header = [
+        "---",
+        f"# access_profile: {profile_name} (selected via init-attic --access-profile; default: {DEFAULT_ACCESS_PROFILE})",
+        f"allowed_harnesses: {_inline_list(profile['allowed_harnesses'])}",
+        f"allowed_models: {_inline_list(profile['allowed_models'])}",
+        f"unknown_model_policy: {profile['unknown_model_policy']}",
+        f"allowed_endpoints: {_inline_list(profile['allowed_endpoints'])}",
+        f"git_remote_policy: {profile['git_remote_policy']}",
+        f"allowed_git_remotes: {_inline_list(profile['allowed_git_remotes'])}",
+        "---",
+    ]
+    return "\n".join(header) + "\n" + body
+
+
+def _sync_text_or_bytes(
+    src: Path,
+    dest: Path,
+    dest_rel: str,
+    *,
+    overwrite_if_changed: bool,
+    dry_run: bool,
+    planned_actions: list[str],
+    created_files: list[str],
+    updated_files: list[str],
+    skipped_existing: list[str],
+    content_override: str | None = None,
+) -> None:
+    try:
+        src_text = src.read_text(encoding="utf-8").replace("\r\n", "\n")
+        is_text = True
+    except UnicodeDecodeError:
+        src_text = ""
+        is_text = False
+
+    if content_override is not None and is_text:
+        src_text = content_override.replace("\r\n", "\n")
+
+    if dest.exists():
+        if not overwrite_if_changed:
+            skipped_existing.append(dest_rel)
+            return
+        if is_text:
+            try:
+                cur_text = dest.read_text(encoding="utf-8").replace("\r\n", "\n")
+                same = cur_text == src_text
+            except (OSError, UnicodeDecodeError):
+                same = False
+        else:
+            try:
+                same = dest.read_bytes() == src.read_bytes()
+            except OSError:
+                same = False
+        if same:
+            skipped_existing.append(dest_rel)
+            return
+        if dry_run:
+            planned_actions.append(f"update {dest_rel}")
+        else:
+            if is_text:
+                atomic_write_text(dest, src_text)
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(src.read_bytes())
+            updated_files.append(dest_rel)
+        return
+
+    if dry_run:
+        planned_actions.append(f"create {dest_rel}")
+    else:
+        if is_text:
+            atomic_write_text(dest, src_text)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(src.read_bytes())
+        created_files.append(dest_rel)
+
+
+def init_workspace(
+    target: Path,
+    *,
+    harness: str = "generic",
+    probe_host: bool = False,
+    dry_run: bool = False,
+    force_foreign: bool = False,
+    source_repo: Path | None = None,
+    access_profile: str = DEFAULT_ACCESS_PROFILE,
+) -> dict[str, object]:
+    """Initialize or idempotently update a meta-pc-corp attic workspace."""
+    target_path = Path(target).resolve()
+    harness_name = harness.strip() if isinstance(harness, str) and harness.strip() else "generic"
+
+    # Fail closed on unknown access profiles BEFORE any workspace write.
+    try:
+        get_access_profile(access_profile)
+    except ValueError as exc:
+        return {
+            "status": "ERROR",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "error": str(exc),
+            "rc": 2,
+        }
+
+    if target_path.exists() and not target_path.is_dir():
+        return {
+            "status": "ERROR",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "error": f"target exists and is not a directory: {target_path.as_posix()}",
+            "rc": 2,
+        }
+
+    before = inspect_workspace(target_path, harness=harness_name)
+    state_before = str(before["state"])
+
+    if state_before == "INCOMPATIBLE_SCHEMA":
+        return {
+            "status": "REFUSED_INCOMPATIBLE_SCHEMA",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "issues": before["issues"],
+            "reason": "workspace has incompatible attic schema_version",
+            "rc": 2,
+        }
+
+    if state_before == "FOREIGN_WORKSPACE" and not force_foreign:
+        return {
+            "status": "REFUSED_FOREIGN_WORKSPACE",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "issues": before["issues"],
+            "reason": "foreign workspace markers detected; pass force_foreign=True / --force-foreign to proceed",
+            "rc": 1,
+        }
+
+    repo_root = (
+        Path(source_repo).resolve()
+        if source_repo is not None
+        else Path(__file__).resolve().parents[1]
+    )
+    templates_dir = repo_root / "templates"
+    scripts_src_dir = repo_root / "scripts"
+    skills_src_dir = repo_root / "skills"
+
+    allow_self_refresh = (
+        source_repo is None
+        and state_before in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS")
+        and repo_root == (target_path / ATTIC_DIR).resolve()
+    )
+    if not templates_dir.is_dir() and not allow_self_refresh:
+        return {
+            "status": "ERROR",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "error": f"templates directory not found in source_repo: {templates_dir.as_posix()}",
+            "rc": 2,
+        }
+
+    # Render the selected access profile over the policy template (fail closed:
+    # an unrenderable profile or frontmatter-less template aborts before writes).
+    access_content_override: str | None = None
+    access_src = templates_dir / "policies" / "access.md"
+    if templates_dir.is_dir() and access_src.is_file():
+        try:
+            access_content_override = _render_access_policy(
+                access_src.read_text(encoding="utf-8").replace("\r\n", "\n"),
+                access_profile,
+            )
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return {
+                "status": "ERROR",
+                "target": target_path.as_posix(),
+                "harness": harness_name,
+                "error": f"cannot render access profile {access_profile!r}: {exc}",
+                "rc": 2,
+            }
+
+    planned_actions: list[str] = []
+    created_files: list[str] = []
+    updated_files: list[str] = []
+    skipped_existing: list[str] = []
+
+    # 1. Create workspace directories
+    if not target_path.exists():
+        if dry_run:
+            planned_actions.append(f"mkdir {target_path.as_posix()}")
+        else:
+            target_path.mkdir(parents=True, exist_ok=True)
+    for rel_dir in _WORKSPACE_DIRS:
+        d = target_path / rel_dir
+        if not d.exists():
+            if dry_run:
+                planned_actions.append(f"mkdir {rel_dir}/")
+            else:
+                d.mkdir(parents=True, exist_ok=True)
+
+    # 2. Copy missing template files (never overwrite existing files)
+    if templates_dir.is_dir():
+        for src, rel in _walk_sorted_files(templates_dir):
+            if rel.startswith("reports/"):
+                continue
+            dest_rel = ".gitignore" if rel == "gitignore.tmpl" else rel
+            dest = target_path / dest_rel
+            _sync_text_or_bytes(
+                src,
+                dest,
+                dest_rel,
+                overwrite_if_changed=False,
+                dry_run=dry_run,
+                planned_actions=planned_actions,
+                created_files=created_files,
+                updated_files=updated_files,
+                skipped_existing=skipped_existing,
+                content_override=(
+                    access_content_override if dest_rel == "policies/access.md" else None
+                ),
+            )
+
+    # 3. Copy Python stdlib .py scripts into .attic/scripts/
+    target_scripts_dir = target_path / ATTIC_DIR / "scripts"
+    if scripts_src_dir.is_dir() and scripts_src_dir.resolve() != target_scripts_dir.resolve():
+        for src in sorted(scripts_src_dir.glob("*.py"), key=lambda p: p.name):
+            if not src.is_file():
+                continue
+            dest_rel = f"{ATTIC_DIR}/scripts/{src.name}"
+            dest = target_scripts_dir / src.name
+            _sync_text_or_bytes(
+                src,
+                dest,
+                dest_rel,
+                overwrite_if_changed=True,
+                dry_run=dry_run,
+                planned_actions=planned_actions,
+                created_files=created_files,
+                updated_files=updated_files,
+                skipped_existing=skipped_existing,
+            )
+
+    # 4. Proactively copy source_repo/skills/ into .attic/skills/ when present with skill folders
+    target_skills_dir = target_path / ATTIC_DIR / "skills"
+    if skills_src_dir.is_dir() and skills_src_dir.resolve() != target_skills_dir.resolve():
+        skill_folders = [
+            d for d in sorted(skills_src_dir.iterdir(), key=lambda p: p.name)
+            if d.is_dir() and not d.name.startswith(".")
+        ]
+        if skill_folders:
+            for folder in skill_folders:
+                for src, rel in _walk_sorted_files(folder):
+                    dest_rel = f"{ATTIC_DIR}/skills/{folder.name}/{rel}"
+                    dest = target_skills_dir / folder.name / rel
+                    _sync_text_or_bytes(
+                        src,
+                        dest,
+                        dest_rel,
+                        overwrite_if_changed=True,
+                        dry_run=dry_run,
+                        planned_actions=planned_actions,
+                        created_files=created_files,
+                        updated_files=updated_files,
+                        skipped_existing=skipped_existing,
+                    )
+
+    # 5. Create or update .attic/attic.json
+    attic_json_rel = f"{ATTIC_DIR}/attic.json"
+    attic_json_path = target_path / attic_json_rel
+    existing_attic: dict[str, Any] = {}
+    attic_existed = attic_json_path.is_file()
+    if attic_existed:
+        try:
+            loaded = json.loads(attic_json_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing_attic = loaded
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            existing_attic = {}
+
+    now_iso = utc_now_iso()
+    raw_created = existing_attic.get("created_at")
+    created_at = raw_created if isinstance(raw_created, str) and raw_created.strip() else now_iso
+    raw_harnesses = existing_attic.get("harnesses")
+    existing_harnesses = (
+        [h.strip() for h in raw_harnesses if isinstance(h, str) and h.strip()]
+        if isinstance(raw_harnesses, list)
+        else []
+    )
+    merged_harnesses = sorted({*existing_harnesses, harness_name})
+
+    attic_payload = {
+        **existing_attic,
+        "schema_version": SCHEMA_VERSION,
+        "profile": "corp-attic",
+        "created_at": created_at,
+        "updated_at": now_iso,
+        "harnesses": merged_harnesses,
+    }
+    if dry_run:
+        planned_actions.append(f"{'update' if attic_existed else 'create'} {attic_json_rel}")
+    else:
+        atomic_write_text(
+            attic_json_path,
+            json.dumps(attic_payload, indent=2, ensure_ascii=False) + "\n",
+        )
+        if attic_existed:
+            updated_files.append(attic_json_rel)
+        else:
+            created_files.append(attic_json_rel)
+
+    # 6. Optional host environment probe
+    if probe_host:
+        hp_rel = "knowledge/environment/host-profile.md"
+        hp_path = target_path / hp_rel
+        hp_existed = hp_path.is_file()
+        existing_hp_text: str | None = None
+        if hp_existed:
+            try:
+                existing_hp_text = hp_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                existing_hp_text = None
+        if dry_run:
+            planned_actions.append(f"{'update' if hp_existed else 'create'} {hp_rel}")
+        else:
+            host_info = probe_host_environment()
+            hp_text = _render_host_profile(host_info, existing_hp_text)
+            atomic_write_text(hp_path, hp_text)
+            if hp_existed:
+                updated_files.append(hp_rel)
+            else:
+                created_files.append(hp_rel)
+
+    # 7. Build .attic/index.md
+    index_rel = f"{ATTIC_DIR}/index.md"
+    index_existed = (target_path / index_rel).is_file()
+    if dry_run:
+        planned_actions.append(f"build {index_rel}")
+        planned_actions.append(f"write {ATTIC_DIR}/reports/init-<timestamp>.json")
+        return {
+            "status": "DRY_RUN",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "planned_actions": planned_actions,
+            "rc": 0,
+        }
+
+    build_index(target_path, write=True)
+    if index_existed:
+        updated_files.append(index_rel)
+    else:
+        created_files.append(index_rel)
+
+    # 8. Inspect post-init state & write structured init report
+    after = inspect_workspace(target_path, harness=harness_name)
+    state_after = str(after["state"])
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    report_rel = f"{ATTIC_DIR}/reports/init-{stamp}.json"
+    report_payload = {
+        "schema_version": SCHEMA_VERSION,
+        "report_type": "init",
+        "generated_at": now_iso,
+        "status": "OK",
+        "mode": "init" if state_before == "NONE" else "reinit",
+        "harness": harness_name,
+        "state_before": state_before,
+        "state_after": state_after,
+        "created": created_files,
+        "updated": updated_files,
+        "skipped": skipped_existing,
+        "warnings": list(after.get("issues", [])),  # type: ignore[arg-type]
+    }
+    atomic_write_text(
+        target_path / report_rel,
+        json.dumps(report_payload, indent=2, ensure_ascii=False) + "\n",
+    )
+
+    return {
+        "status": "OK",
+        "target": target_path.as_posix(),
+        "harness": harness_name,
+        "state_before": state_before,
+        "state_after": state_after,
+        "created_files": created_files,
+        "updated_files": updated_files,
+        "skipped_existing": skipped_existing,
+        "report_path": report_rel,
+        "rc": 0,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="init_attic",
+        description="Non-destructive initializer for meta-pc-corp attic workspaces.",
+    )
+    parser.add_argument("--target", default=".", help="Target workspace directory (default: .)")
+    parser.add_argument("--harness", default="generic", help="Harness identifier (default: generic)")
+    parser.add_argument(
+        "--probe-host",
+        action="store_true",
+        help="Generate/refresh knowledge/environment/host-profile.md from local workstation probe",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show planned actions without performing any filesystem writes",
+    )
+    parser.add_argument(
+        "--force-foreign",
+        action="store_true",
+        help="Allow initialization alongside foreign workspace markers without overwriting them",
+    )
+    parser.add_argument(
+        "--access-profile",
+        default=DEFAULT_ACCESS_PROFILE,
+        choices=list(VALID_ACCESS_PROFILES),
+        help=(
+            "Access policy profile deployed to policies/access.md "
+            f"(default: {DEFAULT_ACCESS_PROFILE})"
+        ),
+    )
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    args = parser.parse_args(argv)
+
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+    try:
+        result = init_workspace(
+            Path(args.target),
+            harness=args.harness,
+            probe_host=bool(args.probe_host),
+            dry_run=bool(args.dry_run),
+            force_foreign=bool(args.force_foreign),
+            access_profile=args.access_profile,
+        )
+    except OSError as exc:
+        result = {
+            "status": "ERROR",
+            "target": Path(args.target).resolve().as_posix(),
+            "error": str(exc),
+            "rc": 2,
+        }
+
+    status = str(result.get("status", "ERROR"))
+    if status in ("OK", "DRY_RUN"):
+        rc = 0
+    elif status == "REFUSED_FOREIGN_WORKSPACE":
+        rc = 1
+    else:
+        rc = 2
+
+    if args.json:
+        payload = {**result, "rc": rc}
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        if status == "DRY_RUN":
+            print(f"[INIT-DRY-RUN] target={result['target']} state_before={result['state_before']}")
+            for action in result.get("planned_actions", []):  # type: ignore[attr-defined]
+                print(f"  plan: {action}")
+        elif status == "OK":
+            print(
+                f"[INIT] status=OK target={result['target']} "
+                f"{result['state_before']}->{result['state_after']} "
+                f"created={len(result['created_files'])} "  # type: ignore[arg-type]
+                f"updated={len(result['updated_files'])} "  # type: ignore[arg-type]
+                f"skipped={len(result['skipped_existing'])} "  # type: ignore[arg-type]
+                f"report={result['report_path']}"
+            )
+        else:
+            msg = result.get("reason") or result.get("error") or status
+            sys.stderr.write(f"[INIT-{status}] {msg}\n")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

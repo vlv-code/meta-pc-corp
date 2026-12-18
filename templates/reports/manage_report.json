@@ -1,0 +1,110 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "manage",
+  "project_id": "vlv-code/meta-project",
+  "installation_id": "ag-main",
+  "harness_id": "antigravity",
+  "actor_id": "vlv-code/meta-project::antigravity::ag-main::agent-dev-lead",
+  "run_id": "20261115T005500Z-e5f6g7h8",
+  "init_run_id": "20261115T005300Z-a1b2c3d4",
+  "created_at": "2026-11-15T00:55:00Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "9d2329b9fcb697daaa79cc7adea7f6c6d9b4e42a",
+    "branch": "main",
+    "is_clean": true,
+    "modified_files": []
+  },
+  "input_fingerprints": {
+    ".agents/meta-project.json": "4a376b42b1fc3ef1bf690beaaff90c9b7353d6c5c1f4cf9eb6fef1d52d279dec",
+    ".agents/project_knowledge/boundaries.md": "dc83e081b11574832c552af3c050aa97a4c26aa8cfebbd2a74f4a06235e4576d",
+    "AGENTS.md": "f9ee77d642bff0613eb76dc0bf68a27782e02fc800c13b92f7de052b6fa8e45a"
+  },
+  "scenario": {
+    "profile": "active_development",
+    "collaboration_model": "triad",
+    "verification_policy": "strict_independent"
+  },
+  "roles": {
+    "preserved": [
+      "agent-dev-lead",
+      "agent-quality-guardian",
+      "agent-github-steward"
+    ],
+    "created": [],
+    "adapted": [],
+    "archived": []
+  },
+  "bindings": {
+    "agent-dev-lead": {
+      "ag-main": {
+        "status": "active",
+        "actor_id": "vlv-code/meta-project::antigravity::ag-main::agent-dev-lead",
+        "profile_path": ".agents/team/agent-dev-lead/profile.md"
+      }
+    },
+    "agent-quality-guardian": {
+      "ag-main": {
+        "status": "active",
+        "actor_id": "vlv-code/meta-project::antigravity::ag-main::agent-quality-guardian",
+        "profile_path": ".agents/team/agent-quality-guardian/profile.md"
+      }
+    },
+    "agent-github-steward": {
+      "ag-main": {
+        "status": "active",
+        "actor_id": "vlv-code/meta-project::antigravity::ag-main::agent-github-steward",
+        "profile_path": ".agents/team/agent-github-steward/profile.md"
+      }
+    }
+  },
+  "changes": [
+    {
+      "kind": "set_orchestration",
+      "installation": "ag-main"
+    }
+  ],
+  "effective_capabilities": {
+    "team_readiness": "ready",
+    "verification_gate": "enforced",
+    "manual_steps_required": false
+  },
+  "checks": [
+    {
+      "name": "verify_identity",
+      "command": "python scripts/verify_identity.py --check",
+      "status": "pass",
+      "output_summary": "All roles in sync"
+    }
+  ],
+  "remaining_manual_actions": [],
+  "launch": {
+    "binding": "orchestrator-hosted",
+    "interaction_mode": "route",
+    "models": {
+      "agent-dev-lead": "antigravity/default",
+      "agent-quality-guardian": "antigravity/default",
+      "agent-github-steward": "antigravity/default"
+    },
+    "roles": {
+      "agent-dev-lead": {
+        "session_id": "1a2b3c4d-5e6f-4a5b-8c9d-0e1f2a3b4c5d",
+        "model": "antigravity/default",
+        "activation": "verified",
+        "attempts": 1
+      },
+      "agent-quality-guardian": {
+        "session_id": "2b3c4d5e-6f7a-4b5c-9d0e-1f2a3b4c5d6e",
+        "model": "antigravity/default",
+        "activation": "verified",
+        "attempts": 1
+      },
+      "agent-github-steward": {
+        "session_id": "3c4d5e6f-7a8b-4c5d-ae1f-2a3b4c5d6e7f",
+        "model": "antigravity/default",
+        "activation": "verified",
+        "attempts": 1
+      }
+    }
+  }
+}

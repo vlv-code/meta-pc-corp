@@ -1,0 +1,501 @@
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+class TestCommonHelpers(unittest.TestCase):
+    def test_constants_and_time_helpers(self):
+        from scripts._common import ATTIC_DIR, SCHEMA_VERSION, today_iso, utc_now_iso
+
+        self.assertEqual(ATTIC_DIR, ".attic")
+        self.assertEqual(SCHEMA_VERSION, 1)
+        self.assertRegex(today_iso(), r"^\d{4}-\d{2}-\d{2}$")
+        self.assertRegex(utc_now_iso(), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def test_parse_frontmatter_extracts_scalars_lists_and_quotes(self):
+        from scripts._common import parse_frontmatter
+
+        raw = (
+            "---\n"
+            "kind: source-recipe\n"
+            "read_only: true\n"
+            "archived: false\n"
+            "ttl_days: 30\n"
+            "offset: -5\n"
+            "last_verified: 2026-12-17\n"
+            "quoted_bool: \"true\"\n"
+            "quoted_int: '30'\n"
+            "quoted_colon: \"a: b\"\n"
+            "tags: [ad, inventory]\n"
+            "empty_list: []\n"
+            "---\n"
+            "# Title\nBody\n"
+        )
+        meta, body = parse_frontmatter(raw)
+        self.assertEqual(meta["kind"], "source-recipe")
+        self.assertIs(meta["read_only"], True)
+        self.assertIs(meta["archived"], False)
+        self.assertEqual(meta["ttl_days"], 30)
+        self.assertEqual(meta["offset"], -5)
+        self.assertEqual(meta["last_verified"], "2026-12-17")
+        self.assertEqual(meta["quoted_bool"], "true")
+        self.assertEqual(meta["quoted_int"], "30")
+        self.assertEqual(meta["quoted_colon"], "a: b")
+        self.assertEqual(meta["tags"], ["ad", "inventory"])
+        self.assertEqual(meta["empty_list"], [])
+        self.assertTrue(body.startswith("# Title"))
+
+    def test_parse_frontmatter_multiline_lists_and_crlf(self):
+        from scripts._common import parse_frontmatter
+
+        raw = (
+            "---\r\n"
+            "name: test-item\r\n"
+            "items:\r\n"
+            "  - first\r\n"
+            "  - \"second: item\"\r\n"
+            "  - 42\r\n"
+            "---\r\n"
+            "Body text\r\n"
+        )
+        meta, body = parse_frontmatter(raw)
+        self.assertEqual(meta["name"], "test-item")
+        self.assertEqual(meta["items"], ["first", "second: item", 42])
+        self.assertEqual(body, "Body text\n")
+
+    def test_parse_frontmatter_without_frontmatter(self):
+        from scripts._common import parse_frontmatter
+
+        raw = "# Plain Markdown\nNo frontmatter here.\n"
+        meta, body = parse_frontmatter(raw)
+        self.assertEqual(meta, {})
+        self.assertEqual(body, raw)
+
+    def test_normalize_relpath_normalizes_backslashes_and_rejects_traversal(self):
+        from scripts._common import normalize_relpath
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(normalize_relpath("inbox\\note.md", root), "inbox/note.md")
+            self.assertEqual(normalize_relpath("sub/../inbox/note.md", root), "inbox/note.md")
+            with self.assertRaises(ValueError):
+                normalize_relpath("../outside.txt", root)
+            outside_abs = root.parent / "outside.txt"
+            with self.assertRaises(ValueError):
+                normalize_relpath(outside_abs, root)
+
+    def test_atomic_write_text_creates_parents_and_writes_lf(self):
+        from scripts._common import atomic_write_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "dir" / "note.md"
+            atomic_write_text(target, "line1\nline2\n")
+            raw_bytes = target.read_bytes()
+            self.assertEqual(raw_bytes, b"line1\nline2\n")
+            atomic_write_text(target, "updated\n")
+            self.assertEqual(target.read_bytes(), b"updated\n")
+            leftovers = [p for p in target.parent.iterdir() if p.name.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
+    def test_find_attic_root(self):
+        from scripts._common import ATTIC_DIR, find_attic_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            # Mode 1: .attic/attic.json
+            attic1 = base / "attic1"
+            (attic1 / ATTIC_DIR).mkdir(parents=True)
+            (attic1 / ATTIC_DIR / "attic.json").write_text("{}", encoding="utf-8")
+            nested1 = attic1 / "knowledge" / "org"
+            nested1.mkdir(parents=True)
+            self.assertEqual(find_attic_root(nested1), attic1)
+
+            # Mode 2: policies/boundaries.md + .attic/
+            attic2 = base / "attic2"
+            (attic2 / ATTIC_DIR).mkdir(parents=True)
+            (attic2 / "policies").mkdir(parents=True)
+            (attic2 / "policies" / "boundaries.md").write_text("# Boundaries\n", encoding="utf-8")
+            nested2 = attic2 / "inbox"
+            nested2.mkdir(parents=True)
+            self.assertEqual(find_attic_root(nested2), attic2)
+
+            # Outside any attic
+            outside = base / "plain"
+            outside.mkdir()
+            self.assertIsNone(find_attic_root(outside))
+
+
+class TestDualProfilePrivacy(unittest.TestCase):
+    def test_corp_attic_allows_internal_infra_but_marks_review_categories(self):
+        from scripts._privacy import classify, sanitize_or_refuse
+
+        corp_ip = "10." + "20.30.40"
+        corp_dns = "dc01." + "corp." + "local"
+        unc_path = "\\\\" + "filesrv01\\it\\scripts"
+        win_user = "C:\\" + "Users\\jdoe\\work"
+        posix_user = "/ho" + "me/jdoe/work"
+        temp_path = "/tm" + "p/tmpAbCdEf12"
+        host = "DESKTOP" + "-AB12CD3"
+
+        corp_text = (
+            f"DC {corp_dns} at {corp_ip} share {unc_path} "
+            f"from {win_user} or {posix_user} tmp {temp_path} on {host}"
+        )
+        findings = classify(corp_text, profile="corp-attic")
+        blocking = [f for f in findings if f.severity == "BLOCK"]
+        self.assertEqual(blocking, [])
+
+        acct = "CORP" + "\\jdoe"
+        email = "jdoe@" + "corp-domain.org"
+        sess = "sess" + "_abc123def"
+        review_text = f"Owner {acct} ({email}) session {sess}"
+        review_findings = classify(review_text, profile="corp-attic")
+        self.assertEqual(
+            {f.category for f in review_findings},
+            {"DOMAIN_ACCOUNT", "EMAIL", "SESSION_ID"},
+        )
+        self.assertTrue(all(f.severity == "REVIEW" for f in review_findings))
+
+        out_text, out_findings = sanitize_or_refuse(corp_text, profile="corp-attic")
+        self.assertEqual(out_text, corp_text)
+        self.assertEqual(out_findings, [])
+
+    def test_corp_attic_refuses_secrets_without_echo(self):
+        from scripts._privacy import PrivacyRefusal, sanitize_or_refuse
+
+        secret = "ghp_" + "1234567890abcdef1234567890abcdef1234"
+        with self.assertRaises(PrivacyRefusal) as ctx:
+            sanitize_or_refuse(f"{'api'}_token = '{secret}'\n", profile="corp-attic")
+        self.assertIsInstance(ctx.exception, ValueError)
+        self.assertNotIn(secret, str(ctx.exception))
+        self.assertTrue(any(f.category == "CREDENTIAL" for f in ctx.exception.findings))
+
+        pem_secret = "AAAA" + "FAKEKEYDATA12345"
+        pem = (
+            "-----BEGIN " + "OPENSSH PRIVATE KEY-----\n"
+            f"{pem_secret}\n"
+            "-----END " + "OPENSSH PRIVATE KEY-----\n"
+        )
+        with self.assertRaises(PrivacyRefusal) as pem_ctx:
+            sanitize_or_refuse(pem, profile="corp-attic")
+        self.assertNotIn(pem_secret, str(pem_ctx.exception))
+        self.assertTrue(any(f.category == "PRIVATE_KEY" for f in pem_ctx.exception.findings))
+
+    def test_portable_export_blocks_and_redacts_deterministically(self):
+        from scripts._privacy import classify, redact, sanitize_or_refuse
+
+        ip1 = "10." + "20.30.40"
+        dns1 = "dc01." + "corp." + "local"
+        acct1 = "CORP" + "\\jdoe"
+        win_path = "C:\\" + "Users\\jdoe\\work"
+        temp_path = "C:\\" + "Users\\jdoe\\App" + "Data\\Local\\Temp\\build1"
+        unc = "\\\\" + "filesrv01\\it\\scripts"
+        email1 = "jdoe@" + "corp-domain.org"
+        sess1 = "sess" + "_xyz987654"
+
+        corp_text = (
+            f"Connect to {ip1} ({dns1}) and repeat {ip1} "
+            f"using {acct1} from {win_path} temp {temp_path} "
+            f"share {unc} host filesrv01 mail {email1} id {sess1}"
+        )
+        findings = classify(corp_text, profile="portable-export")
+        blocking_cats = {f.category for f in findings if f.severity == "BLOCK"}
+        self.assertTrue(
+            {
+                "INTERNAL_IP",
+                "INTERNAL_DNS",
+                "DOMAIN_ACCOUNT",
+                "LOCAL_USER_PATH",
+                "LOCAL_TEMP_PATH",
+                "UNC_PATH",
+                "HOSTNAME",
+            }.issubset(blocking_cats)
+        )
+        review_cats = {f.category for f in findings if f.severity == "REVIEW"}
+        self.assertEqual(review_cats, {"EMAIL", "SESSION_ID"})
+
+        redacted, _ = redact(corp_text, profile="portable-export")
+        for sensitive in (ip1, dns1, acct1, "C:\\" + "Users\\jdoe", unc, "filesrv01", email1, sess1):
+            self.assertNotIn(sensitive, redacted)
+        self.assertEqual(redacted.count("<SERVER_01>"), 2)
+        self.assertIn("<USER_01>", redacted)
+        self.assertIn("<LOCAL_USER_HOME>", redacted)
+        self.assertIn("<LOCAL_TEMP>", redacted)
+        self.assertIn("<UNC_SHARE>", redacted)
+        self.assertIn("<EMAIL_01>", redacted)
+        self.assertIn("<SESSION_01>", redacted)
+
+        sanitized, _ = sanitize_or_refuse(corp_text, profile="portable-export")
+        self.assertEqual(sanitized, redacted)
+
+    def test_portable_export_redact_refuses_secrets(self):
+        from scripts._privacy import PrivacyRefusal, redact
+
+        token = "sk-" + "proj1234567890abcdef1234567890"
+        with self.assertRaises(PrivacyRefusal) as ctx:
+            redact(f"OpenAI key {token}", profile="portable-export")
+        self.assertNotIn(token, str(ctx.exception))
+
+    def test_allowlist_and_code_fp_resistance(self):
+        from scripts._privacy import classify
+
+        safe_text = (
+            "Doc IPs 192.0.2.10, 198.51.100.20, 203.0.113.30 and loopback 127.0.0.1\n"
+            "Emails: user@example.com, ci@sub.example.org, qa@dummy.test, x@a.invalid\n"
+            "Code: token = hashlib.sha256(x)\n"
+            "Const: secret = __ZERO_DEPTH__\n"
+            "Attr: self.LOCAL = True\n"
+        )
+        self.assertEqual(classify(safe_text, profile="portable-export"), [])
+
+    def test_unknown_profile_fails_closed(self):
+        from scripts._privacy import classify
+
+        with self.assertRaises(ValueError):
+            classify("hello", profile="unknown-profile")
+
+    def test_internal_dns_email_does_not_leak_local_part(self):
+        from scripts._privacy import classify, redact
+
+        corp_email = "ivan.petrov@" + "dc01." + "corp." + "local"
+        corp_email2 = "jdoe@" + "company." + "corp"
+
+        attic_findings = classify(corp_email, profile="corp-attic")
+        self.assertEqual(len(attic_findings), 1)
+        self.assertEqual(attic_findings[0].category, "EMAIL")
+        self.assertEqual(attic_findings[0].severity, "REVIEW")
+
+        redacted, export_findings = redact(
+            f"{corp_email} and {corp_email2}", profile="portable-export"
+        )
+        self.assertEqual(redacted, "<EMAIL_01> and <EMAIL_02>")
+        self.assertNotIn("ivan.petrov", redacted)
+        self.assertNotIn("jdoe", redacted)
+        self.assertEqual([f.category for f in export_findings], ["EMAIL", "EMAIL"])
+
+    def test_url_with_port_and_at_in_path_not_flagged_as_credential(self):
+        from scripts._privacy import classify
+
+        safe_url1 = "https://api.example.com:8443/users/user@example.com"
+        safe_url2 = "http://localhost:3000/@scope/pkg"
+        self.assertEqual(classify(f"{safe_url1} {safe_url2}", profile="portable-export"), [])
+
+        cred_url = "https://" + "svc_user:" + "s3cr3tPass@" + "api.example.com/v1"
+        cred_findings = classify(cred_url, profile="corp-attic")
+        self.assertEqual([f.category for f in cred_findings], ["CREDENTIAL"])
+
+    def test_local_user_path_does_not_swallow_prose_or_punctuation(self):
+        from scripts._privacy import redact
+
+        p_jdoe = "C:\\" + "Users\\jdoe"
+        prose_out, _ = redact(f"{p_jdoe} or C:\\Temp\\x", profile="portable-export")
+        self.assertEqual(prose_out, "<LOCAL_USER_HOME> or C:\\Temp\\x")
+
+        punct_in = f"({p_jdoe}), [{p_jdoe}]; \"{p_jdoe}\": '{p_jdoe}'"
+        punct_out, _ = redact(punct_in, profile="portable-export")
+        self.assertEqual(
+            punct_out,
+            "(<LOCAL_USER_HOME>), [<LOCAL_USER_HOME>]; \"<LOCAL_USER_HOME>\": '<LOCAL_USER_HOME>'",
+        )
+
+        multi_word = "C:\\" + "Users\\John Doe\\Documents"
+        multi_out, _ = redact(multi_word, profile="portable-export")
+        self.assertEqual(multi_out, "<LOCAL_USER_HOME>\\Documents")
+
+    def test_domain_account_wrapper_parity_exclusion_class_with_documented_misses(self):
+        """Wrapper-1.0.1 parity contract (adjudicated 2026-12-18, packet h-cb5023c835c3).
+
+        The post-backslash exclusion is the wrapper's letter-escape class
+        ``[nrtux'"0_]``: a user part starting with any of those characters is
+        treated as an escape (or markdown ``\\_``), not an account, and PASSES
+        the rule. This is a DOCUMENTED MISS CLASS (honest-security-boundaries
+        North Star): real accounts such as CORP\\root or CORP\\netops are
+        invisible to product DOMAIN_ACCOUNT detection under parity; the
+        wrapper-side corpus and human review remain the backstop. Canonical
+        accounts (user part starting with any other character) still block
+        and redact.
+        """
+        from scripts._privacy import classify, redact
+
+        # Wrapper illustrative literal shapes (wrapper scripts/_privacy.py
+        # L162/L173 comment prose) pass the product rule in both profiles.
+        for literal in (r"DOMAIN\user", r"DOMAIN\name", r"DOMAIN\txt"):
+            self.assertEqual(classify(literal, profile="corp-attic"), [], literal)
+            self.assertEqual(classify(literal, profile="portable-export"), [], literal)
+
+        # Escape false-positive class keeps passing (pre-existing assertion).
+        escapes = r'ERR\n ERR\r\n ERR\t" ERR\x0a ERR\u0020'
+        self.assertEqual(classify(escapes, profile="portable-export"), [])
+
+        # Documented miss class: user part starting with each excluded char.
+        misses = [
+            "CORP" + "\\user01",  # u
+            "CORP" + "\\root",  # r
+            "CORP" + "\\tadmin",  # t
+            "CORP" + "\\rsmith",  # r
+            "CORP" + "\\netops",  # n
+            "CORP" + "\\xport",  # x
+            "CORP" + "\\'svcacct",  # '
+            "CORP" + '\\"nameacct',  # "
+            "CORP" + "\\_svc",  # _
+            "CORP" + "\\01adm",  # 0
+        ]
+        for acct in misses:
+            for profile in ("corp-attic", "portable-export"):
+                cats = {f.category for f in classify(acct, profile=profile)}
+                self.assertNotIn("DOMAIN_ACCOUNT", cats, f"{acct!r} in {profile}")
+
+        # Negatives STILL block: canonical account class.
+        acct = "CORP" + "\\jdoe"
+        attic_f = classify(acct, profile="corp-attic")
+        self.assertEqual([(f.category, f.severity) for f in attic_f], [("DOMAIN_ACCOUNT", "REVIEW")], acct)
+        export_f = classify(acct, profile="portable-export")
+        self.assertEqual([(f.category, f.severity) for f in export_f], [("DOMAIN_ACCOUNT", "BLOCK")], acct)
+        redacted, _ = redact(acct, profile="portable-export")
+        self.assertEqual(redacted, "<USER_01>", acct)
+
+        # Adversarial boundaries: other non-excluded user-part starts block.
+        for other in ("CORP" + "\\svc-backup", "ACME" + "\\Adm01", "WORKGROUP" + "\\j.doe"):
+            export_other = classify(other, profile="portable-export")
+            self.assertIn("DOMAIN_ACCOUNT", {f.category for f in export_other}, other)
+
+        # One-letter user parts still never match ({2,}).
+        for short in ("CORP" + "\\j", "ACME" + "\\a"):
+            short_f = classify(short, profile="portable-export")
+            self.assertNotIn("DOMAIN_ACCOUNT", {f.category for f in short_f}, short)
+
+        # Lowercase-domain path fragments still never match.
+        for frag in ("cache\\meta-project", "resources\\glm", "workgroup\\steve"):
+            frag_f = classify(frag, profile="portable-export")
+            self.assertNotIn("DOMAIN_ACCOUNT", {f.category for f in frag_f}, frag)
+
+
+class TestCheckPrivacyCLI(unittest.TestCase):
+    def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "check_privacy.py"), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_cli_json_blocks_secret_and_never_echoes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "leak.md"
+            secret_body = "AAAA" + "FAKEKEYDATA12345"
+            secret = (
+                "-----BEGIN " + "OPENSSH PRIVATE KEY-----\n"
+                f"{secret_body}\n"
+                "-----END " + "OPENSSH PRIVATE KEY-----\n"
+            )
+            p.write_text(secret, encoding="utf-8")
+            proc = self._run_cli("--profile", "corp-attic", "--path", str(p), "--json")
+            self.assertEqual(proc.returncode, 1)
+            self.assertNotIn(secret_body, proc.stdout + proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "BLOCK")
+            self.assertEqual(payload["profile"], "corp-attic")
+            self.assertEqual(payload["scanned_files"], 1)
+            self.assertTrue(any(f["category"] == "PRIVATE_KEY" for f in payload["findings"]))
+
+    def test_cli_clean_file_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "clean.md"
+            p.write_text("# Clean doc\nNo secrets or internal infra.\n", encoding="utf-8")
+            proc = self._run_cli("--profile", "portable-export", "--path", str(p), "--json")
+            self.assertEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(payload["scanned_files"], 1)
+
+    def test_cli_privacy_waive_works_for_non_secret_and_never_waives_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            waived_ip = Path(tmp) / "waived_ip.md"
+            ip = "10." + "20.30.40"
+            waived_ip.write_text(
+                f"Host {ip}  # PRIVACY-WAIVE: INTERNAL_IP\n", encoding="utf-8"
+            )
+            proc_ok = self._run_cli(
+                "--profile", "portable-export", "--path", str(waived_ip), "--json"
+            )
+            self.assertEqual(proc_ok.returncode, 0)
+            payload_ok = json.loads(proc_ok.stdout)
+            self.assertEqual(payload_ok["status"], "CLEAN")
+            self.assertEqual(payload_ok["findings"][0]["severity"], "INFO")
+
+            waived_secret = Path(tmp) / "waived_secret.md"
+            secret = "ghp_" + "1234567890abcdef1234567890abcdef1234"
+            waived_secret.write_text(
+                f"{'api'}_token = '{secret}'  # PRIVACY-WAIVE: CREDENTIAL\n",
+                encoding="utf-8",
+            )
+            proc_block = self._run_cli(
+                "--profile", "corp-attic", "--path", str(waived_secret), "--json"
+            )
+            self.assertEqual(proc_block.returncode, 1)
+            self.assertNotIn(secret, proc_block.stdout + proc_block.stderr)
+            payload_block = json.loads(proc_block.stdout)
+            self.assertEqual(payload_block["status"], "BLOCK")
+
+    def test_cli_binary_file_skipped_cleanly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_file = Path(tmp) / "data.bin"
+            bin_file.write_bytes(b"\x00\x01\x02\xff\xfehello")
+            proc = self._run_cli(
+                "--profile", "portable-export", "--path", str(bin_file), "--json"
+            )
+            self.assertEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(payload["scanned_files"], 0)
+
+    def test_cli_audit_tree_non_git_skips_workspace_and_superpowers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "knowledge").mkdir()
+            (root / "workspace").mkdir()
+            (root / ".superpowers").mkdir()
+            ip = "192." + "168.10.20"
+            (root / "knowledge" / "clean.md").write_text("Clean note\n", encoding="utf-8")
+            (root / "workspace" / "scratch.md").write_text(f"IP {ip}\n", encoding="utf-8")
+            (root / ".superpowers" / "brief.md").write_text(f"IP {ip}\n", encoding="utf-8")
+
+            proc = self._run_cli(
+                "--profile", "portable-export", "--audit-tree", "--root", str(root), "--json"
+            )
+            self.assertEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(payload["scanned_files"], 1)
+
+    def test_cli_staged_in_git_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
+            ip = "10." + "11.12.13"
+            target = root / "note.md"
+            target.write_text(f"Server {ip}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "note.md"], cwd=str(root), check=True, capture_output=True)
+
+            proc = self._run_cli(
+                "--profile", "portable-export", "--staged", "--root", str(root), "--json"
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "BLOCK")
+
+    def test_cli_missing_path_exits_two(self):
+        proc = self._run_cli("--path", "/nonexistent/path/for/privacy_test.md")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("PRIVACY-ERROR", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

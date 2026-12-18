@@ -1,0 +1,351 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "update",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::agent-quality-guardian",
+  "run_id": "apply-20261218T091832Z-53b795d9",
+  "created_at": "2026-12-18T09:18:40Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "4001af0069d8963005cac339e36585c607cb8a70",
+    "branch": "main",
+    "is_clean": false,
+    "modified_files": [
+      ".agents/meta-project.json",
+      ".agents/project_knowledge/architecture.md",
+      ".agents/project_knowledge/boundaries.md",
+      ".agents/project_knowledge/observations.md",
+      ".agents/project_knowledge/tasks.md",
+      ".agents/project_knowledge/weak_spots.md",
+      ".agents/reports/zc-main/init/latest.json",
+      ".agents/skills/record-observation/SKILL.md",
+      "AGENTS.md",
+      "hooks/README.md",
+      "meta-pc-corp/templates/AGENTS.md",
+      "scripts/_common.py",
+      "scripts/_inspect_classifier.py",
+      "scripts/_report_intake.py",
+      "scripts/_update_bundle.py",
+      "scripts/_update_merge.py",
+      "scripts/compact_memory.py",
+      "scripts/handoff_channel.py",
+      "scripts/inspect_meta_project.py",
+      "scripts/manage_reports.py",
+      "scripts/record_obs.py",
+      "scripts/record_step.py",
+      "scripts/sync_templates.py",
+      "scripts/triage_incident.py",
+      "scripts/update_meta_project.py",
+      "scripts/verify_identity.py",
+      "skills/init-meta-project/references/scenarios.md",
+      "skills/manage-meta-project/references/session-launch.md",
+      "skills/relay-handoff/references/channel-protocol.md",
+      "skills/relay-handoff/references/dispatcher-loop.md",
+      "templates/AGENTS.md",
+      "templates/release_manifest.json",
+      "templates/reports/manage_report.json",
+      "templates/team/system_prompt.md",
+      ".agents/framework-lock.json",
+      ".agents/reports/zc-main/init/init-20261218T070428Z-8f50fe67.json",
+      ".agents/reports/zc-main/manage/",
+      ".agents/reports/zc-main/update/",
+      ".agents/skills/decommission-meta-project/",
+      ".agents/skills/init-meta-project/",
+      ".agents/skills/manage-meta-project/",
+      ".agents/skills/relaunch-team/",
+      ".agents/skills/relay-handoff/",
+      ".agents/skills/scan-meta-project/",
+      ".agents/skills/triage-incident/",
+      ".agents/skills/tune-meta-project/",
+      ".agents/skills/update-meta-project/",
+      ".agents/team/",
+      "meta-pc-corp/scripts/recall.py",
+      "meta-pc-corp/tests/test_recall.py",
+      "scripts/_privacy.py",
+      "scripts/check_privacy.py"
+    ],
+    "git_state_error": null
+  },
+  "input_fingerprints": [
+    {
+      "path": ".agents/meta-project.json",
+      "sha256": "e214c49373540721070bd297ed433bbaa7cf863680c14105e52ef53718ba099a"
+    },
+    {
+      "path": ".agents/project_knowledge/boundaries.md",
+      "sha256": "dcd531a5be8222fc168554207060e7febccb7247d25598faf1296f5bb60ec717"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "46b7d5533a16f4aa9d105f5cd243340f6cebdb97eee058523c353d93a9a4035a"
+    },
+    {
+      "path": ".agents/framework-lock.json",
+      "sha256": "07b15ec3c75494710a34cbe350486d8b509b62d4303a0baa18a195b8fafba063"
+    }
+  ],
+  "versions": {
+    "before": "a9e7648433d873d1790066f3caba65d8692abdd5",
+    "after": {
+      "framework_version": "1.0.1",
+      "commit_sha": "f327e9fde3e55ccc3f848d3ac8578457457d50de"
+    }
+  },
+  "source": {
+    "ref": "v1.0.1",
+    "commit_sha": "f327e9fde3e55ccc3f848d3ac8578457457d50de",
+    "origin": "upstream"
+  },
+  "affected_components": [
+    {
+      "path": "scripts/_common.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/verify_identity.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/_inspect_classifier.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/inspect_meta_project.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/_report_intake.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/manage_reports.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/record_obs.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/compact_memory.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/sync_templates.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/_update_bundle.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/_update_merge.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/update_meta_project.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/triage_incident.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/record_step.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/handoff_channel.py",
+      "kind": "script",
+      "action": "update"
+    },
+    {
+      "path": "scripts/_privacy.py",
+      "kind": "script",
+      "action": "create"
+    },
+    {
+      "path": "scripts/check_privacy.py",
+      "kind": "script",
+      "action": "create"
+    },
+    {
+      "path": "hooks/README.md",
+      "kind": "resource",
+      "action": "update"
+    },
+    {
+      "path": "skills/init-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/observations.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/weak_spots.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/architecture.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/tasks.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/AGENTS.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/record-observation-SKILL.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/sync-architecture-SKILL.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/resources/ground-meta-project-SKILL.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/init-meta-project/references/scenarios.md",
+      "kind": "resource",
+      "action": "update"
+    },
+    {
+      "path": "skills/manage-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/manage-meta-project/resources/profile.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/manage-meta-project/resources/notes.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/manage-meta-project/resources/system_prompt.md",
+      "kind": "resource",
+      "action": "create"
+    },
+    {
+      "path": "skills/manage-meta-project/references/session-launch.md",
+      "kind": "resource",
+      "action": "update"
+    },
+    {
+      "path": "skills/record-observation/SKILL.md",
+      "kind": "skill",
+      "action": "update"
+    },
+    {
+      "path": "skills/update-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/decommission-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/scan-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/tune-meta-project/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/triage-incident/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/relay-handoff/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "skills/relay-handoff/references/channel-protocol.md",
+      "kind": "resource",
+      "action": "update"
+    },
+    {
+      "path": "skills/relay-handoff/references/dispatcher-loop.md",
+      "kind": "resource",
+      "action": "update"
+    },
+    {
+      "path": "skills/relaunch-team/SKILL.md",
+      "kind": "skill",
+      "action": "create"
+    },
+    {
+      "path": "templates/AGENTS.md",
+      "kind": "template",
+      "action": "update"
+    },
+    {
+      "path": "templates/release_manifest.json",
+      "kind": "template",
+      "action": "update"
+    },
+    {
+      "path": "templates/team/system_prompt.md",
+      "kind": "template",
+      "action": "update"
+    },
+    {
+      "path": "templates/reports/manage_report.json",
+      "kind": "report_schema",
+      "action": "update"
+    }
+  ],
+  "approved_plan_file": ".agents/update-plan.json",
+  "executed_migrations": [],
+  "preserved_adaptations": [],
+  "conflicts": [],
+  "checks": [
+    {
+      "name": "update_apply",
+      "command": "python scripts/update_meta_project.py apply",
+      "status": "pass",
+      "output_summary": "47 components affected, 0 conflicts, 0 needs-base, 0 protected-refused, journal written to .agents/update-journal.json"
+    }
+  ],
+  "remaining_manual_actions": []
+}

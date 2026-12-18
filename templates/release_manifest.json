@@ -1,0 +1,498 @@
+{
+  "schema_version": "1.0.0",
+  "framework_version": "1.0.1",
+  "channel": "preview",
+  "supported_registry_schemas": [
+    "1.0",
+    "1.1"
+  ],
+  "components": [
+    {
+      "path": "scripts/_common.py",
+      "kind": "script",
+      "requires": []
+    },
+    {
+      "path": "scripts/check_boundaries.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py"
+      ]
+    },
+    {
+      "path": "scripts/verify_identity.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py"
+      ],
+      "lazy_requires": [
+        "scripts/_report_intake.py"
+      ]
+    },
+    {
+      "path": "scripts/_inspect_classifier.py",
+      "kind": "script",
+      "requires": []
+    },
+    {
+      "path": "scripts/inspect_meta_project.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_inspect_classifier.py",
+        "scripts/verify_identity.py",
+        "scripts/_common.py"
+      ]
+    },
+    {
+      "path": "scripts/_report_models.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py"
+      ]
+    },
+    {
+      "path": "scripts/_report_intake.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_report_models.py",
+        "scripts/verify_identity.py",
+        "scripts/_common.py"
+      ]
+    },
+    {
+      "path": "scripts/manage_reports.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_report_intake.py",
+        "scripts/_report_models.py",
+        "scripts/verify_identity.py",
+        "scripts/_common.py",
+        "scripts/_privacy.py"
+      ]
+    },
+    {
+      "path": "scripts/record_obs.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py",
+        "scripts/_privacy.py"
+      ]
+    },
+    {
+      "path": "scripts/compact_memory.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py"
+      ]
+    },
+    {
+      "path": "scripts/sync_templates.py",
+      "kind": "script",
+      "requires": []
+    },
+    {
+      "path": "scripts/_update_bundle.py",
+      "kind": "script",
+      "requires": []
+    },
+    {
+      "path": "scripts/_update_merge.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_update_bundle.py",
+        "scripts/_common.py"
+      ],
+      "optional_requires": [
+        "scripts/manage_reports.py",
+        "scripts/verify_identity.py",
+        "scripts/check_boundaries.py"
+      ]
+    },
+    {
+      "path": "scripts/update_meta_project.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_update_merge.py",
+        "scripts/_update_bundle.py",
+        "scripts/_common.py"
+      ],
+      "optional_requires": [
+        "scripts/manage_reports.py",
+        "scripts/verify_identity.py",
+        "scripts/check_boundaries.py"
+      ]
+    },
+    {
+      "path": "scripts/triage_incident.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py",
+        "scripts/_privacy.py"
+      ]
+    },
+    {
+      "path": "scripts/record_step.py",
+      "kind": "script",
+      "requires": [
+        "scripts/record_obs.py",
+        "scripts/triage_incident.py",
+        "scripts/verify_identity.py",
+        "scripts/_common.py",
+        "scripts/_privacy.py"
+      ]
+    },
+    {
+      "path": "scripts/handoff_channel.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_common.py",
+        "scripts/_report_intake.py",
+        "scripts/verify_identity.py"
+      ]
+    },
+    {
+      "path": "scripts/_privacy.py",
+      "kind": "script",
+      "requires": []
+    },
+    {
+      "path": "scripts/check_privacy.py",
+      "kind": "script",
+      "requires": [
+        "scripts/_privacy.py"
+      ]
+    },
+    {
+      "path": "hooks/dispatch.py",
+      "kind": "script",
+      "requires": [
+        "scripts/check_boundaries.py",
+        "scripts/inspect_meta_project.py",
+        "scripts/compact_memory.py",
+        "scripts/triage_incident.py",
+        "scripts/_common.py",
+        "scripts/verify_identity.py",
+        "scripts/handoff_channel.py",
+        "scripts/_report_intake.py",
+        "scripts/record_step.py"
+      ]
+    },
+    {
+      "path": "hooks/install.py",
+      "kind": "script",
+      "requires": [
+        "hooks/dispatch.py",
+        "scripts/check_boundaries.py",
+        "scripts/_common.py"
+      ]
+    },
+    {
+      "path": "hooks/hooks.json",
+      "kind": "resource",
+      "requires": [
+        "hooks/dispatch.py"
+      ]
+    },
+    {
+      "path": "hooks/README.md",
+      "kind": "resource",
+      "requires": [
+        "hooks/install.py"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": []
+    },
+    {
+      "path": "skills/init-meta-project/resources/observations.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/boundaries.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/weak_spots.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/architecture.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/tasks.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/AGENTS.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/record-observation-SKILL.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/sync-architecture-SKILL.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/resources/ground-meta-project-SKILL.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/init-meta-project/references/scenarios.md",
+      "kind": "resource",
+      "requires": [
+        "skills/init-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/manage-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/manage_reports.py"
+      ]
+    },
+    {
+      "path": "skills/manage-meta-project/resources/profile.md",
+      "kind": "resource",
+      "requires": [
+        "skills/manage-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/manage-meta-project/resources/notes.md",
+      "kind": "resource",
+      "requires": [
+        "skills/manage-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/manage-meta-project/resources/system_prompt.md",
+      "kind": "resource",
+      "requires": [
+        "skills/manage-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/manage-meta-project/references/competencies.md",
+      "kind": "resource",
+      "requires": [
+        "skills/manage-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/manage-meta-project/references/session-launch.md",
+      "kind": "resource",
+      "requires": [
+        "skills/manage-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/record-observation/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/record_obs.py",
+        "scripts/compact_memory.py"
+      ]
+    },
+    {
+      "path": "skills/sync-architecture/SKILL.md",
+      "kind": "skill",
+      "requires": []
+    },
+    {
+      "path": "skills/ground-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/inspect_meta_project.py",
+        "scripts/triage_incident.py"
+      ]
+    },
+    {
+      "path": "skills/update-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/update_meta_project.py"
+      ]
+    },
+    {
+      "path": "skills/update-meta-project/references/troubleshooting.md",
+      "kind": "resource",
+      "requires": [
+        "skills/update-meta-project/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/decommission-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/verify_identity.py"
+      ]
+    },
+    {
+      "path": "skills/scan-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/check_boundaries.py"
+      ]
+    },
+    {
+      "path": "skills/tune-meta-project/SKILL.md",
+      "kind": "skill",
+      "requires": []
+    },
+    {
+      "path": "skills/triage-incident/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/triage_incident.py"
+      ]
+    },
+    {
+      "path": "skills/relay-handoff/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "scripts/handoff_channel.py",
+        "skills/relay-handoff/references/channel-protocol.md",
+        "skills/relay-handoff/references/dispatcher-loop.md",
+        "skills/relay-handoff/references/chain-protocol.md"
+      ]
+    },
+    {
+      "path": "skills/relay-handoff/references/channel-protocol.md",
+      "kind": "resource",
+      "requires": [
+        "skills/relay-handoff/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/relay-handoff/references/dispatcher-loop.md",
+      "kind": "resource",
+      "requires": [
+        "skills/relay-handoff/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/relay-handoff/references/chain-protocol.md",
+      "kind": "resource",
+      "requires": [
+        "skills/relay-handoff/SKILL.md"
+      ]
+    },
+    {
+      "path": "skills/relaunch-team/SKILL.md",
+      "kind": "skill",
+      "requires": [
+        "skills/manage-meta-project/references/session-launch.md",
+        "scripts/handoff_channel.py",
+        "scripts/manage_reports.py"
+      ]
+    },
+    {
+      "path": "templates/AGENTS.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/global/AGENTS.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/project_knowledge/architecture.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/project_knowledge/boundaries.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/project_knowledge/observations.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/project_knowledge/tasks.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/project_knowledge/weak_spots.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/release_manifest.json",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/team/notes.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/team/profile.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/team/system_prompt.md",
+      "kind": "template",
+      "requires": []
+    },
+    {
+      "path": "templates/reports/init_report.json",
+      "kind": "report_schema",
+      "requires": []
+    },
+    {
+      "path": "templates/reports/manage_report.json",
+      "kind": "report_schema",
+      "requires": []
+    },
+    {
+      "path": "templates/reports/tune_report.json",
+      "kind": "report_schema",
+      "requires": []
+    },
+    {
+      "path": "templates/reports/update_report.json",
+      "kind": "report_schema",
+      "requires": []
+    }
+  ],
+  "migrations": []
+}

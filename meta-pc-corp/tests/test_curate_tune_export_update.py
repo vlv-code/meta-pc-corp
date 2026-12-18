@@ -1,0 +1,1166 @@
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _corp_ip(last_octet: int = 5) -> str:
+    return "10." + f"10.0.{last_octet}"
+
+
+def _corp_host(prefix: str = "dc01") -> str:
+    return prefix + ".corp." + "local"
+
+
+def _corp_domain_user(user: str = "jdoe") -> str:
+    return "CORP" + "\\" + user
+
+
+def _corp_unc(server: str = "fs01", share: str = "share") -> str:
+    return "\\\\" + server + "\\" + share + "\\docs"
+
+
+def _corp_local_user(user: str = "jdoe") -> str:
+    return "C:\\Users" + "\\" + user + "\\work"
+
+
+def _corp_email(user: str = "jdoe") -> str:
+    return user + "@acme-" + "internal.org"
+
+
+def _fake_ghp_token() -> str:
+    return "ghp_" + "secretTokenValue1234567890abcdef1234"
+
+
+def _fake_private_key() -> str:
+    return (
+        "-----BEGIN " + "RSA PRIVATE KEY-----\n"
+        + "MIIEowIBAAKCAQEAtestpayload\n"
+        + "-----END " + "RSA PRIVATE KEY-----"
+    )
+
+
+def _fake_password_assign() -> str:
+    return "password" + ' = "SuperSecret' + '123!"'
+
+
+def _build_temp_source_repo(base: Path) -> Path:
+    src = base / "source_repo"
+    shutil.copytree(REPO_ROOT / "templates", src / "templates")
+    shutil.copytree(
+        REPO_ROOT / "scripts",
+        src / "scripts",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    skill_dir = src / "skills" / "demo-skill"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text("# Demo Skill\nInitial v1\n", encoding="utf-8")
+    return src
+
+
+class TestCurateInbox(unittest.TestCase):
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_scan_inbox_and_drafts_syntax_metadata_and_privacy(self) -> None:
+        from scripts.curate_inbox import scan_inbox_and_drafts
+
+        # Inbox items: one clean corp note, one secret-bearing note
+        (self.root / "inbox" / "notes.md").write_text(
+            f"Checked {_corp_host()} at {_corp_ip(12)} for {_corp_domain_user()}\n",
+            encoding="utf-8",
+        )
+        (self.root / "inbox" / "leaked.md").write_text(
+            f"Token: {_fake_ghp_token()}\n",
+            encoding="utf-8",
+        )
+
+        # Drafts: valid .py with metadata, broken .py, valid .sh without metadata, empty .ps1
+        (self.root / "tools" / "drafts" / "check_dns.py").write_text(
+            "# status: draft\n# purpose: Verify internal dns\nprint('ok')\n",
+            encoding="utf-8",
+        )
+        (self.root / "tools" / "drafts" / "broken.py").write_text(
+            "# status: draft\n# purpose: Broken tool\ndef oops(:\n    pass\n",
+            encoding="utf-8",
+        )
+        (self.root / "tools" / "drafts" / "quick.sh").write_text(
+            "#!/bin/sh\necho ok\n",
+            encoding="utf-8",
+        )
+        (self.root / "tools" / "drafts" / "empty.ps1").write_text(
+            "   \n",
+            encoding="utf-8",
+        )
+
+        # Stale source-recipe
+        (self.root / "knowledge" / "infrastructure" / "stale.md").write_text(
+            "---\n"
+            "title: Stale Recipe\n"
+            "kind: source-recipe\n"
+            "ttl_days: 7\n"
+            "last_verified: 2020-01-01\n"
+            "---\n\n# Stale Recipe\n",
+            encoding="utf-8",
+        )
+
+        res = scan_inbox_and_drafts(self.root)
+        self.assertEqual(res["status"], "OK")
+
+        inbox_by_path = {item["path"]: item for item in res["inbox"]}
+        self.assertEqual(set(inbox_by_path.keys()), {"inbox/notes.md", "inbox/leaked.md"})
+        self.assertEqual(inbox_by_path["inbox/notes.md"]["privacy_blocks"], 0)
+        self.assertGreaterEqual(inbox_by_path["inbox/notes.md"]["privacy_reviews"], 1)
+        self.assertEqual(inbox_by_path["inbox/leaked.md"]["privacy_blocks"], 1)
+
+        drafts_by_path = {item["path"]: item for item in res["drafts"]}
+        self.assertEqual(
+            set(drafts_by_path.keys()),
+            {
+                "tools/drafts/check_dns.py",
+                "tools/drafts/broken.py",
+                "tools/drafts/quick.sh",
+                "tools/drafts/empty.ps1",
+            },
+        )
+        self.assertTrue(drafts_by_path["tools/drafts/check_dns.py"]["syntax_ok"])
+        self.assertTrue(drafts_by_path["tools/drafts/check_dns.py"]["has_metadata"])
+        self.assertTrue(drafts_by_path["tools/drafts/check_dns.py"]["ready_for_promotion"])
+
+        self.assertFalse(drafts_by_path["tools/drafts/broken.py"]["syntax_ok"])
+        self.assertIsNotNone(drafts_by_path["tools/drafts/broken.py"]["syntax_error"])
+        self.assertFalse(drafts_by_path["tools/drafts/broken.py"]["ready_for_promotion"])
+
+        self.assertTrue(drafts_by_path["tools/drafts/quick.sh"]["syntax_ok"])
+        self.assertFalse(drafts_by_path["tools/drafts/quick.sh"]["has_metadata"])
+        self.assertTrue(drafts_by_path["tools/drafts/quick.sh"]["ready_for_promotion"])
+
+        self.assertFalse(drafts_by_path["tools/drafts/empty.ps1"]["syntax_ok"])
+        self.assertFalse(drafts_by_path["tools/drafts/empty.ps1"]["ready_for_promotion"])
+
+        self.assertEqual(len(res["stale_recipes"]), 1)
+        self.assertEqual(res["stale_recipes"][0]["path"], "knowledge/infrastructure/stale.md")
+
+    def test_descriptive_comment_before_metadata_still_detected(self) -> None:
+        from scripts.curate_inbox import scan_inbox_and_drafts
+
+        (self.root / "tools" / "drafts" / "with_banner.py").write_text(
+            "#!/usr/bin/env python3\n"
+            "# Check dns health across internal resolvers\n"
+            "# status: draft\n"
+            "# purpose: Probe internal resolver\n"
+            "print('ok')\n",
+            encoding="utf-8",
+        )
+        res = scan_inbox_and_drafts(self.root)
+        drafts = {item["path"]: item for item in res["drafts"]}
+        self.assertTrue(drafts["tools/drafts/with_banner.py"]["has_metadata"])
+
+    def test_promote_draft_valid_and_fail_closed_refusals(self) -> None:
+        from scripts.curate_inbox import promote_draft
+
+        broken_draft = self.root / "tools" / "drafts" / "broken.py"
+        broken_draft.write_text("def bad(:\n", encoding="utf-8")
+        res_bad = promote_draft(
+            self.root,
+            "tools/drafts/broken.py",
+            target_name="broken.py",
+            purpose="Should fail syntax",
+        )
+        self.assertEqual(res_bad["status"], "REFUSED_SYNTAX")
+        self.assertTrue(broken_draft.is_file())
+        self.assertFalse((self.root / "tools" / "scripts" / "broken.py").exists())
+
+        secret_val = _fake_ghp_token()
+        secret_draft = self.root / "tools" / "drafts" / "secret.py"
+        secret_draft.write_text(f"TOKEN = '{secret_val}'\n", encoding="utf-8")
+        res_sec = promote_draft(
+            self.root,
+            "tools/drafts/secret.py",
+            target_name="secret.py",
+            purpose="Should fail privacy",
+        )
+        self.assertEqual(res_sec["status"], "REFUSED_PRIVACY")
+        self.assertNotIn(secret_val, json.dumps(res_sec))
+        self.assertTrue(secret_draft.is_file())
+        self.assertFalse((self.root / "tools" / "scripts" / "secret.py").exists())
+
+        # Secret inside purpose must also refuse before writing script or catalog
+        clean_draft = self.root / "tools" / "drafts" / "clean.py"
+        clean_draft.write_text("# status: draft\nprint('hello')\n", encoding="utf-8")
+        res_purp_sec = promote_draft(
+            self.root,
+            "tools/drafts/clean.py",
+            target_name="clean.py",
+            purpose=f"Uses {secret_val}",
+        )
+        self.assertEqual(res_purp_sec["status"], "REFUSED_PRIVACY")
+        self.assertNotIn(secret_val, json.dumps(res_purp_sec))
+        self.assertFalse((self.root / "tools" / "scripts" / "clean.py").exists())
+
+        # Path traversal and invalid target_name refused
+        res_trav = promote_draft(
+            self.root,
+            "../outside.py",
+            target_name="outside.py",
+            purpose="Traversal",
+        )
+        self.assertEqual(res_trav["status"], "REFUSED_PATH")
+
+        res_bad_name = promote_draft(
+            self.root,
+            "tools/drafts/clean.py",
+            target_name="../evil.py",
+            purpose="Bad name",
+        )
+        self.assertEqual(res_bad_name["status"], "REFUSED_PATH")
+
+        # Valid promotion with pipe + newline in purpose
+        res_ok = promote_draft(
+            self.root,
+            "tools/drafts/clean.py",
+            target_name="check_host.py",
+            purpose="Inspect host | ping\ncheck",
+            safety="read-only",
+        )
+        self.assertEqual(res_ok["status"], "PROMOTED")
+        self.assertTrue(res_ok["catalog_updated"])
+        self.assertFalse(clean_draft.exists())
+
+        dest = self.root / "tools" / "scripts" / "check_host.py"
+        self.assertTrue(dest.is_file())
+        dest_text = dest.read_text(encoding="utf-8")
+        self.assertIn("# status: verified", dest_text)
+        self.assertNotIn("# status: draft", dest_text)
+
+        catalog_text = (self.root / "tools" / "catalog.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "| check_host | `tools/scripts/check_host.py` | Inspect host \\| ping check | read-only | verified |",
+            catalog_text,
+        )
+
+        report_path = self.root / str(res_ok["report_path"])
+        self.assertTrue(report_path.is_file())
+        index_text = (self.root / ".attic" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("tools/scripts/check_host.py", index_text)
+
+        # Clobber existing verified tool refused
+        clean_draft.write_text("print('again')\n", encoding="utf-8")
+        res_clobber = promote_draft(
+            self.root,
+            "tools/drafts/clean.py",
+            target_name="check_host.py",
+            purpose="Duplicate",
+        )
+        self.assertTrue(str(res_clobber["status"]).startswith("REFUSED_"))
+        self.assertTrue(clean_draft.is_file())
+
+    def test_archive_item_non_destructive_and_collisions(self) -> None:
+        from scripts.curate_inbox import archive_item
+
+        note1 = self.root / "inbox" / "dump.txt"
+        note1.write_text("first note\n", encoding="utf-8")
+        res1 = archive_item(self.root, "inbox/dump.txt")
+        self.assertEqual(res1["status"], "ARCHIVED")
+        self.assertFalse(note1.exists())
+        dest1 = self.root / str(res1["destination"])
+        self.assertTrue(dest1.is_file())
+        self.assertTrue(str(res1["destination"]).startswith("archive/inbox/"))
+
+        # Collision with same filename on same day gets numeric suffix
+        note2 = self.root / "inbox" / "dump.txt"
+        note2.write_text("second note\n", encoding="utf-8")
+        res2 = archive_item(self.root, "inbox/dump.txt")
+        self.assertEqual(res2["status"], "ARCHIVED")
+        dest2 = self.root / str(res2["destination"])
+        self.assertTrue(dest2.is_file())
+        self.assertNotEqual(dest1, dest2)
+        self.assertEqual(dest1.read_text(encoding="utf-8"), "first note\n")
+        self.assertEqual(dest2.read_text(encoding="utf-8"), "second note\n")
+
+        # Cannot archive arbitrary workspace files outside inbox/ or tools/drafts/
+        (self.root / "knowledge" / "keep.md").write_text("# Keep\n", encoding="utf-8")
+        res_bad = archive_item(self.root, "knowledge/keep.md")
+        self.assertEqual(res_bad["status"], "REFUSED_PATH")
+        self.assertTrue((self.root / "knowledge" / "keep.md").is_file())
+
+    def test_curate_cli_standalone_from_attic_scripts(self) -> None:
+        script = self.root / ".attic" / "scripts" / "curate_inbox.py"
+        shutil.copy2(REPO_ROOT / "scripts" / "curate_inbox.py", script)
+
+        (self.root / "tools" / "drafts" / "ok.py").write_text("print(1)\n", encoding="utf-8")
+        proc_scan = subprocess.run(
+            [sys.executable, str(script), "scan", "--root", str(self.root), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_scan.returncode, 0, proc_scan.stderr)
+        data = json.loads(proc_scan.stdout)
+        self.assertEqual(data["status"], "OK")
+
+        proc_promote = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "promote",
+                "--root",
+                str(self.root),
+                "--draft",
+                "tools/drafts/ok.py",
+                "--name",
+                "ok.py",
+                "--purpose",
+                "Print one",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_promote.returncode, 0, proc_promote.stderr)
+        self.assertEqual(json.loads(proc_promote.stdout)["status"], "PROMOTED")
+
+        # Refused promote returns exit code 1
+        (self.root / "tools" / "drafts" / "bad.py").write_text("def x(:\n", encoding="utf-8")
+        proc_refuse = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "promote",
+                "--root",
+                str(self.root),
+                "--draft",
+                "tools/drafts/bad.py",
+                "--name",
+                "bad.py",
+                "--purpose",
+                "Bad",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_refuse.returncode, 1)
+
+
+class TestTuneAttic(unittest.TestCase):
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_analyze_friction_metrics(self) -> None:
+        from scripts.record_exp import record_entry
+        from scripts.tune_attic import analyze_friction
+
+        (self.root / "inbox" / "item1.md").write_text("hello\n", encoding="utf-8")
+        (self.root / "tools" / "drafts" / "draft1.py").write_text("print(1)\n", encoding="utf-8")
+        (self.root / "knowledge" / "infrastructure" / "old.md").write_text(
+            "---\ntitle: Old\nkind: source-recipe\nttl_days: 5\nlast_verified: 2020-01-01\n---\n\n# Old\n",
+            encoding="utf-8",
+        )
+        (self.root / "experience" / "tasks.md").write_text(
+            "# Tasks\n\n- [ ] [PROBE] DIAG-001: check route\n",
+            encoding="utf-8",
+        )
+        record_entry(
+            self.root,
+            kind="solution",
+            category="net",
+            target="gw",
+            summary="ping check",
+            outcome="ok",
+        )
+        (self.root / ".attic" / "reports" / "curate-20261217T000000Z.json").write_text(
+            "{}\n", encoding="utf-8"
+        )
+
+        res = analyze_friction(self.root)
+        self.assertEqual(res["status"], "OK")
+        self.assertEqual(res["inbox_count"], 1)
+        self.assertEqual(res["draft_count"], 1)
+        self.assertEqual(len(res["stale_recipes"]), 1)
+        self.assertEqual(res["open_probes"], 1)
+        self.assertEqual(res["experience_counts"]["solutions"], 1)
+        self.assertEqual(res["experience_counts"]["failures"], 0)
+        self.assertEqual(res["experience_counts"]["observations"], 0)
+        self.assertIn("compaction", res)
+        self.assertGreaterEqual(res["report_counts"]["curate"], 1)
+
+    def test_apply_and_restore_tune_plan(self) -> None:
+        from scripts.tune_attic import apply_tune_plan, restore_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        orig_access = (self.root / "policies" / "access.md").read_text(encoding="utf-8")
+
+        new_agents = orig_agents + "\n## Custom Wrapper Rule\n- Prefer read-only checks.\n"
+        new_access = (
+            "---\n"
+            "allowed_harnesses: [codex]\n"
+            "allowed_models: [local/*]\n"
+            "unknown_model_policy: deny\n"
+            "git_remote_policy: forbid\n"
+            "allowed_git_remotes: []\n"
+            "---\n# Locked Access\n"
+        )
+        new_custom_policy = "# Extra Policy\nAlways log probes.\n"
+
+        plan_file = Path(self._tmp.name) / "plan.json"
+        plan_file.write_text(
+            json.dumps(
+                {
+                    "plan_id": "tune-001",
+                    "edits": [
+                        {"path": "AGENTS.md", "content": new_agents},
+                        {"path": "policies/access.md", "content": new_access},
+                        {"path": "policies/custom.md", "content": new_custom_policy},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        applied = apply_tune_plan(self.root, plan_file)
+        self.assertEqual(applied["status"], "APPLIED")
+        self.assertEqual(
+            applied["applied_paths"],
+            ["AGENTS.md", "policies/access.md", "policies/custom.md"],
+        )
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), new_agents)
+        self.assertEqual((self.root / "policies" / "access.md").read_text(encoding="utf-8"), new_access)
+        self.assertEqual((self.root / "policies" / "custom.md").read_text(encoding="utf-8"), new_custom_policy)
+        self.assertTrue((self.root / str(applied["report_path"])).is_file())
+
+        restored = restore_tune_plan(self.root, plan_file)
+        self.assertEqual(restored["status"], "RESTORED")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertEqual((self.root / "policies" / "access.md").read_text(encoding="utf-8"), orig_access)
+        self.assertFalse((self.root / "policies" / "custom.md").exists())
+
+    def test_adversarial_secret_in_second_edit_leaves_first_untouched(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        secret_val = _fake_ghp_token()
+        plan_file = Path(self._tmp.name) / "bad_secret_plan.json"
+        plan_file.write_text(
+            json.dumps(
+                {
+                    "plan_id": "bad-secret",
+                    "edits": [
+                        {"path": "AGENTS.md", "content": orig_agents + "\n# harmless\n"},
+                        {"path": "policies/custom.md", "content": f"token = {secret_val}\n"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        res = apply_tune_plan(self.root, plan_file)
+        self.assertEqual(res["status"], "REFUSED_PRIVACY")
+        self.assertNotIn(secret_val, json.dumps(res))
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertFalse((self.root / "policies" / "custom.md").exists())
+
+    def test_adversarial_invalid_boundaries_and_access_refuse_entire_batch(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        orig_boundaries = (self.root / "policies" / "boundaries.md").read_text(encoding="utf-8")
+
+        plan_file = Path(self._tmp.name) / "bad_policy_plan.json"
+        plan_file.write_text(
+            json.dumps(
+                {
+                    "plan_id": "bad-boundaries",
+                    "edits": [
+                        {"path": "AGENTS.md", "content": orig_agents + "\n# change\n"},
+                        {
+                            "path": "policies/boundaries.md",
+                            "content": "# Broken\nRed-Zone Policy: yolo\n## Red Zone\n- `AGENTS.md`\n",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        res = apply_tune_plan(self.root, plan_file)
+        self.assertEqual(res["status"], "REFUSED_POLICY")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertEqual(
+            (self.root / "policies" / "boundaries.md").read_text(encoding="utf-8"),
+            orig_boundaries,
+        )
+
+        # Also check invalid policies/access.md
+        bad_access_plan = Path(self._tmp.name) / "bad_access_plan.json"
+        bad_access_plan.write_text(
+            json.dumps(
+                {
+                    "plan_id": "bad-access",
+                    "edits": [
+                        {"path": "policies/access.md", "content": "---\nunknown_model_policy: maybe\n---\n"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        res_acc = apply_tune_plan(self.root, bad_access_plan)
+        self.assertEqual(res_acc["status"], "REFUSED_POLICY")
+
+    def test_adversarial_traversal_non_red_zone_and_rollback_on_io_error(self) -> None:
+        from scripts.tune_attic import apply_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+
+        for bad_path in ("../evil.txt", "knowledge/note.md", ".attic/scripts/build_index.py"):
+            plan_file = Path(self._tmp.name) / "bad_path.json"
+            plan_file.write_text(
+                json.dumps(
+                    {
+                        "plan_id": "bad-path",
+                        "edits": [{"path": bad_path, "content": "nope\n"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            res = apply_tune_plan(self.root, plan_file)
+            self.assertEqual(res["status"], "REFUSED_PATH", bad_path)
+
+        # Simulated mid-batch write failure triggers automatic rollback
+        orig_gitignore = (self.root / ".gitignore").read_text(encoding="utf-8")
+        rollback_plan = Path(self._tmp.name) / "rollback_plan.json"
+        rollback_plan.write_text(
+            json.dumps(
+                {
+                    "plan_id": "io-fail",
+                    "edits": [
+                        {"path": "AGENTS.md", "content": orig_agents + "\n# changed\n"},
+                        {"path": ".gitignore", "content": orig_gitignore + "\n*.tmp\n"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        import scripts.tune_attic as tune_mod
+
+        real_atomic = tune_mod.atomic_write_text
+        calls = {"n": 0}
+
+        def _flaky_write(path: Path, text: str) -> None:
+            calls["n"] += 1
+            if path.name == ".gitignore":
+                raise OSError("simulated disk full")
+            real_atomic(path, text)
+
+        with mock.patch.object(tune_mod, "atomic_write_text", side_effect=_flaky_write):
+            res_rb = tune_mod.apply_tune_plan(self.root, rollback_plan)
+
+        self.assertEqual(res_rb["status"], "ROLLED_BACK")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertEqual((self.root / ".gitignore").read_text(encoding="utf-8"), orig_gitignore)
+
+    def test_tune_cli_standalone_and_exit_codes(self) -> None:
+        script = self.root / ".attic" / "scripts" / "tune_attic.py"
+        shutil.copy2(REPO_ROOT / "scripts" / "tune_attic.py", script)
+
+        proc_an = subprocess.run(
+            [sys.executable, str(script), "analyze", "--root", str(self.root), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_an.returncode, 0, proc_an.stderr)
+        self.assertEqual(json.loads(proc_an.stdout)["status"], "OK")
+
+        bad_json = Path(self._tmp.name) / "broken.json"
+        bad_json.write_text("{not json", encoding="utf-8")
+        proc_bad = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "apply",
+                "--root",
+                str(self.root),
+                "--plan",
+                str(bad_json),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_bad.returncode, 2)
+
+    def test_duplicate_plan_id_refused_and_restore_preflight_atomic(self) -> None:
+        from scripts.tune_attic import apply_tune_plan, restore_tune_plan
+
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        orig_gitignore = (self.root / ".gitignore").read_text(encoding="utf-8")
+
+        plan_file = Path(self._tmp.name) / "plan_dup.json"
+        plan_file.write_text(
+            json.dumps(
+                {
+                    "plan_id": "dup-id",
+                    "edits": [
+                        {"path": "AGENTS.md", "content": orig_agents + "\n# v1\n"},
+                        {"path": ".gitignore", "content": orig_gitignore + "\n*.v1\n"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        first = apply_tune_plan(self.root, plan_file)
+        self.assertEqual(first["status"], "APPLIED")
+
+        # Re-applying with same plan_id must fail closed without overwriting original snapshot
+        plan_file_v2 = Path(self._tmp.name) / "plan_dup_v2.json"
+        plan_file_v2.write_text(
+            json.dumps(
+                {
+                    "plan_id": "dup-id",
+                    "edits": [{"path": "AGENTS.md", "content": orig_agents + "\n# v2\n"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        second = apply_tune_plan(self.root, plan_file_v2)
+        self.assertEqual(second["status"], "REFUSED_EXISTS")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents + "\n# v1\n")
+
+        # Remove snapshot file for 2nd entry (.gitignore) -> restore must fail pre-flight without mutating AGENTS.md
+        snap_gitignore = self.root / ".attic" / "reports" / "snapshots" / "dup-id" / "files" / ".gitignore"
+        snap_gitignore.unlink()
+        rest = restore_tune_plan(self.root, plan_file)
+        self.assertEqual(rest["status"], "ERROR")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents + "\n# v1\n")
+
+    def test_apply_tune_plan_always_refuses_installed_hook_configs(self) -> None:
+        from scripts.check_boundaries import classify_path, parse_boundaries
+        from scripts.tune_attic import apply_tune_plan
+
+        hook_targets = (
+            ".claude/settings.json",
+            ".codex/hooks.json",
+            ".attic/hooks.json",
+            ".cursor/hooks.json",
+            ".gemini/settings.json",
+            ".github/hooks/meta-pc-corp.json",
+        )
+        spec = parse_boundaries(self.root / "policies" / "boundaries.md")
+        self.assertIsNone(spec.policy_error)
+
+        for idx, hook_path in enumerate(hook_targets):
+            with self.subTest(hook_path=hook_path):
+                # Confirm the hook config is mapped to Red Zone yet still refused by tune_attic.py
+                self.assertEqual(classify_path(hook_path, spec), "red")
+                target_file = self.root / hook_path
+                target_file.parent.mkdir(parents=True, exist_ok=True)
+                original_text = '{"hooks": {"_owner": "meta-pc-corp"}}\n'
+                target_file.write_text(original_text, encoding="utf-8")
+
+                plan_file = Path(self._tmp.name) / f"hook_bypass_{idx}.json"
+                plan_file.write_text(
+                    json.dumps(
+                        {
+                            "plan_id": f"hook-bypass-{idx}",
+                            "edits": [{"path": hook_path, "content": "{}\n"}],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                res = apply_tune_plan(self.root, plan_file)
+                self.assertEqual(res["status"], "REFUSED_PATH")
+                self.assertEqual(target_file.read_text(encoding="utf-8"), original_text)
+
+
+class TestExportSanitized(unittest.TestCase):
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_export_artifact_redacts_corp_data_and_refuses_secrets(self) -> None:
+        from scripts._privacy import classify
+        from scripts.export_sanitized import export_artifact
+
+        ip = _corp_ip(42)
+        dns = _corp_host("ad01")
+        unc = _corp_unc("fs01", "finance")
+        dom_user = _corp_domain_user("alice")
+        local_path = _corp_local_user("alice")
+        email = _corp_email("alice")
+        host_pc = "DESKTOP-" + "XYZ9876"
+
+        src_file = self.root / "knowledge" / "infrastructure" / "ad.md"
+        src_file.write_text(
+            f"# AD Notes\n"
+            f"Server: {dns} ({ip}) on {host_pc}\n"
+            f"Share: {unc} owned by {dom_user} ({email})\n"
+            f"Local copy: {local_path}\n",
+            encoding="utf-8",
+        )
+
+        out_file = Path(self._tmp.name) / "exported_ad.md"
+        res = export_artifact(self.root, "knowledge/infrastructure/ad.md", out_path=out_file)
+        self.assertEqual(res["status"], "EXPORTED")
+        self.assertTrue(out_file.is_file())
+        exported = out_file.read_text(encoding="utf-8")
+        self.assertEqual(exported, res["content"])
+
+        for raw in (ip, dns, unc, dom_user, local_path, email, host_pc):
+            self.assertNotIn(raw, exported)
+        self.assertIn("<SERVER_01>", exported)
+        self.assertIn("<USER_01>", exported)
+        self.assertIn("<UNC_SHARE>", exported)
+        self.assertIn("<LOCAL_USER_HOME>", exported)
+
+        residual_blocks = [
+            f for f in classify(exported, profile="portable-export") if f.severity == "BLOCK"
+        ]
+        self.assertEqual(residual_blocks, [])
+
+        # Secret-bearing artifact is refused without writing out_path or echoing secret
+        secret_val = _fake_private_key()
+        secret_file = self.root / "inbox" / "key.md"
+        secret_file.write_text(f"Key:\n{secret_val}\n", encoding="utf-8")
+        blocked_out = Path(self._tmp.name) / "should_not_exist.md"
+        res_sec = export_artifact(self.root, "inbox/key.md", out_path=blocked_out)
+        self.assertEqual(res_sec["status"], "REFUSED_SECRET")
+        self.assertFalse(blocked_out.exists())
+        self.assertNotIn("MIIEowIBAAKCAQEAtestpayload", json.dumps(res_sec))
+
+        # Traversal refused
+        res_trav = export_artifact(self.root, "../outside.md")
+        self.assertEqual(res_trav["status"], "REFUSED_PATH")
+
+    def test_export_context_pack_consistent_aliases_query_and_truncation(self) -> None:
+        from scripts._privacy import classify
+        from scripts.export_sanitized import export_context_pack
+
+        ip = _corp_ip(99)
+        dom_user = _corp_domain_user("bob")
+
+        (self.root / "knowledge" / "infrastructure" / "net.md").write_text(
+            f"# Core Network\nGateway is {ip} managed by {dom_user} today.\n",
+            encoding="utf-8",
+        )
+        (self.root / "experience" / "solutions.md").write_text(
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            f"| 2026-12-17 | [net] | {ip} | Route flap | {dom_user} reset BGP peer on {ip} |\n",
+            encoding="utf-8",
+        )
+        (self.root / "knowledge" / "organization" / "hr.md").write_text(
+            "# HR Contacts\nUnrelated onboarding checklist.\n",
+            encoding="utf-8",
+        )
+
+        # Explicit relpaths: shared placeholder table keeps <SERVER_01> and <USER_01> consistent
+        pack = export_context_pack(
+            self.root,
+            relpaths=["knowledge/infrastructure/net.md", "experience/solutions.md"],
+        )
+        self.assertEqual(pack["status"], "EXPORTED")
+        content = str(pack["content"])
+        self.assertIn("## Source: knowledge/infrastructure/net.md", content)
+        self.assertIn("## Source: experience/solutions.md", content)
+        self.assertNotIn(ip, content)
+        self.assertNotIn(dom_user, content)
+        self.assertGreaterEqual(content.count("<SERVER_01>"), 3)
+        self.assertGreaterEqual(content.count("<USER_01>"), 2)
+        self.assertNotIn("<SERVER_02>", content)
+        self.assertNotIn("<USER_02>", content)
+
+        # Query search matches relevant files only
+        q_pack = export_context_pack(self.root, query="BGP peer")
+        self.assertEqual(q_pack["status"], "EXPORTED")
+        self.assertEqual(q_pack["sources"], ["experience/solutions.md"])
+
+        # Empty / unmatched query returns EMPTY
+        empty_pack = export_context_pack(self.root, query="nonexistenttokenxyz")
+        self.assertEqual(empty_pack["status"], "EMPTY")
+
+        # Truncation keeps length <= max_chars and still passes portable-export check
+        (self.root / "knowledge" / "infrastructure" / "big.md").write_text(
+            "# Big\n" + (f"Entry for {ip} by {dom_user}.\n" * 40),
+            encoding="utf-8",
+        )
+        trunc_pack = export_context_pack(
+            self.root,
+            relpaths=["knowledge/infrastructure/big.md"],
+            max_chars=200,
+        )
+        self.assertEqual(trunc_pack["status"], "EXPORTED")
+        trunc_content = str(trunc_pack["content"])
+        self.assertLessEqual(len(trunc_content), 200)
+        self.assertIn("...[truncated]", trunc_content)
+        self.assertEqual(
+            [f for f in classify(trunc_content, profile="portable-export") if f.severity == "BLOCK"],
+            [],
+        )
+
+    def test_export_mandatory_post_redaction_leak_guard(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        (self.root / "knowledge" / "infrastructure" / "doc.md").write_text(
+            "Clean text\n", encoding="utf-8"
+        )
+        out_path = Path(self._tmp.name) / "leaked_out.md"
+        # Simulate a redaction bug leaving a raw private IP in the output
+        with mock.patch.object(
+            exp_mod,
+            "sanitize_or_refuse",
+            return_value=("Leaked " + _corp_ip(77), []),
+        ):
+            res = exp_mod.export_artifact(
+                self.root, "knowledge/infrastructure/doc.md", out_path=out_path
+            )
+        self.assertEqual(res["status"], "REFUSED_RESIDUAL_LEAK")
+        self.assertFalse(out_path.exists())
+
+    def test_export_cli_standalone_and_exit_codes(self) -> None:
+        script = self.root / ".attic" / "scripts" / "export_sanitized.py"
+        shutil.copy2(REPO_ROOT / "scripts" / "export_sanitized.py", script)
+
+        (self.root / "knowledge" / "conventions" / "git.md").write_text(
+            f"# Git\nMirror: {_corp_host('git01')}\n", encoding="utf-8"
+        )
+        out_file = Path(self._tmp.name) / "cli_pack.md"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "context-pack",
+                "--root",
+                str(self.root),
+                "--files",
+                "knowledge/conventions/git.md",
+                "--out",
+                str(out_file),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["status"], "EXPORTED")
+        self.assertTrue(out_file.is_file())
+
+    def test_export_context_pack_straddling_identifiers_redacted_before_truncation(self) -> None:
+        from scripts._privacy import classify
+        from scripts.export_sanitized import export_context_pack
+
+        dns = _corp_host("ad01")
+        unc = _corp_unc("fs01", "finance")
+        # Place UNC and DNS right across max_chars - len("\n...[truncated]\n") (16)
+        header = "## Source: knowledge/infrastructure/straddle.md\n\n"
+        pad_len = 140 - len(header) - 16 - 4
+        doc = ("x" * pad_len) + f" {unc} and {dns} tail\n"
+        (self.root / "knowledge" / "infrastructure" / "straddle.md").write_text(doc, encoding="utf-8")
+
+        res = export_context_pack(
+            self.root,
+            relpaths=["knowledge/infrastructure/straddle.md"],
+            max_chars=140,
+        )
+        self.assertEqual(res["status"], "EXPORTED")
+        content = str(res["content"])
+        self.assertLessEqual(len(content), 140)
+        self.assertNotIn("fs01", content)
+        self.assertNotIn("ad01", content)
+        self.assertNotIn("\\\\fs", content)
+        self.assertEqual(
+            [f for f in classify(content, profile="portable-export") if f.severity == "BLOCK"],
+            [],
+        )
+
+
+class TestUpdateAttic(unittest.TestCase):
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.src_repo = _build_temp_source_repo(self.base)
+        self.target = self.base / "attic"
+        init_workspace(self.target, harness="codex", source_repo=self.src_repo)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_check_apply_restore_and_inviolable_user_pages(self) -> None:
+        from scripts.update_attic import apply_update, check_update, restore_update
+
+        # Populate user-owned files across every protected directory
+        user_files = {
+            self.target / "AGENTS.md": "# User Custom Agents\nKeep me intact.\n",
+            self.target / "policies" / "boundaries.md": (
+                self.target / "policies" / "boundaries.md"
+            ).read_text(encoding="utf-8")
+            + "\n# Custom comment\n",
+            self.target / "knowledge" / "organization" / "org.md": "# Org\nUser knowledge.\n",
+            self.target / "tools" / "scripts" / "user_tool.py": "print('user tool')\n",
+            self.target / "tools" / "catalog.md": (
+                self.target / "tools" / "catalog.md"
+            ).read_text(encoding="utf-8")
+            + "| user_tool | `tools/scripts/user_tool.py` | User tool | read-only | verified |\n",
+            self.target / "experience" / "solutions.md": "# Solutions\nUser row.\n",
+            self.target / "workflows" / "daily.md": "# Daily\nUser workflow.\n",
+            self.target / "inbox" / "note.md": "User inbox note.\n",
+            self.target / ".gitignore": (self.target / ".gitignore").read_text(encoding="utf-8")
+            + "\n# custom ignore\n",
+        }
+        for path, text in user_files.items():
+            path.write_text(text, encoding="utf-8")
+        attic_json_before = (self.target / ".attic" / "attic.json").read_text(encoding="utf-8")
+
+        # Initially up-to-date
+        res0 = check_update(self.target, self.src_repo)
+        self.assertEqual(res0["status"], "UP_TO_DATE")
+        self.assertEqual(res0["changed_files"], [])
+        self.assertEqual(res0["added_files"], [])
+
+        # Modify existing script, add new script, modify existing skill, add new skill
+        orig_common = (self.target / ".attic" / "scripts" / "_common.py").read_text(encoding="utf-8")
+        (self.src_repo / "scripts" / "_common.py").write_text(
+            orig_common + "\n# updated marker v2\n", encoding="utf-8"
+        )
+        (self.src_repo / "scripts" / "new_helper.py").write_text(
+            '"""New helper."""\nVALUE = 42\n', encoding="utf-8"
+        )
+        (self.src_repo / "skills" / "demo-skill" / "SKILL.md").write_text(
+            "# Demo Skill\nUpdated v2\n", encoding="utf-8"
+        )
+        (self.src_repo / "skills" / "demo-skill" / "extra.md").write_text(
+            "Extra skill doc\n", encoding="utf-8"
+        )
+
+        res_chk = check_update(self.target, self.src_repo)
+        self.assertEqual(res_chk["status"], "UPDATE_AVAILABLE")
+        self.assertIn(".attic/scripts/_common.py", res_chk["changed_files"])
+        self.assertIn(".attic/skills/demo-skill/SKILL.md", res_chk["changed_files"])
+        self.assertIn(".attic/scripts/new_helper.py", res_chk["added_files"])
+        self.assertIn(".attic/skills/demo-skill/extra.md", res_chk["added_files"])
+
+        res_app = apply_update(self.target, self.src_repo)
+        self.assertEqual(res_app["status"], "UPDATED")
+        self.assertIn(".attic/scripts/_common.py", res_app["updated_files"])
+        self.assertIn(".attic/scripts/new_helper.py", res_app["added_files"])
+        self.assertTrue((self.target / ".attic" / "scripts" / "new_helper.py").is_file())
+        self.assertIn(
+            "# updated marker v2",
+            (self.target / ".attic" / "scripts" / "_common.py").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            "Updated v2",
+            (self.target / ".attic" / "skills" / "demo-skill" / "SKILL.md").read_text(encoding="utf-8"),
+        )
+
+        # Inviolable user pages untouched
+        for path, expected in user_files.items():
+            self.assertEqual(path.read_text(encoding="utf-8"), expected, f"Modified user file: {path}")
+        self.assertEqual(
+            (self.target / ".attic" / "attic.json").read_text(encoding="utf-8"),
+            attic_json_before,
+        )
+
+        # Restore reverts managed updates and removes newly added managed files
+        journal_path = self.target / str(res_app["journal_path"])
+        self.assertTrue(journal_path.is_file())
+        res_rest = restore_update(self.target, journal_path)
+        self.assertEqual(res_rest["status"], "RESTORED")
+        self.assertEqual(
+            (self.target / ".attic" / "scripts" / "_common.py").read_text(encoding="utf-8"),
+            orig_common,
+        )
+        self.assertEqual(
+            (self.target / ".attic" / "skills" / "demo-skill" / "SKILL.md").read_text(encoding="utf-8"),
+            "# Demo Skill\nInitial v1\n",
+        )
+        self.assertFalse((self.target / ".attic" / "scripts" / "new_helper.py").exists())
+        self.assertFalse((self.target / ".attic" / "skills" / "demo-skill" / "extra.md").exists())
+
+        # User pages still untouched after restore
+        for path, expected in user_files.items():
+            self.assertEqual(path.read_text(encoding="utf-8"), expected)
+
+    def test_tampered_journal_cannot_touch_user_pages(self) -> None:
+        from scripts.update_attic import restore_update
+
+        user_doc = self.target / "knowledge" / "organization" / "org.md"
+        user_doc.write_text("# Keep intact\n", encoding="utf-8")
+
+        tampered = self.base / "tampered_journal.json"
+        tampered.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "snapshot_dir": ".attic/reports/update-snapshots/fake",
+                    "entries": [
+                        {"path": "knowledge/organization/org.md", "existed": False, "snapshot_file": None}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        res = restore_update(self.target, tampered)
+        self.assertTrue(str(res["status"]).startswith("REFUSED_"))
+        self.assertEqual(user_doc.read_text(encoding="utf-8"), "# Keep intact\n")
+
+    def test_update_cli_standalone_and_exit_codes(self) -> None:
+        script = self.target / ".attic" / "scripts" / "update_attic.py"
+        shutil.copy2(REPO_ROOT / "scripts" / "update_attic.py", script)
+
+        proc_up_to_date = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "check",
+                "--source",
+                str(self.src_repo),
+                "--target",
+                str(self.target),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_up_to_date.returncode, 0, proc_up_to_date.stderr)
+        self.assertEqual(json.loads(proc_up_to_date.stdout)["status"], "UP_TO_DATE")
+
+        (self.src_repo / "scripts" / "added_cli_test.py").write_text("X = 1\n", encoding="utf-8")
+        proc_avail = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "check",
+                "--source",
+                str(self.src_repo),
+                "--target",
+                str(self.target),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_avail.returncode, 1)
+        self.assertEqual(json.loads(proc_avail.stdout)["status"], "UPDATE_AVAILABLE")
+
+        proc_apply = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "apply",
+                "--source",
+                str(self.src_repo),
+                "--target",
+                str(self.target),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_apply.returncode, 0, proc_apply.stderr)
+        apply_data = json.loads(proc_apply.stdout)
+        self.assertEqual(apply_data["status"], "UPDATED")
+
+        proc_restore = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "restore",
+                "--journal",
+                str(self.target / apply_data["journal_path"]),
+                "--target",
+                str(self.target),
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(proc_restore.returncode, 0, proc_restore.stderr)
+        self.assertEqual(json.loads(proc_restore.stdout)["status"], "RESTORED")
+
+    def test_restore_update_preflight_and_snapshot_confinement(self) -> None:
+        from scripts.update_attic import apply_update, restore_update
+
+        # Reject snapshot_dir outside .attic/reports/update-snapshots/
+        bad_journal = self.base / "unconfined_journal.json"
+        bad_journal.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "snapshot_dir": ".attic/reports/other-dir",
+                    "entries": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        res_conf = restore_update(self.target, bad_journal)
+        self.assertEqual(res_conf["status"], "REFUSED_PATH")
+
+        # Missing snapshot for 2nd entry must not mutate 1st entry during restore
+        c_path = self.src_repo / "scripts" / "_common.py"
+        p_path = self.src_repo / "scripts" / "_privacy.py"
+        c_path.write_text(c_path.read_text(encoding="utf-8") + "\n# v2\n", encoding="utf-8")
+        p_path.write_text(p_path.read_text(encoding="utf-8") + "\n# v2\n", encoding="utf-8")
+        applied = apply_update(self.target, self.src_repo)
+        self.assertEqual(applied["status"], "UPDATED")
+
+        journal_file = self.target / str(applied["journal_path"])
+        journal_data = json.loads(journal_file.read_text(encoding="utf-8"))
+        snap_dir = self.target / str(journal_data["snapshot_dir"])
+        second_snap = snap_dir / "files" / ".attic" / "scripts" / "_privacy.py"
+        second_snap.unlink()
+
+        common_before_restore = (self.target / ".attic" / "scripts" / "_common.py").read_text(encoding="utf-8")
+        res_partial = restore_update(self.target, journal_file)
+        self.assertEqual(res_partial["status"], "ERROR")
+        self.assertEqual(
+            (self.target / ".attic" / "scripts" / "_common.py").read_text(encoding="utf-8"),
+            common_before_restore,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

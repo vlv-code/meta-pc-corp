@@ -1,0 +1,419 @@
+import datetime
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+EXPECTED_TEMPLATES = (
+    "AGENTS.md",
+    "gitignore.tmpl",
+    "policies/boundaries.md",
+    "policies/access.md",
+    "knowledge/organization/README.md",
+    "knowledge/infrastructure/README.md",
+    "knowledge/environment/README.md",
+    "knowledge/conventions/README.md",
+    "tools/catalog.md",
+    "experience/solutions.md",
+    "experience/failures.md",
+    "experience/observations.md",
+    "experience/tasks.md",
+    "workflows/README.md",
+    "inbox/README.md",
+    "reports/init_report.json",
+    "reports/curate_report.json",
+    "reports/tune_report.json",
+    "reports/update_report.json",
+)
+
+EXPECTED_ATTIC_SKILLS = (
+    "init-attic",
+    "scan-attic",
+    "curate-attic",
+    "tune-attic",
+    "harvest-artifact",
+    "export-sanitized",
+    "ground-attic",
+    "record-experience",
+    "triage-attic",
+    "update-attic",
+)
+
+
+class TestCanonicalTemplates(unittest.TestCase):
+    def test_all_expected_templates_exist(self):
+        templates_dir = REPO_ROOT / "templates"
+        for rel in EXPECTED_TEMPLATES:
+            with self.subTest(template=rel):
+                self.assertTrue((templates_dir / rel).is_file(), f"missing template: {rel}")
+
+    def test_boundaries_template_parses_and_classifies_all_zones(self):
+        from scripts.check_boundaries import classify_path, parse_boundaries, resolve_red_policy
+
+        spec = parse_boundaries(REPO_ROOT / "templates" / "policies" / "boundaries.md")
+        self.assertIsNone(spec.policy_error)
+        self.assertEqual(spec.red_policy, "ask")
+        self.assertEqual(resolve_red_policy(spec), "ask")
+
+        expected_zones = {
+            "inbox/2026-12-17-note.md": "green",
+            "workspace/scratch.txt": "green",
+            "tools/drafts/probe.py": "green",
+            ".attic/index.md": "green",
+            ".attic/runtime/state.json": "green",
+            "knowledge/organization/units.md": "yellow",
+            "experience/solutions.md": "yellow",
+            "tools/scripts/check_ldap.py": "yellow",
+            "tools/utilities/format_csv.py": "yellow",
+            "tools/catalog.md": "yellow",
+            "workflows/onboarding.md": "yellow",
+            "archive/old_note.md": "yellow",
+            ".attic/attic.json": "yellow",
+            ".attic/reports/init_report.json": "yellow",
+            "AGENTS.md": "red",
+            "policies/access.md": "red",
+            ".gitignore": "red",
+            ".attic/scripts/build_index.py": "red",
+            ".attic/skills/init-attic/SKILL.md": "red",
+            ".attic/hooks.json": "red",
+            ".claude/settings.json": "red",
+            ".codex/hooks.json": "red",
+            ".cursor/hooks.json": "red",
+            ".gemini/settings.json": "red",
+            ".github/hooks/meta-pc-corp.json": "red",
+            "unmapped/file.txt": "black",
+        }
+        for rel, zone in expected_zones.items():
+            with self.subTest(path=rel):
+                self.assertEqual(classify_path(rel, spec), zone)
+
+    def test_access_template_parses_cleanly(self):
+        from scripts.check_access import get_access_profile, parse_access_policy
+
+        policy = parse_access_policy(REPO_ROOT / "templates" / "policies" / "access.md")
+        self.assertIsNone(policy.parse_error)
+        # Approved requirement change (backlog §2, routed 2026-12-18): the
+        # wildcard defaults are replaced by the corp-strict fail-closed
+        # profile. Pin the template against the engine registry (drift-proof).
+        strict = get_access_profile("corp-strict")
+        self.assertEqual(policy.allowed_harnesses, strict["allowed_harnesses"])
+        self.assertEqual(policy.allowed_models, strict["allowed_models"])
+        self.assertEqual(policy.allowed_endpoints, strict["allowed_endpoints"])
+        self.assertEqual(policy.git_remote_policy, strict["git_remote_policy"])
+        self.assertEqual(policy.allowed_git_remotes, strict["allowed_git_remotes"])
+        self.assertEqual(policy.unknown_model_policy, "deny")
+        self.assertNotIn("*", policy.allowed_harnesses)
+        self.assertNotIn("*", policy.allowed_models)
+
+    def test_report_templates_are_valid_json(self):
+        reports_dir = REPO_ROOT / "templates" / "reports"
+        for name in ("init_report.json", "curate_report.json", "tune_report.json", "update_report.json"):
+            with self.subTest(report=name):
+                data = json.loads((reports_dir / name).read_text(encoding="utf-8"))
+                self.assertIsInstance(data, dict)
+                self.assertIn("schema_version", data)
+
+    def test_agents_template_uses_attic_namespace_only(self):
+        text = (REPO_ROOT / "templates" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("meta-pc-corp", text)
+        self.assertNotIn("meta-project", text.lower())
+        for skill in EXPECTED_ATTIC_SKILLS:
+            self.assertIn(skill, text)
+        self.assertIn("tune_attic.py apply --plan", text)
+        self.assertIn("restore --plan", text)
+        self.assertIn("update_attic.py check --source <repo> --target . --json", text)
+        self.assertIn("tools/drafts/", text)
+        self.assertIn("tools/scripts/", text)
+        self.assertIn("workflows/<slug>.md", text)
+
+    def test_gitignore_template_contains_required_ignores(self):
+        text = (REPO_ROOT / "templates" / "gitignore.tmpl").read_text(encoding="utf-8")
+        for entry in (
+            "workspace/",
+            ".attic/runtime/",
+            ".env",
+            ".env.*",
+            "*.key",
+            "*.pem",
+            "*.pfx",
+            "*.p12",
+            "__pycache__/",
+            "*.pyc",
+        ):
+            self.assertIn(entry, text)
+
+
+class TestBuildIndex(unittest.TestCase):
+    def test_detects_stale_source_recipes_and_counts_inbox_and_drafts(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            (root / "knowledge" / "organization").mkdir(parents=True)
+            (root / "knowledge" / "organization" / "README.md").write_text(
+                "# Organization\n\nDirectory guide.\n",
+                encoding="utf-8",
+            )
+            (root / "knowledge" / "organization" / "departments.md").write_text(
+                "---\n"
+                "kind: source-recipe\n"
+                "source: Directory Service\n"
+                "refresh_tool: tools/scripts/list_depts.py\n"
+                "read_only: true\n"
+                "ttl_days: 14\n"
+                "last_verified: 2026-11-01\n"
+                "---\n"
+                "# Departments\n",
+                encoding="utf-8",
+            )
+            # Missing last_verified + omitted read_only (must default to False)
+            (root / "knowledge" / "organization" / "missing_date.md").write_text(
+                "---\n"
+                "kind: source-recipe\n"
+                "source: Inventory\n"
+                "ttl_days: 30\n"
+                "---\n"
+                "# Missing Date\n",
+                encoding="utf-8",
+            )
+            # Invalid last_verified date
+            (root / "knowledge" / "organization" / "bad_date.md").write_text(
+                "---\n"
+                "kind: source-recipe\n"
+                "source: Inventory\n"
+                "read_only: true\n"
+                "ttl_days: 30\n"
+                "last_verified: not-a-date\n"
+                "---\n"
+                "# Bad Date\n",
+                encoding="utf-8",
+            )
+            # Exactly at TTL boundary (14 days): NOT stale
+            (root / "knowledge" / "organization" / "fresh.md").write_text(
+                "---\n"
+                "kind: source-recipe\n"
+                "source: Helpdesk\n"
+                "ttl_days: 14\n"
+                "last_verified: 2026-12-03\n"
+                "---\n"
+                "# Fresh\n",
+                encoding="utf-8",
+            )
+            (root / "inbox").mkdir()
+            (root / "inbox" / "README.md").write_text("# Inbox\n", encoding="utf-8")
+            (root / "inbox" / ".gitkeep").write_text("", encoding="utf-8")
+            (root / "inbox" / "2026-12-17-dump.md").write_text("raw note\n", encoding="utf-8")
+            (root / "tools" / "drafts").mkdir(parents=True)
+            (root / "tools" / "drafts" / "pc_stats.py").write_text("# status: draft\nprint(1)\n", encoding="utf-8")
+            (root / "tools" / "catalog.md").write_text(
+                "# Tools Catalog\n\n| Name | Path | Purpose | Safety | Status |\n|---|---|---|---|---|\n"
+                "| list-depts | `tools/scripts/list_depts.py` | List org units | read-only | verified |\n",
+                encoding="utf-8",
+            )
+            (root / "workflows").mkdir()
+            (root / "workflows" / "README.md").write_text("# Workflows\n", encoding="utf-8")
+            (root / "workflows" / "onboard_workstation.md").write_text("# Onboard\n", encoding="utf-8")
+            (root / "experience").mkdir()
+            (root / "experience" / "tasks.md").write_text(
+                "# Tasks\n\n"
+                "- [ ] [PROBE] Check directory timeout\n"
+                "- [ ] [fix] Update printer guide\n"
+                "- [x] [CLOSED] Done item\n"
+                "```markdown\n- [ ] [PROBE] Example inside fence\n```\n",
+                encoding="utf-8",
+            )
+
+            state = build_index(root, write=True, today=datetime.date(2026, 12, 17))
+            self.assertEqual(state["generated_date"], "2026-12-17")
+            self.assertEqual(len(state["knowledge"]), 4)
+            stale_paths = [item["path"] for item in state["stale_recipes"]]
+            self.assertEqual(
+                stale_paths,
+                [
+                    "knowledge/organization/bad_date.md",
+                    "knowledge/organization/departments.md",
+                    "knowledge/organization/missing_date.md",
+                ],
+            )
+            by_path = {item["path"]: item for item in state["knowledge"]}
+            self.assertTrue(by_path["knowledge/organization/departments.md"]["read_only"])
+            self.assertFalse(by_path["knowledge/organization/missing_date.md"]["read_only"])
+            self.assertFalse(by_path["knowledge/organization/fresh.md"]["read_only"])
+            self.assertFalse(by_path["knowledge/organization/fresh.md"]["stale"])
+
+            self.assertEqual(state["inbox_items"], ["inbox/2026-12-17-dump.md"])
+            self.assertEqual(state["draft_scripts"], ["tools/drafts/pc_stats.py"])
+            self.assertEqual(state["workflows"], ["workflows/onboard_workstation.md"])
+            self.assertEqual(
+                state["verified_tools"],
+                [
+                    {
+                        "name": "list-depts",
+                        "path": "tools/scripts/list_depts.py",
+                        "purpose": "List org units",
+                        "status": "verified",
+                    }
+                ],
+            )
+            self.assertEqual(state["open_tasks"], 2)
+            self.assertEqual(state["open_probes"], 1)
+
+            index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            self.assertIn("[STALE]", index_md)
+            self.assertIn("knowledge/organization/departments.md", index_md)
+            self.assertIn("tools/drafts/pc_stats.py", index_md)
+            self.assertIn("inbox/2026-12-17-dump.md", index_md)
+            self.assertIn("workflows/onboard_workstation.md", index_md)
+
+    def test_4col_catalog_and_empty_workspace_from_templates(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            tmpl = REPO_ROOT / "templates"
+            for subdir in ("organization", "infrastructure", "environment", "conventions"):
+                d = root / "knowledge" / subdir
+                d.mkdir(parents=True)
+                (d / "README.md").write_text(
+                    (tmpl / "knowledge" / subdir / "README.md").read_text(encoding="utf-8"),
+                    encoding="utf-8",
+                )
+            (root / "tools").mkdir()
+            (root / "tools" / "catalog.md").write_text(
+                (tmpl / "tools" / "catalog.md").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (root / "experience").mkdir()
+            (root / "experience" / "tasks.md").write_text(
+                (tmpl / "experience" / "tasks.md").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (root / "inbox").mkdir()
+            (root / "inbox" / "README.md").write_text(
+                (tmpl / "inbox" / "README.md").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            (root / "workflows").mkdir()
+            (root / "workflows" / "README.md").write_text(
+                (tmpl / "workflows" / "README.md").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+
+            state = collect_book_state(root, today=datetime.date(2026, 12, 17))
+            self.assertEqual(state["knowledge"], [])
+            self.assertEqual(state["stale_recipes"], [])
+            self.assertEqual(state["verified_tools"], [])
+            self.assertEqual(state["draft_scripts"], [])
+            self.assertEqual(state["inbox_items"], [])
+            self.assertEqual(state["workflows"], [])
+            self.assertEqual(state["open_tasks"], 0)
+            self.assertEqual(state["open_probes"], 0)
+
+            # Verify 4-column catalog format and placeholder row skipping
+            (root / "tools" / "catalog.md").write_text(
+                "# Catalog\n\n"
+                "| Name | Path | Purpose | Status |\n"
+                "| --- | --- | --- | --- |\n"
+                "| - | - | - | - |\n"
+                "| audit-net | `tools/scripts/audit_net.py` | Check routes | verified |\n",
+                encoding="utf-8",
+            )
+            state_4col = collect_book_state(root, today=datetime.date(2026, 12, 17))
+            self.assertEqual(
+                state_4col["verified_tools"],
+                [
+                    {
+                        "name": "audit-net",
+                        "path": "tools/scripts/audit_net.py",
+                        "purpose": "Check routes",
+                        "status": "verified",
+                    }
+                ],
+            )
+
+    def test_deployed_templates_have_zero_black_files(self):
+        from scripts.check_boundaries import classify_path, parse_boundaries
+
+        spec = parse_boundaries(REPO_ROOT / "templates" / "policies" / "boundaries.md")
+        self.assertIsNone(spec.policy_error)
+        deployed_paths = [
+            "AGENTS.md",
+            ".gitignore",
+            "policies/boundaries.md",
+            "policies/access.md",
+            "knowledge/organization/README.md",
+            "knowledge/infrastructure/README.md",
+            "knowledge/environment/README.md",
+            "knowledge/conventions/README.md",
+            "tools/catalog.md",
+            "experience/solutions.md",
+            "experience/failures.md",
+            "experience/observations.md",
+            "experience/tasks.md",
+            "workflows/README.md",
+            "inbox/README.md",
+            ".attic/reports/init_report.json",
+            ".attic/reports/curate_report.json",
+            ".attic/reports/tune_report.json",
+            ".attic/reports/update_report.json",
+            ".attic/index.md",
+        ]
+        for rel in deployed_paths:
+            with self.subTest(path=rel):
+                self.assertNotEqual(classify_path(rel, spec), "black")
+
+    def test_cli_check_and_json_modes(self):
+        from scripts.build_index import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            (root / "inbox").mkdir()
+
+            # Missing index -> --check returns 1 without creating index.md
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_missing = main(["--root", str(root), "--check", "--json"])
+            self.assertEqual(rc_missing, 1)
+            self.assertFalse((root / ".attic" / "index.md").exists())
+            payload_missing = json.loads(buf.getvalue())
+            self.assertFalse(payload_missing["up_to_date"])
+
+            # Write index -> returns 0
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc_write = main(["--root", str(root), "--json"])
+            self.assertEqual(rc_write, 0)
+            self.assertTrue((root / ".attic" / "index.md").is_file())
+            payload_write = json.loads(buf.getvalue())
+            self.assertEqual(payload_write["rc"], 0)
+
+            # Immediately run --check -> returns 0
+            with redirect_stdout(io.StringIO()):
+                rc_clean = main(["--root", str(root), "--check"])
+            self.assertEqual(rc_clean, 0)
+
+            # Mutate workspace (add inbox item) -> --check returns 1
+            (root / "inbox" / "new_note.md").write_text("hello\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                rc_stale = main(["--root", str(root), "--check"])
+            self.assertEqual(rc_stale, 1)
+
+            # Nonexistent root -> returns 2
+            with redirect_stderr(io.StringIO()):
+                rc_err = main(["--root", str(root / "does-not-exist")])
+            self.assertEqual(rc_err, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

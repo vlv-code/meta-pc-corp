@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0.0",
+  "report_type": "init",
+  "project_id": "meta-pc-corp",
+  "installation_id": "zc-main",
+  "harness_id": "zcode",
+  "actor_id": "meta-pc-corp::zcode::zc-main::init-agent",
+  "run_id": "init-20261218T070428Z-8f50fe67",
+  "created_at": "2026-12-18T07:04:28Z",
+  "status": "completed",
+  "git_state": {
+    "commit_sha": "4001af0069d8963005cac339e36585c607cb8a70",
+    "branch": "main",
+    "is_clean": false,
+    "modified_files": [
+      ".agents/meta-project.json",
+      ".agents/project_knowledge/boundaries.md",
+      ".agents/project_knowledge/tasks.md",
+      "AGENTS.md",
+      ".agents/team/"
+    ],
+    "git_state_error": null
+  },
+  "input_fingerprints": {
+    ".agents/meta-project.json": "e214c49373540721070bd297ed433bbaa7cf863680c14105e52ef53718ba099a",
+    ".agents/project_knowledge/boundaries.md": "dcd531a5be8222fc168554207060e7febccb7247d25598faf1296f5bb60ec717",
+    "AGENTS.md": "af0fd88da8d86743c785c9236d9bee3b24cdad9da9c6be1816f66922d46caa35"
+  },
+  "references": {
+    "registry": ".agents/meta-project.json",
+    "passport": "AGENTS.md",
+    "boundaries": ".agents/project_knowledge/boundaries.md"
+  },
+  "scenario": {
+    "profile": "active_development",
+    "deployment_mode": "shared_repo",
+    "collaboration_model": "triad",
+    "verification_policy": "strict_independent",
+    "delegation_level": "controlled",
+    "subagents": "enabled",
+    "handoff_relay": "enabled",
+    "constraints": [
+      "zero_dependency_core",
+      "fail_closed_boundaries",
+      "namespace_isolation",
+      "strict_portable_export_privacy"
+    ],
+    "unresolved_questions": []
+  },
+  "environment": {
+    "capabilities": {
+      "native_sessions": {
+        "status": "available",
+        "detail": "zcode: ListProjects, ListModels, ListSessions, CreateSession, OpenSession, ReadSession, SendToSession, WaitSessions, InterruptSession, SendMessage"
+      }
+    },
+    "constraints": []
+  },
+  "components": {
+    "created": [
+      ".agents/team/** — 12 role files (agent-intake-dispatcher, agent-dev-lead, agent-quality-guardian, agent-github-steward × profile.md/notes.md/system_prompt.md) materialized verbatim from beta.7 manage templates (placeholder fill only; sync_templates drift 0)",
+      ".agents/reports/zc-main/init: this run's report + latest.json refresh"
+    ],
+    "modified": [
+      ".agents/meta-project.json — roles block: 4 Canonical Quad roles with zc-main bindings (actor_id/status/profile_path); zc-main description updated (orchestration block untouched: orchestrator-hosted + route since init)",
+      "AGENTS.md — §7 Active Team Roster: 4 role lines with invocation triggers replacing the no-roles placeholder",
+      ".agents/project_knowledge/boundaries.md — opportunistic refresh: .agents/team/** mapped Yellow, .agents/team/*/notes.md mapped Green (neighbour-repo convention); the team directory did not exist at the last boundaries revision",
+      ".agents/project_knowledge/tasks.md — Step 5c checkpoint row (manage-meta-project execution)"
+    ],
+    "preserved": [
+      "Product tree meta-pc-corp/ byte-identical to genesis commit 4001af0 (git status: 0 changed paths under meta-pc-corp/)",
+      "All other knowledge slices, shell skills, wrapper runtime (verbatim beta.7), prior reports (history)",
+      "Genesis commit 4001af0 (two-layer layout, registry roles:{} state — the manage delta baseline)",
+      "Full pre-erase history: ../meta-pc-corp-history-backup-20261217.bundle (outside repo)"
+    ]
+  },
+  "checks": [
+    {
+      "name": "inspect_meta_project --read-only",
+      "status": "pass",
+      "detail": "HEALTHY_REGISTERED for zc-main/zcode; collaboration_model quad; interaction_mode route; missing_components=[], conflicts=[], foreign_instructions=[]"
+    },
+    {
+      "name": "check_boundaries --audit-tree",
+      "status": "pass",
+      "detail": "100% coverage, 172 files (Green 14, Yellow 151, Red 7) — after mapping .agents/team/** (Yellow) and .agents/team/*/notes.md (Green)"
+    },
+    {
+      "name": "manage_reports.py deconflict ×4 roles",
+      "status": "pass",
+      "detail": "0 duty/trigger conflicts for all four new roles on zc-main"
+    },
+    {
+      "name": "sync_templates.py --check --prompts",
+      "status": "pass",
+      "detail": "0 drift; 4 stored role prompts carry every template rule"
+    },
+    {
+      "name": "verify_identity.py --check",
+      "status": "pass",
+      "detail": "registry and profiles in sync, 0 errors"
+    },
+    {
+      "name": "product integrity module (tests.test_integrity)",
+      "status": "pass",
+      "detail": "6/6 OK (6.3s) — tracked-mode portable-export privacy audit is LIVE since the genesis commit and passes"
+    },
+    {
+      "name": "product privacy audit (tracked mode)",
+      "status": "pass",
+      "detail": "CLEAN rc=0, 0 findings (from meta-pc-corp/)"
+    },
+    {
+      "name": "whole-tree privacy audit (walk mode)",
+      "status": "pass",
+      "detail": "CLEAN rc=0; findings = the 3 known WAIVED-INLINE INFO only (2 observation rows self-waived, 1 wrapper scripts/_report_models.py:288 waiver); no new findings from the 12 team files"
+    },
+    {
+      "name": "product battery carryover",
+      "status": "pass",
+      "detail": "8/8 modules (117.4s) verified at genesis preparation; product tree byte-identical since (0 changed paths); test_integrity re-run fresh this session"
+    },
+    {
+      "name": "genesis commit",
+      "status": "pass",
+      "detail": "4001af0 on main — two-layer layout, registry roles:{} (delta baseline); identity adm_Zhuravlev repo-local, recovered from the history bundle; LF→CRLF warnings benign (autocrlf notices only, no .gitattributes)"
+    }
+  ],
+  "recommendations_for_manage": {
+    "suggested_roles": [],
+    "target_topology": "canonical-quad (deployed 2026-12-18: agent-intake-dispatcher + agent-dev-lead + agent-quality-guardian + agent-github-steward)",
+    "dispatcher_binding": "orchestrator-hosted",
+    "interaction_mode": "route"
+  },
+  "blockers_and_unresolved": [],
+  "next_step_readiness": {
+    "ready": true,
+    "ready_for_manage": true,
+    "next_skill": "manage-meta-project",
+    "note": "Team materialized and all gates green; remaining manage steps: launch the four role chats (models new-provider/qwen3.8_BF16$xhigh per user), create the manage report with changes[] 4× add_role + launch section, then propose (operator-decided) the team-state commit"
+  }
+}
