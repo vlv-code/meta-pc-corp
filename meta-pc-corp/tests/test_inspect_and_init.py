@@ -1,13 +1,16 @@
 import datetime
+import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -842,6 +845,472 @@ class TestInspectToolIntegrityMetrics(unittest.TestCase):
                 any("invalid tool card" in issue for issue in result["issues"]),
                 result["issues"],
             )
+
+
+# ==============================================================================
+# v1.2 §E (s5, packet h-30c5306e66fd + ruling h-02d786ad7b58): personalization —
+# size-bounded (120 lines/page ~6 KB; 360 total ~18 KB ≈ 3 pages, annotation 4),
+# ALWAYS consulted (joint Orient preload, annotation 5), ethics-gated
+# (explicit-user-instruction-only write gate + PRIVATE_PII first at the door),
+# gitignored local-only, hive-push excluded (s4 prefix — pinned end-to-end here).
+#
+# Fixture discipline (s3/s4 lessons applied from the start):
+# - every private-form literal is SPLIT at its detection adjacency (the product
+#   gate scans this source — construction, assertions AND comments);
+# - zero-mutation refusals are verified with a CONTENT fingerprint (the mandated
+#   @workspace_lock cycles the lockfile inside every mutator call, so the module's
+#   shared mtime snapshot would flag transient lock runtime as a mutation).
+# ==============================================================================
+
+
+def _content_snapshot(root: Path) -> dict[str, tuple[str, int, str]]:
+    """Content fingerprint: (size, sha256-16) per file; bare dir markers."""
+    if not root.exists():
+        return {}
+    snap: dict[str, tuple[str, int, str]] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for d in dirnames:
+            p = Path(dirpath) / d
+            snap[p.relative_to(root).as_posix() + "/"] = ("dir", 0, "")
+        for f in sorted(filenames):
+            p = Path(dirpath) / f
+            data = p.read_bytes()
+            snap[p.relative_to(root).as_posix()] = (
+                "file",
+                len(data),
+                hashlib.sha256(data).hexdigest()[:16],
+            )
+    return snap
+
+
+def _pref_page(n_body_lines: int, last_verified: str | None = "2026-12-01") -> str:
+    """Build a knowledge-like personalization page (frontmatter + body lines)."""
+    head = "---\nkind: personalization\n"
+    if last_verified is not None:
+        head += f"last_verified: {last_verified}\n"
+    head += "---\n"
+    body = "\n".join(f"- preference line {i}" for i in range(n_body_lines))
+    return head + body + "\n"
+
+
+class TestPersonalizationScaffold(unittest.TestCase):
+    """§5.1: init scaffolds the section, seeds, archive dir, gitignore exclusion;
+    the SANCTIONED boundaries mapping (ruling h-02d786ad7b58) keeps audits clean."""
+
+    def _attic(self) -> Path:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="s5-attic-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        return root
+
+    def test_init_scaffolds_personalization_section(self):
+        root = self._attic()
+        self.assertTrue((root / "personalization" / "README.md").is_file(), "README seed missing")
+        self.assertTrue((root / "personalization" / "preferences.md").is_file(), "starter seed missing")
+        self.assertTrue((root / "personalization" / "archive").is_dir(), "archive dir missing")
+        gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("personalization/", gitignore, "section must never enter git")
+
+    def test_seeds_carry_knowledge_like_conventions(self):
+        root = self._attic()
+        from scripts._common import parse_frontmatter
+
+        text = (root / "personalization" / "preferences.md").read_text(encoding="utf-8")
+        meta, _body = parse_frontmatter(text)
+        self.assertEqual(meta.get("kind"), "personalization")
+        self.assertRegex(str(meta.get("last_verified")), r"^\d{4}-\d{2}-\d{2}$")
+        readme = (root / "personalization" / "README.md").read_text(encoding="utf-8")
+        for needle in ("communication style", "standing instructions", "tools", "recipes"):
+            self.assertIn(needle.lower(), readme.lower(), f"taxonomy term missing: {needle}")
+        self.assertIn("120", readme, "budget numbers must be documented in the guide")
+        self.assertIn("360", readme)
+
+    def test_boundaries_map_personalization_yellow_and_audit_clean(self):
+        from scripts.check_boundaries import classify_path, parse_boundaries
+
+        root = self._attic()
+        spec = parse_boundaries(REPO_ROOT / "templates" / "policies" / "boundaries.md")
+        self.assertEqual(classify_path("personalization/preferences.md", spec), "yellow")
+        self.assertEqual(classify_path("personalization/archive/2026-12.md", spec), "yellow")
+        proc = subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "scripts" / "check_boundaries.py"),
+                "--root", str(root), "--audit-tree", "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload.get("status"), "CLEAN")
+        self.assertEqual(payload.get("black_files"), [])
+
+
+class TestPersonalizationPreload(unittest.TestCase):
+    """§5.3 (annotation 5): the joint Orient preload is completed ADDITIVELY —
+    s3 wording (agent tasks + Write-Policy state) stays intact verbatim."""
+
+    def test_templates_agents_orient_preload_additive(self):
+        text = (REPO_ROOT / "templates" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("personalization", text)
+        # Joint read: personalization joins the s3 preload in the SAME Orient step.
+        orient = text.split("### 2. Recall")[0]
+        self.assertIn("personalization", orient, "preload must live in the Orient step")
+        self.assertIn("tasks/agent.md", orient, "s3 agent-tasks preload must stay intact")
+        self.assertIn("policies/work.md", orient, "s3 Write-Policy preload must stay intact")
+
+    def test_ground_attic_skill_encodes_preload(self):
+        text = (REPO_ROOT / "skills" / "ground-attic" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("personalization", text)
+        self.assertIn("pref_ledger.py list", text, "read-only budget state command")
+        self.assertIn("tasks/agent.md", text, "s3 preload intact")
+
+
+class TestPersonalizationWriteGate(unittest.TestCase):
+    """§5.4: updates ONLY on explicit user instruction — dedicated
+    --personalization flag (env deliberately insufficient, user-book pattern),
+    every sanctioned write logged, PRIVATE_PII refused FIRST at the door."""
+
+    def _attic(self) -> Path:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="s5-gate-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        return root
+
+    def _run(self, argv: list[str]) -> tuple[int, str, str]:
+        from scripts.pref_ledger import main
+
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = main(argv)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 2
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_set_without_flag_refused_zero_writes(self):
+        root = self._attic()
+        before = _content_snapshot(root)
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            rc, out, err = self._run(
+                ["set", "--root", str(root), "--page", "style",
+                 "--text", "- prefers concise answers\n", "--json"]
+            )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "REFUSED_WRITE_POLICY")
+        self.assertIn("--personalization", payload["reason"])
+        self.assertEqual(before, _content_snapshot(root), "refusal must perform zero writes")
+
+    def test_env_override_insufficient_for_personalization(self):
+        # The s3 user-book pattern extends: the env NEVER authorizes
+        # personalization writes (explicit user instruction only).
+        root = self._attic()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            rc, out, _ = self._run(
+                ["set", "--root", str(root), "--page", "style",
+                 "--text", "- prefers concise answers\n", "--json"]
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out)["status"], "REFUSED_WRITE_POLICY")
+
+    def test_set_with_flag_ok_and_logged(self):
+        root = self._attic()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            rc, out, err = self._run(
+                ["set", "--root", str(root), "--page", "style",
+                 "--text", "- prefers concise answers\n", "--personalization", "--json"]
+            )
+        self.assertEqual(rc, 0, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "OK")
+        self.assertEqual(payload["write_policy"], "deny")
+        self.assertTrue(payload["write_override"])
+        self.assertEqual(payload["write_authorization"], "flag")
+        self.assertTrue((root / "personalization" / "style.md").is_file())
+        rc2, out2, _ = self._run(["list", "--root", str(root), "--json"])
+        pages = [p["name"] for p in json.loads(out2)["pages"]]
+        self.assertIn("style", pages)
+
+    def test_private_pii_refused_first_at_the_door(self):
+        root = self._attic()
+        # Split-concatenated PRIVATE_PII fixture (detection adjacency broken).
+        pii_text = "адрес: ул. " + "Центр" + "альная, д. " + "7, кв. " + "12\n"
+        before = _content_snapshot(root)
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            rc, out, err = self._run(
+                ["set", "--root", str(root), "--page", "style",
+                 "--text", pii_text, "--personalization", "--json"]
+            )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "PRIVACY_REFUSAL")
+        self.assertEqual(before, _content_snapshot(root), "door refusal: zero writes")
+
+
+class TestPersonalizationBudget(unittest.TestCase):
+    """§5.2 (annotation 4, operator-binding): 120 lines/page (~6 KB), 360 total
+    (~18 KB ≈ 3 pages). Line counting = len(text.splitlines()) of the whole
+    file (frontmatter included) — semantics documented in code + report §7."""
+
+    def _attic(self) -> Path:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="s5-budget-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        return root
+
+    def _run(self, argv: list[str]) -> tuple[int, str, str]:
+        from scripts.pref_ledger import main
+
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = main(argv)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 2
+        return rc, out.getvalue(), err.getvalue()
+
+    def _set_page(self, root: Path, page: str, n_lines: int) -> tuple[int, dict]:
+        rc, out, _ = self._run(
+            ["set", "--root", str(root), "--page", page,
+             "--text", _pref_page(n_lines), "--personalization", "--json"]
+        )
+        return rc, (json.loads(out) if out.strip() else {})
+
+    def test_page_cap_boundary_exactly_120_passes_121_refuses(self):
+        root = self._attic()
+        # Page total = 4 frontmatter lines + body lines.
+        rc, payload = self._set_page(root, "style", 116)  # 120 total
+        self.assertEqual(rc, 0, payload)
+        self.assertEqual(payload["lines"], 120)
+        rc2, payload2 = self._set_page(root, "instructions", 117)  # 121 total
+        self.assertEqual(rc2, 1, payload2)
+        self.assertEqual(payload2["status"], "BUDGET_EXCEEDED")
+        self.assertEqual(payload2["cap"], "page")
+        self.assertEqual(payload2["limit"], 120)
+        # A single over-cap page is trimmed/consolidated (compact fixes SECTION
+        # overflow; page-cap refusals name the trim remedy instead).
+        self.assertIn("trim", payload2["reason"].lower())
+
+    def test_total_cap_boundary_dynamic_from_list(self):
+        root = self._attic()
+        rc, out, _ = self._run(["list", "--root", str(root), "--json"])
+        self.assertEqual(rc, 0, out)
+        listing = json.loads(out)
+        self.assertEqual(listing["caps"], {"page": 120, "section": 360})
+        # Stay under BOTH caps while driving the total to exactly 360:
+        # two at-cap pages, then a final page sized to the remaining room.
+        rc1, payload1 = self._set_page(root, "style", 116)  # 120-line page
+        self.assertEqual(rc1, 0, payload1)
+        rc2, payload2 = self._set_page(root, "instructions", 116)  # 120-line page
+        self.assertEqual(rc2, 0, payload2)
+        rc3, out3, _ = self._run(["list", "--root", str(root), "--json"])
+        total = json.loads(out3)["section_total"]
+        room = 360 - total  # remaining lines; the final page sits exactly at 360
+        self.assertGreaterEqual(room, 5)
+        self.assertLessEqual(room, 120)  # seed + 2x120 keeps room within the page cap
+        rc4, payload4 = self._set_page(root, "tools", room - 4)  # page total == room
+        self.assertEqual(rc4, 0, payload4)
+        rc5, out5, _ = self._run(["list", "--root", str(root), "--json"])
+        self.assertEqual(json.loads(out5)["section_total"], 360)
+        # One line over the section cap -> refusal naming the cap + remedy.
+        rc6, payload6 = self._set_page(root, "extra", 1)  # 5-line page -> 365 total
+        self.assertEqual(rc6, 1, payload6)
+        self.assertEqual(payload6["status"], "BUDGET_EXCEEDED")
+        self.assertEqual(payload6["cap"], "section")
+        self.assertEqual(payload6["limit"], 360)
+        self.assertIn("compact", payload6["reason"])  # section overflow remedy: compact
+
+    def test_list_is_free_and_reports_budget_state(self):
+        root = self._attic()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            rc, out, _ = self._run(["list", "--root", str(root), "--json"])
+        self.assertEqual(rc, 0, out)
+        payload = json.loads(out)
+        names = [p["name"] for p in payload["pages"]]
+        self.assertIn("preferences", names)
+        self.assertNotIn("README", names, "README is structural, not a preference page")
+        self.assertNotIn("archive", names)
+        self.assertTrue(payload["within_budget"])
+        for page in payload["pages"]:
+            self.assertIn("lines", page)
+
+
+class TestPersonalizationCompaction(unittest.TestCase):
+    """§5.2 overflow → s3 §3.5 mechanism family: oldest-first into
+    personalization/archive/<YYYY-MM>.md (timestamped chunks, verbatim page
+    text, never destructive), gated like every write."""
+
+    def _attic(self) -> Path:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="s5-compact-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        return root
+
+    def _run(self, argv: list[str]) -> tuple[int, str, str]:
+        from scripts.pref_ledger import main
+
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = main(argv)
+        except SystemExit as exc:
+            rc = exc.code if isinstance(exc.code, int) else 2
+        return rc, out.getvalue(), err.getvalue()
+
+    def _write_page(self, root: Path, name: str, last_verified: str, body_lines: int) -> str:
+        text = _pref_page(body_lines, last_verified=last_verified)
+        (root / "personalization" / f"{name}.md").write_text(text, encoding="utf-8")
+        return text
+
+    def test_compact_requires_flag_and_is_honest_noop_within_budget(self):
+        root = self._attic()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            rc, out, _ = self._run(["compact", "--root", str(root), "--json"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out)["status"], "REFUSED_WRITE_POLICY")
+        rc2, out2, _ = self._run(["compact", "--root", str(root), "--personalization", "--json"])
+        self.assertEqual(rc2, 0, out2)
+        payload = json.loads(out2)
+        self.assertEqual(payload["status"], "OK")
+        self.assertEqual(payload["archived"], 0, "within budget: honest no-op")
+        self.assertTrue((root / "personalization" / "preferences.md").is_file())
+
+    def test_compact_archives_oldest_first_byte_equal_never_destructive(self):
+        root = self._attic()
+        oldest = self._write_page(root, "style", "2026-10-01", 116)       # 120 total
+        self._write_page(root, "instructions", "2026-11-01", 116)
+        self._write_page(root, "tools", "2026-12-01", 116)
+        rc, out, _ = self._run(["list", "--root", str(root), "--json"])
+        self.assertGreater(json.loads(out)["section_total"], 360, "fixture must overflow")
+        rc2, out2, err2 = self._run(["compact", "--root", str(root), "--personalization", "--json"])
+        self.assertEqual(rc2, 0, out2 + err2)
+        payload = json.loads(out2)
+        self.assertEqual(payload["status"], "OK")
+        self.assertEqual(payload["archived_pages"], ["style"], "oldest-first, minimal set")
+        archive_rel = payload["archive_path"]
+        self.assertTrue(archive_rel.startswith("personalization/archive/"), archive_rel)
+        self.assertTrue(archive_rel.endswith(".md"))
+        archive = root / archive_rel
+        self.assertTrue(archive.is_file())
+        archive_text = archive.read_text(encoding="utf-8")
+        self.assertIn(oldest, archive_text, "byte-equality: verbatim page text in the archive")
+        self.assertFalse((root / "personalization" / "style.md").exists(), "archived page leaves live")
+        self.assertTrue((root / "personalization" / "README.md").is_file(), "README never archives")
+        self.assertTrue((root / "personalization" / "instructions.md").is_file())
+        rc3, out3, _ = self._run(["list", "--root", str(root), "--json"])
+        self.assertLessEqual(json.loads(out3)["section_total"], 360, "post-compact total fits")
+
+    def test_compact_append_only_second_round(self):
+        root = self._attic()
+        self._write_page(root, "style", "2026-10-01", 116)
+        self._write_page(root, "instructions", "2026-11-01", 116)
+        self._write_page(root, "tools", "2026-12-01", 116)
+        rc1, out1, _ = self._run(["compact", "--root", str(root), "--personalization", "--json"])
+        self.assertEqual(rc1, 0, out1)
+        archive = root / json.loads(out1)["archive_path"]
+        first_text = archive.read_text(encoding="utf-8")
+        # Re-add an even-older page -> next compact appends to the SAME monthly file.
+        self._write_page(root, "style", "2026-09-01", 116)
+        rc2, out2, _ = self._run(["compact", "--root", str(root), "--personalization", "--json"])
+        self.assertEqual(rc2, 0, out2)
+        second_payload = json.loads(out2)
+        self.assertEqual(second_payload["archived_pages"], ["style"])
+        self.assertEqual(root / second_payload["archive_path"], archive, "same month: one file")
+        second_text = archive.read_text(encoding="utf-8")
+        self.assertTrue(second_text.startswith(first_text.rstrip("\n")), "append-only: prior chunk verbatim")
+
+    def test_compact_refuses_to_empty_section_on_pathological_page(self):
+        # MINOR-1 rework pin (guardian h-c12dc9c039aa / ruling attempt 1):
+        # a section whose minimal archive set would EMPTY the live section
+        # must refuse BUDGET_UNRESOLVED BEFORE any write — never silently
+        # empty (the documented fail-closed posture).
+        root = self._attic()
+        # Simulate a hand-kept section holding ONE pathological over-cap page.
+        (root / "personalization" / "preferences.md").unlink()
+        self._write_page(root, "style", "2026-10-01", 496)  # 500 total lines
+        before = _content_snapshot(root)
+        rc, out, err = self._run(
+            ["compact", "--root", str(root), "--personalization", "--json"]
+        )
+        self.assertEqual(rc, 1, out + err)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "BUDGET_UNRESOLVED")
+        self.assertTrue(
+            (root / "personalization" / "style.md").is_file(),
+            "refusal, not emptying: the live page survives",
+        )
+        archive_dir = root / "personalization" / "archive"
+        self.assertFalse(
+            any(archive_dir.glob("*.md")) if archive_dir.is_dir() else False,
+            "archive untouched by the refusal",
+        )
+        self.assertEqual(before, _content_snapshot(root), "zero mutations on refusal")
+
+    def test_compact_refuses_when_archiving_would_still_leave_over_cap_total(self):
+        # The guard's exhaustion path: the NEWEST page alone exceeds the cap,
+        # so archiving the healthy older pages cannot fit the total — refuse
+        # (zero mutations) instead of emptying the section around the bad page.
+        root = self._attic()
+        (root / "personalization" / "preferences.md").unlink()
+        self._write_page(root, "style", "2026-10-01", 116)  # 120 lines (healthy, older)
+        self._write_page(root, "tools", "2026-12-01", 496)  # 500 lines (newest, over cap)
+        before = _content_snapshot(root)
+        rc, out, err = self._run(
+            ["compact", "--root", str(root), "--personalization", "--json"]
+        )
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(json.loads(out)["status"], "BUDGET_UNRESOLVED")
+        self.assertEqual(before, _content_snapshot(root), "zero mutations on refusal")
+        rc2, out2, _ = self._run(["list", "--root", str(root), "--json"])
+        names = sorted(p["name"] for p in json.loads(out2)["pages"])
+        self.assertEqual(names, ["style", "tools"], "both live pages survive the refusal")
+
+
+class TestPersonalizationPushExclusion(unittest.TestCase):
+    """§5.4 / s4 prefix: personalization content NEVER leaves under hive-push —
+    the end-to-end pin on the REAL scaffolded section (s4 pinned the hand-built
+    tree; this pins the deployed seeds through the actual CLI)."""
+
+    def test_hive_push_refuses_personalization_end_to_end(self):
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="s5-push-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        proc = subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "scripts" / "check_privacy.py"),
+                "--profile", "hive-push", "--root", str(root),
+                "--path", "personalization", "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(proc.returncode, 1, msg=proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["status"], "REFUSED_PUSH_SCOPE")
+        excluded = payload["excluded_paths"]
+        self.assertIn("personalization/README.md", excluded)
+        self.assertIn("personalization/preferences.md", excluded)
+        self.assertIn("personalization", payload["push_exclusions"])
 
 
 if __name__ == "__main__":

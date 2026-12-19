@@ -5,7 +5,7 @@ directive block, the explicit-authorization vocabulary (per-call
 ``--confirm-write`` flag + exact-value ``ATTIC_ALLOW_WRITE=1`` env — the
 Step 17 ``ATTIC_ALLOW_RED_ZONE`` precedent: never implicit), and the
 refusal/log payloads shared by the CLI mutator gates, the hooks decision
-class, and (from s3 on) ``task_ledger.py``.
+class, and (from s3/s5 on) ``task_ledger.py`` / ``pref_ledger.py``.
 
 Design posture (spec §2.1–§2.3):
 
@@ -22,7 +22,9 @@ Design posture (spec §2.1–§2.3):
 - Authorization vocabulary: ``general`` scope accepts the flag OR the env;
   ``user-book`` scope (s3) is explicit-flag-ONLY (the env override
   deliberately does not apply); ``agent-book`` scope (s3) is
-  pre-sanctioned (mandatory tracking is its own authorization).
+  pre-sanctioned (mandatory tracking is its own authorization);
+  ``personalization-book`` scope (s5) follows the user-book flag-only
+  discipline (explicit user instruction only).
 - Refusals name BOTH authorization paths and are emitted BEFORE any
   mutation; every authorization is logged via ``write_log_fragment`` in
   the result and (where a report surface exists) the report — the
@@ -55,9 +57,11 @@ __all__ = [
 #: The only valid directive value today (fail-closed: anything else is an error).
 VALID_WRITE_POLICIES = frozenset({"deny"})
 
-#: Authorization scopes (spec §2.3): general CLI mutators, plus the s3
-#: task-book seam — agent book pre-sanctioned, user book flag-only.
-VALID_WRITE_SCOPES = ("general", "agent-book", "user-book")
+#: Authorization scopes (spec §2.3 + §5.4): general CLI mutators, the s3
+#: task-book seam (agent book pre-sanctioned, user book flag-only), plus the
+#: s5 personalization seam — explicit-instruction-only, same flag-only
+#: discipline as the user book (the env override deliberately insufficient).
+VALID_WRITE_SCOPES = ("general", "agent-book", "user-book", "personalization-book")
 
 WORK_WRITE_ENV = "ATTIC_ALLOW_WRITE"
 WORK_WRITE_FLAG = "--confirm-write"
@@ -157,9 +161,10 @@ def authorize_write(
     Returns a dict with ``allowed``, ``active``, ``write_policy``,
     ``authorization`` (``"flag"`` / ``"env"`` / ``"pre-sanctioned"`` / None),
     ``policy_error`` and ``refusal`` (payload naming BOTH authorization
-    paths, emitted BEFORE any mutation). Scope semantics (spec §2.3):
+    paths, emitted BEFORE any mutation). Scope semantics (spec §2.3/§5.4):
     ``general`` = flag or env; ``agent-book`` = pre-sanctioned;
-    ``user-book`` = explicit flag only (env deliberately insufficient).
+    ``user-book`` = explicit flag only (env deliberately insufficient);
+    ``personalization-book`` (s5) = explicit flag only, same discipline.
 
     ``flag_name`` (s3 addition, default ``--confirm-write``): the name of
     the book's dedicated per-call flag as it should appear in the
@@ -185,7 +190,7 @@ def authorize_write(
         authorization = "pre-sanctioned"
     elif confirm:
         authorization = "flag"
-    elif scope != "user-book" and os.environ.get(WORK_WRITE_ENV) == "1":
+    elif scope not in ("user-book", "personalization-book") and os.environ.get(WORK_WRITE_ENV) == "1":
         authorization = "env"
 
     if authorization is not None:
@@ -204,6 +209,13 @@ def authorize_write(
             f"mutation; the user book requires an explicit per-call "
             f"{flag_name} (the env override deliberately does NOT apply "
             f"to the user book)"
+        )
+    elif scope == "personalization-book":
+        reason = (
+            f"Write Policy: {effective} — personalization write refused before "
+            f"any mutation; the personalization section requires an explicit "
+            f"per-call {flag_name} (explicit user instruction; the env "
+            f"override deliberately does NOT apply)"
         )
     else:
         reason = (

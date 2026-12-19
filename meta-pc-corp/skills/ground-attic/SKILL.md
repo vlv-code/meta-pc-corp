@@ -2,7 +2,7 @@
 name: ground-attic
 license: MIT
 compatibility: "Requires Python 3.10+"
-description: Recover verified workspace context after session start, context compaction, or harness/model switching by inspecting AGENTS.md, .attic/index.md, attic state, access rules, active task-book rows, and open PROBE tasks.
+description: Recover verified workspace context after session start, context compaction, or harness/model switching by inspecting AGENTS.md, .attic/index.md, attic state, access rules, active task-book rows, personalization pages, and open PROBE tasks.
 ---
 
 # ground-attic
@@ -18,6 +18,7 @@ description: Recover verified workspace context after session start, context com
 - **Owns:**
   - Reading `AGENTS.md`, `.attic/index.md`, `policies/boundaries.md`, `policies/access.md`, and the Write-Policy state (`policies/work.md`).
   - Reading the task books: active agent tasks (`tasks/agent.md` — open / in-flight rows + checkpoint blocks) and the user book (`tasks/user.md`).
+  - Reading the personalization pages (`personalization/` — always-consulted preload: communication style, standing instructions, tools/recipes) and their budget state (`pref_ledger.py list`).
   - Running read-only state and task checks (`inspect_attic.py --read-only`, `triage_incident.py check-tasks`, `check_access.py`, `task_ledger.py list`).
   - Producing a clear grounded summary separating verified book facts from open hypotheses and `[STALE]` recipes.
 - **Must NOT do:**
@@ -33,11 +34,13 @@ description: Recover verified workspace context after session start, context com
    python .attic/scripts/triage_incident.py --root . check-tasks --json
    python .attic/scripts/check_access.py --root . --json
    python .attic/scripts/task_ledger.py list --root . --json
+   python .attic/scripts/pref_ledger.py list --root . --json
    ```
 3. Open only the `knowledge/`, `tools/catalog.md`, `workflows/`, and `experience/` pages relevant to the active task.
 4. Report the grounded recovery brief:
    - Attic state and registered harnesses / active access posture.
    - Active agent tasks (open / in-flight rows + checkpoint blocks from `tasks/agent.md`) and the Write-Policy state (`policies/work.md`).
+   - Personalization state (page line counts vs the 120/360 budget from `pref_ledger.py list`; over-budget flags; compact-needing overflow).
    - Open `PROBE` / `FIX` items (`DIAG-NNN`) and unverified items from `experience/tasks.md`.
    - `[STALE]` `source-recipe` pages and `inbox/` / `tools/drafts/` backlog requiring attention.
    - Explicit separation between verified facts and open hypotheses.

@@ -63,6 +63,8 @@ _WORKSPACE_DIRS = (
     "workspace",
     "tasks",
     "tasks/archive",
+    "personalization",
+    "personalization/archive",
     "archive/experience",
     "archive/inbox",
     f"{ATTIC_DIR}/scripts",

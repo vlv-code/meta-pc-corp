@@ -18,6 +18,7 @@ Red-Zone Policy: ask
 - `workflows/**`
 - `archive/**`
 - `tasks/**`
+- `personalization/**`
 - `.attic/attic.json`
 - `.attic/reports/**`
 

@@ -26,6 +26,7 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 - Check `policies/boundaries.md` and `policies/access.md`.
 - Check the Write-Policy state in `policies/work.md` BEFORE planning any mutation (active policy + the explicit-authorization vocabulary — rule 8).
 - Read the agent task book `tasks/agent.md` for active work state — open / in-flight rows and their checkpoint blocks (`goal` / `decided` / `done` / `open` / `next`); the user book `tasks/user.md` reads free. Task rows are tracked through `scripts/task_ledger.py` (books are local working state — never indexed into recall, never in git).
+- Read the personalization pages (`personalization/`): communication style, standing instructions, tools/recipes — ALWAYS consulted at every agent entry (the joint read: task book + Write-Policy state + personalization, one deterministic pass). Budget-managed (120 lines/page · 360 total); updates ONLY on explicit user instruction via `scripts/pref_ledger.py --personalization`; local working state — never pushed.
 
 ### 2. Recall
 - Run `python .attic/scripts/recall.py --query "<task text>"` to deterministically surface prior art: relevant tools, knowledge pages, known pitfalls, and previous solutions across `tools/`, `knowledge/`, `experience/`, and `workflows/`.
