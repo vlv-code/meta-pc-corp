@@ -12,7 +12,7 @@ This repository is laid out as a **two-layer tree**: the [meta-project](https://
 ```text
 meta-pc-corp/                      # repository root = meta-project wrapper (canonical layout)
 ├── AGENTS.md                      # workspace passport (governs the whole tree)
-├── scripts/  hooks/  skills/  templates/   # meta-project runtime (verbatim, framework_version 1.0.0-beta.7)
+├── scripts/  hooks/  skills/  templates/   # meta-project runtime (verbatim; deployed version pinned by .agents/framework-lock.json)
 ├── .agents/                       # single meta-project workspace (registry, knowledge slices, reports)
 ├── .claude-plugin/  .cursor-plugin/        # marketplace manifests forwarding to ./meta-pc-corp
 └── meta-pc-corp/                  # THE PRODUCT — self-contained subproject
@@ -22,15 +22,28 @@ meta-pc-corp/                      # repository root = meta-project wrapper (can
     └── plugin.json  hooks.json  gemini-extension.json  .claude-plugin/  .cursor-plugin/
 ```
 
+## Install «Чердак» (user path)
+
+1. **Install the product plugin** for your harness. The product plugin identity (`name: "meta-pc-corp"`) lives in `meta-pc-corp/`; root marketplace manifests (`.claude-plugin/`, `.cursor-plugin/`) forward to `./meta-pc-corp`, so `claude plugin marketplace add vlv-code/meta-pc-corp` keeps working. Antigravity / Gemini / Codex / Copilot installations should point at the `meta-pc-corp/` subdirectory (manifests moved with the product).
+2. **Initialize your attic** in a chosen folder — from the repository root, or through the `init-attic` skill inside your agent:
+   ```bash
+   python meta-pc-corp/scripts/init_attic.py --target ~/corp-attic --harness <harness> --probe-host
+   ```
+3. **Optional — install harness hooks** into the attic workspace:
+   ```bash
+   python meta-pc-corp/hooks/install.py install --harness all --red-policy ask --target ~/corp-attic
+   ```
+4. **Open the folder in your agent** — it reads `AGENTS.md` and `.attic/index.md` first (the `Orient → Recall → Reuse → Work → Capture` loop). Full product documentation: [English](meta-pc-corp/README.md) | [Русская](meta-pc-corp/README.ru.md).
+
 ## Working with the repository
 
 - **Product work** (the attic framework): operate from `meta-pc-corp/` — product manual [`meta-pc-corp/AGENTS.md`](meta-pc-corp/AGENTS.md), test battery `python tests/run_parallel.py`, privacy gate `python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json`.
-- **Workspace work** (wrapper layer, agent environment): operate from the repository root — inspect `python scripts/inspect_meta_project.py --harness auto --read-only --json`, knowledge slices in [`.agents/project_knowledge/`](.agents/project_knowledge/), governance passport [AGENTS.md](AGENTS.md).
 - **Layer invariant:** wrapper tooling runs from the root, product tooling runs from `meta-pc-corp/`; never invoke one layer's tools from the other layer's directory.
 
-## Installing the product plugin
+## Developer section — wrapper servicing (meta-project layer)
 
-The product plugin identity (`name: "meta-pc-corp"`) lives in `meta-pc-corp/`. Root marketplace manifests (`.claude-plugin/`, `.cursor-plugin/`) forward to `./meta-pc-corp`, so `claude plugin marketplace add vlv-code/meta-pc-corp` keeps working. Antigravity / Gemini / Codex / Copilot installations should point at the `meta-pc-corp/` subdirectory (manifests moved with the product).
+- Operate from the repository root — inspect `python scripts/inspect_meta_project.py --harness auto --read-only --json`, knowledge slices in [`.agents/project_knowledge/`](.agents/project_knowledge/), governance passport [AGENTS.md](AGENTS.md).
+- Wrapper environment maintenance runs through the `init-meta-project` / `update-meta-project` / `manage-meta-project` skills (engine-managed tree — hand edits are documented deviations). The user path for the product itself is the install section above.
 
 ## Documentation
 
