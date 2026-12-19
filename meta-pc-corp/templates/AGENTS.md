@@ -16,6 +16,7 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 4. **Read `.attic/index.md` first:** Always orient from the live book index before scanning directories.
 5. **Fail-closed `read_only` on source recipes:** Pages with `kind: source-recipe` default to `read_only: false` unless frontmatter explicitly declares `read_only: true`. Treat `[STALE]` or non-read-only recipes as requiring verification.
 6. **Manual `tune-attic` uses batch plans:** Attic wrapper and Red-Zone policy edits (`AGENTS.md`, `policies/**`, `.gitignore`) must be staged in `.attic/reports/tune-<ts>.json` and applied via `python .attic/scripts/tune_attic.py apply --plan <report>` (with rollback via `restore --plan <report>`), never during unprompted or background passes.
+7. **Zero secrets and two-tier personal data:** never store secrets, keys, or credentials in this attic. Personal data only within corporate ethics — business context (roles, departments, office addresses) is legitimate attic knowledge; private-tier forms (home address with apartment, private mobile numbers — category `PRIVATE_PII`) are absolutely inadmissible (BLOCK / REFUSE-WRITE). See `policies/privacy.md`; regex detects curated forms, not biography — the human filter remains the semantic gate.
 
 ## 5-Step Working Loop (Orient → Recall → Reuse → Work → Capture)
 

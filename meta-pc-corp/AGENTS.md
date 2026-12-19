@@ -13,6 +13,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 3. **Strict Repository Privacy Hygiene:** Every tracked file in this repository MUST pass `python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json` with `status == "CLEAN"` (`rc == 0`). Never commit credentials, private keys, internal IPs, internal DNS names, or local user paths.
 4. **Fail-Closed Gates:** Policy conflicts fail closed to `deny`; `source-recipe` refreshes default to `read_only: false`; `export_sanitized.py` runs a mandatory post-redaction verification pass; `triage_incident.py promote` refuses promotion without recorded `[EVIDENCE]`.
 5. **Honest Security Boundaries:** Document explicitly what shell hooks can and cannot enforce across harnesses (see `hooks/README.md`).
+6. **Zero secrets and two-tier personal data (v1.2 §A):** No secrets, keys, or credentials ever live in the attic (`PRIVATE_KEY` / `CREDENTIAL` refuse-write in every profile, extended `.env`-style secret-name coverage). Personal data only within corporate ethics: BUSINESS context (roles, departments, office addresses — the «внутрянка» base) is legitimate attic knowledge and push-eligible; PRIVATE-tier forms (home address with apartment, private mobile numbers — category `PRIVATE_PII`) are absolutely inadmissible, BLOCK / REFUSE-WRITE in both profiles. Regex detects curated FORMS, not biography — the human filter remains mandatory (see `templates/policies/privacy.md`).
 
 ## Repository Map
 

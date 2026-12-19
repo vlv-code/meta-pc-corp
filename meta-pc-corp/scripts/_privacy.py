@@ -1,4 +1,17 @@
-"""Dual-profile (corp-attic / portable-export) privacy detection and redaction."""
+"""Dual-profile (corp-attic / portable-export) privacy detection and redaction.
+
+v1.2 §A (s1) extension — the two-tier personal-data ethics (operator
+annotation 1, binding): BUSINESS context (roles, departments, office
+addresses — the «внутрянка» base) is legitimate attic content and
+push-eligible; PRIVATE-tier forms (home address with apartment, private
+mobile numbers) are absolutely inadmissible and are detected as the
+``PRIVATE_PII`` category with BLOCK / REFUSE-WRITE posture in BOTH profiles
+(the same posture as secrets). ``REFUSE_CATEGORIES`` is the refusal set
+used by ``redact`` / ``sanitize_or_refuse``; ``SECRET_CATEGORIES`` keeps its
+exact identity (secrets) — PRIVATE_PII joins the refusal set without
+becoming a "secret" category. Curated patterns detect FORMS, not biography;
+the human filter remains mandatory (see ``templates/policies/privacy.md``).
+"""
 from __future__ import annotations
 
 import dataclasses
@@ -7,6 +20,8 @@ import re
 
 PROFILES = ("corp-attic", "portable-export")
 SECRET_CATEGORIES = frozenset({"PRIVATE_KEY", "CREDENTIAL"})
+# Refusal set (write-refusing categories): secrets + private-tier PII.
+REFUSE_CATEGORIES = SECRET_CATEGORIES | frozenset({"PRIVATE_PII"})
 
 EMAIL_ALLOWLIST_DOMAINS = ("example.com", "example.org", "example.net")
 RFC2606_RESERVED_TLDS = frozenset({"invalid", "test", "example"})
@@ -15,6 +30,9 @@ _PROFILE_POLICY: dict[str, dict[str, tuple[str, str] | None]] = {
     "corp-attic": {
         "PRIVATE_KEY": ("BLOCK", "REFUSE-WRITE"),
         "CREDENTIAL": ("BLOCK", "REFUSE-WRITE"),
+        # v1.2 §A: private-tier personal data — absolutely inadmissible,
+        # same posture as secrets (business tier is NOT flagged by design).
+        "PRIVATE_PII": ("BLOCK", "REFUSE-WRITE"),
         "INTERNAL_IP": None,
         "INTERNAL_DNS": None,
         "HOSTNAME": None,
@@ -28,6 +46,9 @@ _PROFILE_POLICY: dict[str, dict[str, tuple[str, str] | None]] = {
     "portable-export": {
         "PRIVATE_KEY": ("BLOCK", "REFUSE-WRITE"),
         "CREDENTIAL": ("BLOCK", "REFUSE-WRITE"),
+        # v1.2 §A: private tier blocks export exactly like secrets (no redact
+        # path — a private form must never leave in any redacted shape).
+        "PRIVATE_PII": ("BLOCK", "REFUSE-WRITE"),
         "INTERNAL_IP": ("BLOCK", "REDACT-TO-PLACEHOLDER"),
         "INTERNAL_DNS": ("BLOCK", "REDACT-TO-PLACEHOLDER"),
         "HOSTNAME": ("BLOCK", "REDACT-TO-PLACEHOLDER"),
@@ -198,6 +219,77 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str | None]] = [
         re.compile(r"\b(?:DESKTOP|LAPTOP)-[A-Za-z0-9]{3,15}\b"),
         None,
     ),
+    # -- v1.2 §A (s1): PRIVATE_PII private-tier forms -----------------------
+    # Curated, conservative, corporate-Russian context first. All patterns
+    # use TIGHT adjacency (no cross-token windows for the number-bearing
+    # forms) so split literals in test sources never match at scan time.
+    # P1 — full residential address: street marker + name + house number +
+    # apartment. Office addresses (no apartment) deliberately do NOT match
+    # (business tier passes; conservative by design).
+    (
+        "PRIVATE_PII",
+        re.compile(
+            r"(?:ул\.|улиц\w*|пр-т\w*|просп\w*|пер\.|переул\w*|наб\.|набереж\w*)"
+            r"\s+[А-ЯЁ][а-яё.\-]*\s*,?\s*(?:д\.\s*|дом\w*\s*)?\d+"
+            r"\s*,?\s*(?:кв\.|квартир\w*)\s*\d+"
+        ),
+        None,
+    ),
+    # P2 — residential-verb context + apartment number (catches address
+    # forms without a street marker, e.g. «живёт на … кв. N»).
+    (
+        "PRIVATE_PII",
+        re.compile(
+            r"(?:жив[её][тм]\w*|прожив\w*|прописан\w*|мест[оа]\s+жительства"
+            r"|адрес\s+прописки)[^\n]{0,80}?(?:кв\.|квартир\w*)\s*\d+"
+        ),
+        None,
+    ),
+    # P3 — private mobile form: +7/8 trunk prefix + 9XX area code.
+    # Corporate landlines (495-style) and bare digit groups are out of
+    # curated scope (conservative; documented in policies/privacy.md).
+    (
+        "PRIVATE_PII",
+        re.compile(
+            r"(?<!\d)(?:\+7|8)[\s\-]?9\d{2}[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}(?!\d)"
+        ),
+        None,
+    ),
+    # -- v1.2 §A (s1): .env-style secret-name assignments --------------------
+    # S1 — underscore-joined suffix family (the separator is REQUIRED, so
+    # prose words like MONKEY= never match). Groups (1)/(2) ride the
+    # engine's CREDENTIAL suppression heuristic (quoted or special-char
+    # values only — existing false-positive discipline).
+    # Value-shape exclusion (s1 gate-run FP class): identifier-shaped slugs
+    # — multi-segment lowercase labels separated by hyphens or dots (group-
+    # name constants, display labels) — are not secret material and never
+    # match at pattern level. Underscore-separated and opaque single-word
+    # values stay refused (narrow exclusion; fail-closed bias to secrets).
+    (
+        "CREDENTIAL",
+        re.compile(
+            r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_"
+            r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)"
+            r"\b[ \t]*[=:][ \t]*(['\"]?)"
+            r"(?![a-z][a-z0-9]*(?:[-.][a-z0-9]+)+(?![A-Za-z0-9_\-./+=]))"
+            r"([A-Za-z0-9_\-./+=]{6,})"
+            r"\1?(?![(\[])(?![A-Za-z0-9_\-./+=])"
+        ),
+        "<CREDENTIAL>",
+    ),
+    # S2 — SECRET_-prefixed name family (underscore-joined build names;
+    # same slug-value exclusion as S1).
+    (
+        "CREDENTIAL",
+        re.compile(
+            r"\bSECRET(?:_[A-Za-z0-9]+)+"
+            r"\b[ \t]*[=:][ \t]*(['\"]?)"
+            r"(?![a-z][a-z0-9]*(?:[-.][a-z0-9]+)+(?![A-Za-z0-9_\-./+=]))"
+            r"([A-Za-z0-9_\-./+=]{6,})"
+            r"\1?(?![(\[])(?![A-Za-z0-9_\-./+=])"
+        ),
+        "<CREDENTIAL>",
+    ),
 ]
 
 _APPDATA_RE = re.compile(r"AppData[/\\](?:Local|Roaming)|AppData", re.IGNORECASE)
@@ -334,8 +426,8 @@ def _refusal_message(findings: list[Finding]) -> str:
         f"{f.category} (line {f.line}, digest8={f.digest8})" for f in findings
     )
     return (
-        "[PRIVACY-REFUSAL] SECRET finding(s) present; write refused without echoing "
-        f"raw values: {summary}"
+        "[PRIVACY-REFUSAL] refused finding(s) present (secrets or PRIVATE_PII); "
+        f"write refused without echoing raw values: {summary}"
     )
 
 
@@ -361,7 +453,7 @@ def redact(text: str, *, profile: str = "portable-export") -> tuple[str, list[Fi
         finding = _build_finding(text, cand, policy)
         if finding is not None:
             findings.append(finding)
-            if finding.category in SECRET_CATEGORIES:
+            if finding.category in REFUSE_CATEGORIES:
                 secret_findings.append(finding)
 
     if secret_findings:
@@ -400,7 +492,7 @@ def sanitize_or_refuse(
         return redact(text, profile="portable-export")
 
     findings = classify(text, profile=profile)
-    secret_findings = [f for f in findings if f.category in SECRET_CATEGORIES]
+    secret_findings = [f for f in findings if f.category in REFUSE_CATEGORIES]
     if secret_findings:
         raise PrivacyRefusal(_refusal_message(secret_findings), secret_findings)
     _ = policy
@@ -412,6 +504,7 @@ __all__ = [
     "Finding",
     "PROFILES",
     "PrivacyRefusal",
+    "REFUSE_CATEGORIES",
     "RFC2606_RESERVED_TLDS",
     "SECRET_CATEGORIES",
     "classify",

@@ -636,5 +636,259 @@ class TestExportVerificationGate(unittest.TestCase):
             self.assertEqual(finding_files, {"notes.md", "ignored.md"})
 
 
+class TestPrivatePIITwoTier(unittest.TestCase):
+    """v1.2 §A (s1): two-tier PII ethics + secret-coverage extension.
+
+    Binding intent (operator annotation 1, anonymized per privacy rule 16):
+    BUSINESS context (roles, departments, office addresses) is legitimate
+    attic knowledge and push-eligible; PRIVATE-tier forms (home address with
+    apartment, private mobile numbers) are absolutely inadmissible → new
+    category ``PRIVATE_PII`` with BLOCK / REFUSE-WRITE posture in BOTH
+    profiles. REVIEW tiers (DOMAIN_ACCOUNT, EMAIL, SESSION_ID) keep their
+    posture — no escalation.
+
+    Fixture discipline: every private-form literal is SPLIT at its detection
+    adjacency so this test source never contains a contiguous matchable form
+    (the product gate scans the tracked tree — same convention as the
+    existing split corp-data fixtures).
+    """
+
+    # -- fixtures (runtime values; sources are split-concatenated) ----------
+
+    @staticmethod
+    def addr_street_form() -> str:
+        # Full residential address: street + house number + apartment.
+        return "адрес: ул. " + "Центр" + "альная, д. " + "7, кв. " + "12"
+
+    @staticmethod
+    def addr_residence_verb_form() -> str:
+        # Residence-verb form: «живёт/проживает на …» + street + house + apartment.
+        return "проживает на " + "улице " + "Лугов" + "ой, дом " + "3, кв. " + "14"
+
+    @staticmethod
+    def phone_prefixed() -> str:
+        # Private mobile form: +7 trunk prefix, 9XX area code, spaced separators.
+        return "+7 916 " + "123-45-67"
+
+    @staticmethod
+    def phone_bare() -> str:
+        # Private mobile form: 8 trunk prefix, compact 11-digit shape.
+        return "8" + "9161234567"
+
+    @staticmethod
+    def business_guard_text() -> str:
+        # BUSINESS tier: role prose + OFFICE address (no apartment) +
+        # quarterly-report prose + corporate LANDLINE. Must NOT trip
+        # PRIVATE_PII in either profile.
+        return (
+            "Начальник отдела ведёт складской учёт; офис на пр-те "
+            + "Тверская, д. "
+            + "12; ежеквартальный отчёт за 1-й "
+            + "квартал 2026; приёмная +7 "
+            + "495 123-45-67"
+        )
+
+    @staticmethod
+    def env_secret_prefix_form() -> str:
+        # .env-style SECRET_-prefixed name assignment (quoted value).
+        return "SECRET_" + "SALT = '" + "value123" + "456'"
+
+    @staticmethod
+    def env_secret_suffix_form() -> str:
+        # .env-style underscore-suffix name (SIGNING + _KEY), quoted value.
+        return "SIGNING_" + "KEY = '" + "abc123" + "def456" + "ghi'"
+
+    @staticmethod
+    def env_secret_plain_form() -> str:
+        # .env-style plain secret name assignment (quoted value).
+        return "MY_" + "SECRET = '" + "abc123" + "def456'"
+
+    @staticmethod
+    def benign_slug_group_key_constant() -> str:
+        # Code constant: ACL group-name key assignment with a quoted
+        # lowercase slug value — identifier-shaped, NOT secret material
+        # (the s1 gate-run false-positive class).
+        return "AG_" + "GROUP_KEY = " + "\"meta-pc-corp-" + "guard\""
+
+    @staticmethod
+    def benign_slug_secret_label_constant() -> str:
+        # Code constant: SECRET_-prefixed display label with a slug value.
+        return "SECRET_" + "DISPLAY = \"attic-" + "marker\""
+
+    @staticmethod
+    def opaque_single_word_secret_form() -> str:
+        # Control: opaque single-word quoted value — must stay refused
+        # (the slug exclusion is narrow: multi-segment labels only).
+        return "SIGNING_" + "KEY = 'sword" + "fish'"
+
+    # -- PRIVATE_PII: refusal in corp-attic ---------------------------------
+
+    def test_private_pii_address_forms_refuse_write_in_corp_attic(self):
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        for label, text in (
+            ("street", self.addr_street_form()),
+            ("residence-verb", self.addr_residence_verb_form()),
+        ):
+            with self.subTest(form=label):
+                findings = classify(text, profile="corp-attic")
+                pii = [f for f in findings if f.category == "PRIVATE_PII"]
+                self.assertTrue(pii, f"no PRIVATE_PII finding for {label} form")
+                self.assertTrue(all(f.severity == "BLOCK" for f in pii))
+                self.assertTrue(all(f.action == "REFUSE-WRITE" for f in pii))
+                self.assertTrue(all(len(f.digest8) == 8 for f in pii))
+                with self.assertRaises(PrivacyRefusal) as ctx:
+                    sanitize_or_refuse(text, profile="corp-attic")
+                self.assertTrue(
+                    any(f.category == "PRIVATE_PII" for f in ctx.exception.findings)
+                )
+                # Never-echo discipline: the raw form never appears in the refusal.
+                self.assertNotIn("Лугов", str(ctx.exception))
+                self.assertNotIn("Центр", str(ctx.exception))
+
+    def test_private_pii_mobile_forms_refuse_write_in_corp_attic(self):
+        from scripts._privacy import PrivacyRefusal, sanitize_or_refuse
+
+        for label, text in (
+            ("prefixed", self.phone_prefixed()),
+            ("bare", self.phone_bare()),
+        ):
+            with self.subTest(form=label):
+                with self.assertRaises(PrivacyRefusal) as ctx:
+                    sanitize_or_refuse(f"личный контакт: {text}\n", profile="corp-attic")
+                self.assertTrue(
+                    any(f.category == "PRIVATE_PII" for f in ctx.exception.findings)
+                )
+
+    # -- PRIVATE_PII: block in portable-export -------------------------------
+
+    def test_private_pii_blocks_in_portable_export(self):
+        from scripts._privacy import PrivacyRefusal, classify, redact, sanitize_or_refuse
+
+        text = self.addr_street_form()
+        findings = classify(text, profile="portable-export")
+        pii = [f for f in findings if f.category == "PRIVATE_PII"]
+        self.assertTrue(pii)
+        self.assertTrue(all(f.severity == "BLOCK" for f in pii))
+        with self.assertRaises(PrivacyRefusal):
+            redact(text, profile="portable-export")
+        with self.assertRaises(PrivacyRefusal):
+            sanitize_or_refuse(text, profile="portable-export")
+
+    # -- BUSINESS tier false-positive guards (adversarial) -------------------
+
+    def test_business_tier_prose_passes_both_profiles(self):
+        from scripts._privacy import classify, sanitize_or_refuse
+
+        text = self.business_guard_text()
+        for profile in ("corp-attic", "portable-export"):
+            with self.subTest(profile=profile):
+                findings = classify(text, profile=profile)
+                self.assertEqual(
+                    [f for f in findings if f.category == "PRIVATE_PII"],
+                    [],
+                    "business prose must not trip PRIVATE_PII",
+                )
+        out_text, out_findings = sanitize_or_refuse(text, profile="corp-attic")
+        self.assertEqual(out_text, text)
+        self.assertEqual(out_findings, [])
+
+    def test_office_address_landline_and_quarter_prose_not_flagged(self):
+        from scripts._privacy import classify
+
+        guards = (
+            "офис на пр-те Тверская, д. " + "12",
+            "приёмная +7 " + "495 123-45-67",
+            "отчёт за 1-й " + "квартал 2026 года",
+            "заказ " + "art. 916-123-45-67 отдел" + "а склада",
+        )
+        for text in guards:
+            with self.subTest(guard=text[:24]):
+                findings = classify(text, profile="corp-attic")
+                self.assertEqual([f for f in findings if f.category == "PRIVATE_PII"], [])
+
+    # -- secret coverage extension -------------------------------------------
+
+    def test_env_style_secret_names_and_provider_prefixes_refuse(self):
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        for label, text, category in (
+            ("secret-prefix-name", self.env_secret_prefix_form(), "CREDENTIAL"),
+            ("underscore-suffix-name", self.env_secret_suffix_form(), "CREDENTIAL"),
+            ("plain-secret-name", self.env_secret_plain_form(), "CREDENTIAL"),
+            ("sk-prefix", "sk-" + "projAbCdEf123456XyZ78901", "CREDENTIAL"),
+            ("akia-prefix", "AKIA" + "IOSFODNN7EXAMPLE", "CREDENTIAL"),
+        ):
+            with self.subTest(form=label):
+                findings = classify(text, profile="corp-attic")
+                self.assertTrue(
+                    any(f.category == category for f in findings),
+                    f"no {category} finding for {label}",
+                )
+                with self.assertRaises(PrivacyRefusal):
+                    sanitize_or_refuse(text, profile="corp-attic")
+
+    def test_identifier_shaped_slug_values_not_credentialed(self):
+        # s1 gate-run false-positive class: code constants whose NAME ends
+        # in a secret-family suffix but whose quoted value is an
+        # identifier-shaped slug (multi-segment lowercase label — group
+        # names, display labels) are NOT secret material; the curated S1/S2
+        # families exclude that value shape at pattern level. Control:
+        # opaque single-word quoted values stay refused (exclusion is
+        # narrow — multi-segment labels only).
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        for label, text in (
+            ("group-key constant", self.benign_slug_group_key_constant()),
+            ("secret-label constant", self.benign_slug_secret_label_constant()),
+        ):
+            with self.subTest(form=label):
+                findings = classify(text, profile="corp-attic")
+                self.assertEqual(
+                    [f for f in findings if f.category == "CREDENTIAL"],
+                    [],
+                    f"CREDENTIAL false positive for {label}",
+                )
+        with self.subTest(form="opaque-control"):
+            control = self.opaque_single_word_secret_form()
+            findings = classify(control, profile="corp-attic")
+            self.assertTrue(
+                any(f.category == "CREDENTIAL" for f in findings),
+                "opaque single-word secret value must stay refused",
+            )
+            with self.assertRaises(PrivacyRefusal):
+                sanitize_or_refuse(control, profile="corp-attic")
+
+    def test_refuse_categories_semantics(self):
+        from scripts._privacy import REFUSE_CATEGORIES, SECRET_CATEGORIES
+
+        # Secrets keep their exact identity; PRIVATE_PII joins the refusal
+        # set WITHOUT becoming a "secret" category (ethics distinction).
+        self.assertEqual(SECRET_CATEGORIES, frozenset({"PRIVATE_KEY", "CREDENTIAL"}))
+        self.assertIn("PRIVATE_PII", REFUSE_CATEGORIES)
+        self.assertNotIn("PRIVATE_PII", SECRET_CATEGORIES)
+        self.assertTrue(SECRET_CATEGORIES <= REFUSE_CATEGORIES)
+
+    # -- deliverable surfaces -------------------------------------------------
+
+    def test_privacy_policy_page_exists_with_two_tier_content(self):
+        page = REPO_ROOT / "templates" / "policies" / "privacy.md"
+        self.assertTrue(page.is_file(), "templates/policies/privacy.md missing")
+        text = page.read_text(encoding="utf-8")
+        self.assertIn("PRIVATE_PII", text)
+        self.assertIn("BUSINESS", text)
+        self.assertIn("PRIVATE", text)
+        self.assertIn("corporate ethics", text)
+        # Honest-boundary statement present (regex detects forms, not biography).
+        self.assertRegex(text.lower(), r"honest boundary")
+
+    def test_both_manuals_carry_the_principle(self):
+        product = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("PRIVATE_PII", product)
+        self.assertRegex(product, r"Zero secrets")
+        deployed = (REPO_ROOT / "templates" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("PRIVATE_PII", deployed)
+
+
 if __name__ == "__main__":
     unittest.main()
