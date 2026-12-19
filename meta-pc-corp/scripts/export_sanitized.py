@@ -7,10 +7,19 @@ REVIEW findings as blocking and never honors PRIVACY-WAIVE markers; successful
 exports are marked ``SANITIZED_PENDING_REVIEW`` — mandatory human review before
 external transmission, because automated regexes cannot reliably detect
 internal department names, employee surnames, or business prose.
+
+v1.3 E1 (backlog §A2) export protection: (1) an output-vs-ALL-inputs guard —
+the resolved output may never collide with a source (refusal, zero mutations,
+no partial artifacts), and overwriting an existing foreign file requires the
+explicit opt-in (``allow_overwrite`` / ``--allow-overwrite``); (2) full-response
+sanitization with deterministic safe aliases — identifier-bearing workspace
+paths are replaced by a pure hash alias across every field and both export
+modes, extending the F2 ``_scrub_root`` discipline to path metadata.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -118,13 +127,90 @@ def _truncate_text(text: str, max_chars: int) -> str:
     return prefix.rstrip() + _TRUNC_MARKER
 
 
+# -- v1.3 E1: response aliases + output guard ---------------------------------
+
+_ALIAS_PREFIX = "export-page-"
+
+
+def _response_alias(rel: str) -> str:
+    """Deterministic safe alias for identifier-bearing response paths (v1.3 E1).
+
+    ``classify`` on the workspace-relative path detects identifier-class forms
+    (email/account/token-style fragments in file names). When found, the
+    ENTIRE relpath is replaced by a hash-derived alias — a pure function of the
+    relpath, so the same input yields the same alias across every field and
+    across artifact / context-pack (no cross-call state, no ordinal drift).
+    Clean paths pass through unchanged, keeping export reports readable for
+    normal pages. Extends the F2 ``_scrub_root`` discipline to path metadata
+    (backlog §A2 treatment item 2).
+    """
+    if not classify(rel, profile="portable-export"):
+        return rel
+    digest = hashlib.sha256(rel.encode("utf-8")).hexdigest()[:12]
+    suffix = Path(rel).suffix
+    if not re.fullmatch(r"\.[A-Za-z0-9]{1,6}", suffix):
+        suffix = ""
+    return f"{_ALIAS_PREFIX}{digest}{suffix}"
+
+
+def _guard_output(
+    out_path: Path,
+    input_paths: list[Path],
+    *,
+    allow_overwrite: bool,
+) -> dict[str, object] | None:
+    """E1 output guard — runs BEFORE any write; every path here is zero-mutation.
+
+    (1) Collision: the resolved output equals (or is hardlinked to) ANY input —
+    refusing to overwrite a source page with its own sanitized copy (§A2 item
+    1: out==in must refuse, never overwrite the original).
+    (2) Foreign existing: the output already exists and is not an input —
+    overwriting requires the explicit opt-in (``allow_overwrite`` /
+    ``--allow-overwrite``); default refusal with zero writes.
+    """
+    out_res = Path(out_path)
+    out_resolved = out_res.resolve()
+    for inp in input_paths:
+        if out_resolved == inp.resolve():
+            return {
+                "status": "REFUSED_OUTPUT_COLLISION",
+                "reason": "output path resolves to one of the export inputs — refusing "
+                "to overwrite a source page with its own sanitized copy (v1.3 E1)",
+            }
+        if out_res.is_file() and inp.is_file():
+            try:
+                if os.path.samefile(out_res, inp):
+                    return {
+                        "status": "REFUSED_OUTPUT_COLLISION",
+                        "reason": "output path is hardlinked to one of the export inputs — "
+                        "refusing to overwrite a source page with its own sanitized copy (v1.3 E1)",
+                    }
+            except OSError:
+                pass
+    if out_res.exists() and not allow_overwrite:
+        return {
+            "status": "REFUSED_OVERWRITE",
+            "reason": "output file already exists and is not an export input — overwriting "
+            "an existing file requires the explicit opt-in (--allow-overwrite / "
+            "allow_overwrite=True); refusing with zero writes (v1.3 E1)",
+        }
+    return None
+
+
 def export_artifact(
     root: Path,
     source_relpath: str,
     *,
     out_path: Path | None = None,
+    allow_overwrite: bool = False,
 ) -> dict[str, object]:
-    """Redact a single artifact under portable-export and optionally write out_path."""
+    """Redact a single artifact under portable-export and optionally write out_path.
+
+    v1.3 E1: ``out_path`` is guarded against collision with the source and
+    against overwriting an existing foreign file (explicit opt-in
+    ``allow_overwrite``); the response carries deterministic safe aliases for
+    identifier-bearing paths.
+    """
     root_res = Path(root).resolve()
     try:
         rel = normalize_relpath(source_relpath, root_res)
@@ -133,7 +219,12 @@ def export_artifact(
 
     src_path = root_res / rel
     if not src_path.is_file():
-        return {"status": "ERROR", "source": rel, "reason": f"source file not found: {rel}"}
+        aliased_src = _response_alias(rel)
+        return {
+            "status": "ERROR",
+            "source": aliased_src,
+            "reason": f"source file not found: {aliased_src}",
+        }
 
     # Explicit binary refusal (Step 15, backlog §5): binary content fails closed,
     # never silently skipped and never passed through.
@@ -150,7 +241,11 @@ def export_artifact(
             "reason": _scrub_root(f"cannot read source: {exc}", root_res),
         }
     if _is_binary(raw_bytes):
-        return {"status": "REFUSED_BINARY", "source": rel, "reason": _BINARY_REASON}
+        return {
+            "status": "REFUSED_BINARY",
+            "source": _response_alias(rel),
+            "reason": _BINARY_REASON,
+        }
     try:
         raw_text = raw_bytes.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError as exc:
@@ -165,7 +260,7 @@ def export_artifact(
     except PrivacyRefusal as exc:
         return {
             "status": "REFUSED_SECRET",
-            "source": rel,
+            "source": _response_alias(rel),
             "findings": _serialize_findings(exc.findings),
             "reason": str(exc),
         }
@@ -174,7 +269,7 @@ def export_artifact(
     if residual_blocks:
         return {
             "status": "REFUSED_RESIDUAL_LEAK",
-            "source": rel,
+            "source": _response_alias(rel),
             "findings": _serialize_findings(residual_blocks),
             "reason": (
                 "residual BLOCK/REVIEW finding detected after redaction "
@@ -183,6 +278,9 @@ def export_artifact(
         }
 
     if out_path is not None:
+        guard = _guard_output(Path(out_path), [src_path], allow_overwrite=allow_overwrite)
+        if guard is not None:
+            return {**guard, "source": _response_alias(rel)}
         atomic_write_text(Path(out_path), redacted)
 
     return {
@@ -190,7 +288,7 @@ def export_artifact(
         "review_status": "SANITIZED_PENDING_REVIEW",
         "review_required": True,
         "review_note": _REVIEW_NOTE,
-        "source": rel,
+        "source": _response_alias(rel),
         "redactions": len(findings),
         "content": redacted,
         "out_path": str(out_path) if out_path is not None else None,
@@ -302,8 +400,15 @@ def export_context_pack(
     query: str | None = None,
     max_chars: int = 8000,
     out_path: Path | None = None,
+    allow_overwrite: bool = False,
 ) -> dict[str, object]:
-    """Assemble and portable-export a bounded multi-source context pack."""
+    """Assemble and portable-export a bounded multi-source context pack.
+
+    v1.3 E1: ``out_path`` is guarded against collision with ANY selected page
+    and against overwriting an existing foreign file (explicit opt-in
+    ``allow_overwrite``); every response field carries deterministic safe
+    aliases for identifier-bearing paths.
+    """
     if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 1:
         raise ValueError(f"max_chars must be a positive integer, got {max_chars!r}")
 
@@ -322,7 +427,12 @@ def export_context_pack(
             seen.add(rel)
             src = root_res / rel
             if not src.is_file():
-                return {"status": "ERROR", "source": rel, "reason": f"source file not found: {rel}"}
+                aliased_src = _response_alias(rel)
+                return {
+                    "status": "ERROR",
+                    "source": aliased_src,
+                    "reason": f"source file not found: {aliased_src}",
+                }
             # F2 (guardian h-fdefd3705ccc): scrub OS exception text through the
             # same root scrubbing applied to emitted reports (see export_artifact).
             try:
@@ -351,8 +461,8 @@ def export_context_pack(
             # refuses the pack, named (Step 15, backlog §5).
             return {
                 "status": "REFUSED_BINARY",
-                "source": binary_rels[0],
-                "binary_sources": binary_rels,
+                "source": _response_alias(binary_rels[0]),
+                "binary_sources": [_response_alias(r) for r in binary_rels],
                 "reason": _BINARY_REASON,
             }
     else:
@@ -369,12 +479,14 @@ def export_context_pack(
         if secret_findings:
             return {
                 "status": "REFUSED_SECRET",
-                "source": rel,
+                "source": _response_alias(rel),
                 "findings": _serialize_findings(secret_findings),
                 "reason": "secret finding(s) present in selected source; export refused",
             }
 
-    sections = [f"## Source: {rel}\n\n{text.strip()}\n" for rel, text in pages]
+    sections = [
+        f"## Source: {_response_alias(rel)}\n\n{text.strip()}\n" for rel, text in pages
+    ]
     combined = "\n".join(sections)
 
     try:
@@ -400,6 +512,13 @@ def export_context_pack(
         }
 
     if out_path is not None:
+        guard = _guard_output(
+            Path(out_path),
+            [root_res / rel for rel, _ in pages],
+            allow_overwrite=allow_overwrite,
+        )
+        if guard is not None:
+            return {**guard, "sources": [_response_alias(rel) for rel, _ in pages]}
         atomic_write_text(Path(out_path), redacted)
 
     return {
@@ -407,7 +526,7 @@ def export_context_pack(
         "review_status": "SANITIZED_PENDING_REVIEW",
         "review_required": True,
         "review_note": _REVIEW_NOTE,
-        "sources": [rel for rel, _ in pages],
+        "sources": [_response_alias(rel) for rel, _ in pages],
         "redactions": len(findings),
         "content": redacted,
         "out_path": str(out_path) if out_path is not None else None,
@@ -465,6 +584,13 @@ def main(argv: list[str] | None = None) -> int:
     p_art.add_argument("--root", default=None, help="Attic workspace root")
     p_art.add_argument("--path", required=True, help="Relative path inside workspace")
     p_art.add_argument("--out", default=None, help="Optional output file path")
+    p_art.add_argument(
+        "--allow-overwrite",
+        action="store_true",
+        help="Explicit opt-in (v1.3 E1) for overwriting an EXISTING output file that "
+        "is not an export input; default is refusal with zero writes. An output "
+        "colliding with a source is ALWAYS refused (never overwritable).",
+    )
     p_art.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_pack = sub.add_parser("context-pack", help="Export a sanitized multi-source context pack")
@@ -473,6 +599,13 @@ def main(argv: list[str] | None = None) -> int:
     p_pack.add_argument("--query", default=None, help="Case-insensitive search query")
     p_pack.add_argument("--max-chars", type=int, default=8000, help="Maximum output length (default: 8000)")
     p_pack.add_argument("--out", default=None, help="Optional output file path")
+    p_pack.add_argument(
+        "--allow-overwrite",
+        action="store_true",
+        help="Explicit opt-in (v1.3 E1) for overwriting an EXISTING output file that "
+        "is not an export input; default is refusal with zero writes. An output "
+        "colliding with a selected page is ALWAYS refused (never overwritable).",
+    )
     p_pack.add_argument("--json", action="store_true", help="Emit JSON output")
 
     args = parser.parse_args(argv)
@@ -495,7 +628,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "artifact":
-            result = export_artifact(root, args.path, out_path=out_path)
+            result = export_artifact(
+                root, args.path, out_path=out_path, allow_overwrite=bool(args.allow_overwrite)
+            )
         else:
             relpaths: list[str] | None = None
             if args.files:
@@ -512,6 +647,7 @@ def main(argv: list[str] | None = None) -> int:
                 query=args.query,
                 max_chars=args.max_chars,
                 out_path=out_path,
+                allow_overwrite=bool(args.allow_overwrite),
             )
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(_scrub_root(str(exc), root), as_json=args.json, rc=2)
@@ -526,10 +662,17 @@ def main(argv: list[str] | None = None) -> int:
 
     # Report hygiene (backlog §5): the emitted report never carries raw absolute
     # local paths; the library result keeps the caller-provided value untouched.
+    # v1.3 E1: a RELATIVE out path carrying identifier-class forms (file-name
+    # fragments classify() flags) is placeholder-ed exactly like an absolute one.
     report = dict(result)
     raw_out = report.get("out_path")
     if isinstance(raw_out, str) and raw_out:
-        report["out_path"] = _sanitize_report_path(raw_out)
+        sanitized_out = _sanitize_report_path(raw_out)
+        if sanitized_out != _REPORT_PATH_PLACEHOLDER and classify(
+            raw_out, profile="portable-export"
+        ):
+            sanitized_out = _REPORT_PATH_PLACEHOLDER
+        report["out_path"] = sanitized_out
 
     if args.json:
         print(json.dumps({**report, "rc": rc}, indent=2, ensure_ascii=False))

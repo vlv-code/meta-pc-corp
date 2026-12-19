@@ -1048,6 +1048,10 @@ class TestExportSanitizedHardening(unittest.TestCase):
         self.assertEqual(data["status"], "EXPORTED")
         self.assertEqual(data["review_status"], "SANITIZED_PENDING_REVIEW")
 
+        # v1.3 E1: re-exporting over the SAME existing out path now requires
+        # the explicit opt-in (backlog §A2 item 1 — default refusal with zero
+        # writes, pinned by TestExportProtection); the text-mode hygiene
+        # assertions below are unchanged.
         proc_txt = subprocess.run(
             [
                 sys.executable,
@@ -1059,6 +1063,7 @@ class TestExportSanitizedHardening(unittest.TestCase):
                 "knowledge/conventions/notes.md",
                 "--out",
                 str(out_file),
+                "--allow-overwrite",
             ],
             capture_output=True,
             text=True,
@@ -1088,6 +1093,177 @@ class TestExportSanitizedHardening(unittest.TestCase):
                     )
                 self.assertEqual(res["status"], "REFUSED_RESIDUAL_LEAK")
                 self.assertFalse(out_path.exists())
+
+
+class TestExportProtection(unittest.TestCase):
+    """v1.3 Wave A / E1 (backlog §A2): export protection.
+
+    Ports the auditor's two scenarios (``test_export_preserves_original_page``
+    + ``test_exports_remove_personal_identifiers_from_reports`` from
+    review_checks.py) into штатные tests, plus the §A2 treatment matrix:
+    out-vs-ALL-inputs collision refusal, existing-foreign-file default refusal
+    with explicit opt-in, equivalent-path variants, deterministic safe aliases
+    consistent across fields and modes, and zero partial artifacts on refusal.
+    """
+
+    MARKER = "fixture-user" + "@sampleunit." + "corp"  # split-concatenation (gate discipline)
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.root = self.base / "attic"
+        init_workspace(self.root, harness="codex")
+        (self.root / "knowledge" / "organization").mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run_cli(self, argv: list[str]) -> tuple[int, dict]:
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "scripts" / "export_sanitized.py"),
+             *argv, "--json"],
+            cwd=str(self.base), env=env, capture_output=True, text=True,
+            encoding="utf-8", timeout=120,
+        )
+        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        return proc.returncode, payload
+
+    def _listing(self) -> list[str]:
+        return sorted(p.relative_to(self.base).as_posix() for p in self.base.rglob("*"))
+
+    # -- auditor scenario 1: out==in must never overwrite the source ---------
+
+    def test_export_preserves_original_page(self) -> None:
+        from scripts.export_sanitized import export_artifact
+
+        rel = "knowledge/organization/fixture.md"
+        path = self.root / rel
+        path.write_text("Fixture " + self.MARKER, encoding="utf-8")
+        original = path.read_bytes()
+        listing_before = self._listing()
+
+        res = export_artifact(self.root, rel, out_path=path)
+        self.assertTrue(str(res.get("status", "")).startswith("REFUSED_"), res)
+        self.assertEqual(path.read_bytes(), original, "Export modified the input")
+        self.assertEqual(self._listing(), listing_before, "refusal left partial artifacts")
+
+    def test_context_pack_preserves_original_pages(self) -> None:
+        from scripts.export_sanitized import export_context_pack
+
+        rel_a = "knowledge/organization/page-a.md"
+        rel_b = "knowledge/organization/page-b.md"
+        (self.root / rel_a).write_text("Fixture " + self.MARKER + "\n", encoding="utf-8")
+        (self.root / rel_b).write_text("Page B body\n", encoding="utf-8")
+        original_a = (self.root / rel_a).read_bytes()
+        original_b = (self.root / rel_b).read_bytes()
+        listing_before = self._listing()
+
+        # out_path == one of the relpaths' targets
+        res = export_context_pack(self.root, relpaths=[rel_a, rel_b], out_path=self.root / rel_a)
+        self.assertTrue(str(res.get("status", "")).startswith("REFUSED_"), res)
+        self.assertEqual((self.root / rel_a).read_bytes(), original_a)
+        self.assertEqual((self.root / rel_b).read_bytes(), original_b)
+        self.assertEqual(self._listing(), listing_before, "refusal left partial artifacts")
+
+    def test_equivalent_path_variants_refused(self) -> None:
+        from scripts.export_sanitized import export_artifact
+
+        rel = "knowledge/organization/equiv.md"
+        path = self.root / rel
+        path.write_text("Fixture " + self.MARKER + "\n", encoding="utf-8")
+        original = path.read_bytes()
+
+        # ".."-laden equivalent spelling of the SAME source path
+        sneaky_out = self.root / "knowledge" / ".." / "knowledge" / "organization" / "equiv.md"
+        res = export_artifact(self.root, rel, out_path=sneaky_out)
+        self.assertTrue(str(res.get("status", "")).startswith("REFUSED_"), res)
+        self.assertEqual(path.read_bytes(), original)
+
+        # symlink out -> source (where the platform allows it)
+        link_out = self.base / "linked_out.md"
+        try:
+            link_out.symlink_to(path)
+        except (OSError, NotImplementedError):
+            link_out = None
+        if link_out is not None:
+            res2 = export_artifact(self.root, rel, out_path=link_out)
+            self.assertTrue(str(res2.get("status", "")).startswith("REFUSED_"), res2)
+            self.assertEqual(path.read_bytes(), original)
+
+    # -- auditor scenario 2: identifiers must not survive in the response ----
+
+    def test_exports_remove_personal_identifiers_from_reports(self) -> None:
+        from scripts.export_sanitized import export_artifact, export_context_pack
+
+        rel = "knowledge/organization/" + self.MARKER + ".md"
+        (self.root / rel).write_text("Fixture " + self.MARKER, encoding="utf-8")
+
+        results = {
+            "artifact": export_artifact(self.root, rel),
+            "context": export_context_pack(self.root, relpaths=[rel]),
+        }
+        for name, result in results.items():
+            with self.subTest(name=name):
+                self.assertFalse(self.MARKER in str(result.get("content", "")), "Marker retained in content")
+                self.assertFalse(self.MARKER in json.dumps(result), "Marker retained in metadata")
+
+        # Deterministic alias consistency: same input -> same alias across
+        # fields AND across artifact / context-pack.
+        art, ctx = results["artifact"], results["context"]
+        self.assertEqual(art.get("source"), (ctx.get("sources") or [None])[0])
+        self.assertNotEqual(art.get("source"), rel, "identifier-bearing rel must be aliased")
+
+    # -- existing-foreign-file default refusal + explicit opt-in -------------
+
+    def test_existing_foreign_file_requires_opt_in(self) -> None:
+        from scripts.export_sanitized import export_artifact
+
+        rel = "knowledge/organization/plain.md"
+        (self.root / rel).write_text("Clean fixture body\n", encoding="utf-8")
+        foreign_out = self.base / "foreign_existing.md"
+        foreign_out.write_text("KEEP ME\n", encoding="utf-8")
+
+        res = export_artifact(self.root, rel, out_path=foreign_out)
+        self.assertEqual(res.get("status"), "REFUSED_OVERWRITE", res)
+        self.assertEqual(foreign_out.read_text(encoding="utf-8"), "KEEP ME\n")
+
+        res2 = export_artifact(self.root, rel, out_path=foreign_out, allow_overwrite=True)
+        self.assertEqual(res2.get("status"), "EXPORTED", res2)
+        self.assertIn("Clean fixture body", foreign_out.read_text(encoding="utf-8"))
+
+    # -- CLI surface: exit codes, refusal statuses, opt-in flag ---------------
+
+    def test_cli_collision_and_overwrite_exit_codes(self) -> None:
+        rel = "knowledge/organization/cli.md"
+        path = self.root / rel
+        path.write_text("Fixture " + self.MARKER + "\n", encoding="utf-8")
+        original = path.read_bytes()
+
+        rc, res = self._run_cli(
+            ["artifact", "--root", str(self.root), "--path", rel, "--out", str(path)]
+        )
+        self.assertEqual(rc, 1, res)
+        self.assertTrue(str(res.get("status", "")).startswith("REFUSED_"))
+        self.assertEqual(path.read_bytes(), original)
+
+        foreign_out = self.base / "cli_foreign.md"
+        foreign_out.write_text("KEEP ME\n", encoding="utf-8")
+        rc2, res2 = self._run_cli(
+            ["artifact", "--root", str(self.root), "--path", rel, "--out", str(foreign_out)]
+        )
+        self.assertEqual(rc2, 1, res2)
+        self.assertEqual(res2.get("status"), "REFUSED_OVERWRITE")
+        self.assertEqual(foreign_out.read_text(encoding="utf-8"), "KEEP ME\n")
+
+        rc3, res3 = self._run_cli(
+            ["artifact", "--root", str(self.root), "--path", rel, "--out", str(foreign_out),
+             "--allow-overwrite"]
+        )
+        self.assertEqual(rc3, 0, res3)
+        self.assertEqual(res3.get("status"), "EXPORTED")
 
 
 class TestUpdateAttic(unittest.TestCase):
