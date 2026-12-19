@@ -7,7 +7,7 @@
     {
       "name": "meta-pc-corp",
       "source": "./meta-pc-corp",
-      "description": "Zero-dependency corporate workstation agent attic framework: AGENTS.md manual, structured knowledge/tools/experience/workflows pages, dual-profile privacy gate, and multi-harness hooks. Hosted as a subproject of the meta-project wrapper repository."
+      "description": "Zero-dependency corporate workstation agent attic framework: AGENTS.md manual, structured knowledge/tools/experience/workflows pages, triple-profile privacy gate, and multi-harness hooks. Hosted as a subproject of the meta-project wrapper repository."
     }
   ]
 }
