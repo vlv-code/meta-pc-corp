@@ -61,6 +61,8 @@ _WORKSPACE_DIRS = (
     "workflows",
     "inbox",
     "workspace",
+    "tasks",
+    "tasks/archive",
     "archive/experience",
     "archive/inbox",
     f"{ATTIC_DIR}/scripts",

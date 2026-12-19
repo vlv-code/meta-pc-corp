@@ -50,7 +50,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 Run from this directory (`meta-pc-corp/`):
 
 ```bash
-# Run all 10 unittest modules in parallel
+# Run all 12 unittest modules in parallel
 python tests/run_parallel.py
 
 # Run integrity & packaging contract tests

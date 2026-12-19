@@ -91,7 +91,7 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 ## Testing & Verification
 
 ```bash
-# Run full parallel test suite (10 modules)
+# Run full parallel test suite (12 modules)
 python tests/run_parallel.py
 
 # Run packaging, skill, manifest, privacy, and E2E integrity tests

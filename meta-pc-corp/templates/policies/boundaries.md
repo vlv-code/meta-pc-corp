@@ -17,6 +17,7 @@ Red-Zone Policy: ask
 - `tools/catalog.md`
 - `workflows/**`
 - `archive/**`
+- `tasks/**`
 - `.attic/attic.json`
 - `.attic/reports/**`
 

@@ -24,6 +24,8 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 ### 1. Orient
 - Read `.attic/index.md` to inspect knowledge pages, `[STALE]` recipes, verified tools, drafts, inbox backlog, and open tasks/probes.
 - Check `policies/boundaries.md` and `policies/access.md`.
+- Check the Write-Policy state in `policies/work.md` BEFORE planning any mutation (active policy + the explicit-authorization vocabulary — rule 8).
+- Read the agent task book `tasks/agent.md` for active work state — open / in-flight rows and their checkpoint blocks (`goal` / `decided` / `done` / `open` / `next`); the user book `tasks/user.md` reads free. Task rows are tracked through `scripts/task_ledger.py` (books are local working state — never indexed into recall, never in git).
 
 ### 2. Recall
 - Run `python .attic/scripts/recall.py --query "<task text>"` to deterministically surface prior art: relevant tools, knowledge pages, known pitfalls, and previous solutions across `tools/`, `knowledge/`, `experience/`, and `workflows/`.
@@ -70,6 +72,7 @@ Run directly from the workspace root with Python 3.10+ (stdlib only):
 - `python .attic/scripts/check_access.py` — Validate harness/model allowlists and git remote/shell guards.
 - `python .attic/scripts/check_privacy.py` — Scan for secrets and sensitive identifiers (`corp-attic` / `portable-export`).
 - `python .attic/scripts/record_exp.py` — Append a privacy-checked row to `experience/*.md` and refresh index.
+- `python .attic/scripts/task_ledger.py` — Validating two-book task ledger (`add` / `list` / `update` / `close` / `compact`): agent book mandatory and pre-sanctioned; user book writable ONLY under the explicit `--user-book` flag; compaction archives closed rows beyond the newest 20 into `tasks/archive/` (supports `--root`, `--json`).
 - `python .attic/scripts/curate_inbox.py` — Inspect or promote items from `inbox/`.
 - `python .attic/scripts/tune_attic.py` — Analyze operational friction (`analyze`) and apply or roll back staged Red-Zone wrapper/policy plans in `.attic/reports/tune-<ts>.json` (`apply --plan <report>`, `restore --plan <report>`).
 - `python .attic/scripts/export_sanitized.py` — Build a deterministic `portable-export` bundle.

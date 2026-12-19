@@ -150,6 +150,7 @@ def authorize_write(
     *,
     confirm: bool = False,
     scope: str = "general",
+    flag_name: str = WORK_WRITE_FLAG,
 ) -> dict[str, object]:
     """Gate decision for one mutation under the deployed Write Policy.
 
@@ -159,6 +160,10 @@ def authorize_write(
     paths, emitted BEFORE any mutation). Scope semantics (spec §2.3):
     ``general`` = flag or env; ``agent-book`` = pre-sanctioned;
     ``user-book`` = explicit flag only (env deliberately insufficient).
+
+    ``flag_name`` (s3 addition, default ``--confirm-write``): the name of
+    the book's dedicated per-call flag as it should appear in the
+    user-book refusal reason (``task_ledger.py`` passes ``--user-book``).
     """
     if scope not in VALID_WRITE_SCOPES:
         raise ValueError(f"unknown write scope: {scope!r}")
@@ -197,7 +202,7 @@ def authorize_write(
         reason = (
             f"Write Policy: {effective} — user-book write refused before any "
             f"mutation; the user book requires an explicit per-call "
-            f"{WORK_WRITE_FLAG} (the env override deliberately does NOT apply "
+            f"{flag_name} (the env override deliberately does NOT apply "
             f"to the user book)"
         )
     else:
