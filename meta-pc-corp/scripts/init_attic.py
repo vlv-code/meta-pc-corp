@@ -27,6 +27,7 @@ try:
         VALID_ACCESS_PROFILES,
         get_access_profile,
     )
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.inspect_attic import inspect_workspace
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -44,6 +45,7 @@ except ImportError:
         VALID_ACCESS_PROFILES,
         get_access_profile,
     )
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.inspect_attic import inspect_workspace
 
 _WORKSPACE_DIRS = (
@@ -268,8 +270,17 @@ def init_workspace(
     force_foreign: bool = False,
     source_repo: Path | None = None,
     access_profile: str = DEFAULT_ACCESS_PROFILE,
+    write_log: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Initialize or idempotently update a meta-pc-corp attic workspace."""
+    """Initialize or idempotently update a meta-pc-corp attic workspace.
+
+    ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
+    fragment merged into the init report for honest visibility. The Write-Policy
+    GATE lives on the CLI surface with the activation rule (re-init of an
+    initialized workspace is subject to the policy; an UNinitialized target is
+    exempt — init scaffolds the policy itself); bare library calls keep the
+    backward-compatible contract and produce byte-identical reports.
+    """
     target_path = Path(target).resolve()
     harness_name = harness.strip() if isinstance(harness, str) and harness.strip() else "generic"
 
@@ -553,6 +564,9 @@ def init_workspace(
         "updated": updated_files,
         "skipped": skipped_existing,
         "warnings": list(after.get("issues", [])),  # type: ignore[arg-type]
+        # v1.2 §B (s2): Write-Policy authorization log (empty when the gate
+        # is inactive or no authorization was exercised via the CLI surface).
+        **(write_log or {}),
     }
     atomic_write_text(
         target_path / report_rel,
@@ -604,6 +618,13 @@ def main(argv: list[str] | None = None) -> int:
             f"(default: {DEFAULT_ACCESS_PROFILE})"
         ),
     )
+    parser.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for re-initializing an initialized workspace under `Write Policy: "
+        "deny`; logged in the result and the init report.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -613,6 +634,28 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, ValueError):
             pass
 
+    # v1.2 §B (s2): Write-Policy ACTIVATION rule — re-init of an INITIALIZED
+    # workspace is subject to the policy; an UNinitialized (fresh) target is
+    # EXEMPT because init scaffolds policies/work.md itself (otherwise
+    # initialization deadlocks). Dry-run performs no mutation and stays open.
+    write_log: dict[str, object] = {}
+    if not args.dry_run:
+        target_res = Path(args.target).resolve()
+        if target_res.is_dir():
+            state_before = str(
+                inspect_workspace(target_res, harness=args.harness)["state"]
+            )
+            if state_before in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS"):
+                auth = authorize_write(target_res, confirm=bool(args.confirm_write))
+                if not auth["allowed"]:
+                    refusal = auth["refusal"]
+                    if args.json:
+                        print(json.dumps({**refusal, "rc": 1}, indent=2, ensure_ascii=False))
+                    else:
+                        sys.stderr.write(f"[REFUSED_WRITE_POLICY] {refusal['reason']}\n")
+                    return 1
+                write_log = write_log_fragment(auth)
+
     try:
         result = init_workspace(
             Path(args.target),
@@ -621,7 +664,10 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=bool(args.dry_run),
             force_foreign=bool(args.force_foreign),
             access_profile=args.access_profile,
+            write_log=write_log or None,
         )
+        if str(result.get("status")) == "OK":
+            result.update(write_log)
     except OSError as exc:
         result = {
             "status": "ERROR",

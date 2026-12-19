@@ -24,6 +24,11 @@ if str(_FRAMEWORK_ROOT) not in sys.path:
     sys.path.insert(0, str(_FRAMEWORK_ROOT))
 
 from scripts._common import atomic_write_text  # noqa: E402
+from scripts._workpolicy import (  # noqa: E402
+    WORK_WRITE_ENV,
+    parse_work_policy,
+    resolve_work_policy,
+)
 from scripts.check_access import evaluate_session_access, parse_access_policy  # noqa: E402
 from scripts.check_boundaries import parse_boundaries, resolve_red_policy  # noqa: E402
 from scripts.init_attic import init_workspace  # noqa: E402
@@ -529,6 +534,17 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
         spec = parse_boundaries(probe_root / "policies" / "boundaries.md")
         effective_policy = resolve_red_policy(spec, cli_policy=cli_policy)
 
+        # v1.2 §B (s2): Write-Policy stacking — on a deny-default workspace
+        # the red-write probe verdict is DENY unless the probe session is
+        # write-authorized (the probes inherit this process env). The probe
+        # expectation mirrors the dispatcher's stacked verdict exactly.
+        wp_denied = (
+            resolve_work_policy(parse_work_policy(probe_root / "policies" / "work.md"))
+            == "deny"
+            and os.environ.get(WORK_WRITE_ENV) != "1"
+        )
+        effective_for_probe = "deny" if wp_denied else effective_policy
+
         # Preflight (Step 21): the probes must be legitimate under the DEPLOYED
         # access profile. Fail closed with an honest message before any probe
         # runs; live probes were designed to surface BOUNDARY verdicts, and an
@@ -587,7 +603,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
             if h == "antigravity"
             else {"tool_name": "Edit", "tool_input": {"file_path": "policies/access.md"}}
         )
-        exp_rc3, exp_dec3 = _expected_red_outcome(h, effective_policy)
+        exp_rc3, exp_dec3 = _expected_red_outcome(h, effective_for_probe)
         rc3, d3, err3 = _run_probe(dispatch_path, h, "pre-tool-use", red_payload, probe_root, ["--red-policy", cli_policy])
         dec3 = _extract_decision_from_probe(h, d3 or {})
         checks["red_write_policy"] = rc3 == exp_rc3 and dec3 == exp_dec3

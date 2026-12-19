@@ -27,6 +27,7 @@ try:
     )
     from scripts._privacy import Finding, PrivacyRefusal, classify, sanitize_or_refuse
     from scripts._toolcards import canonical_sha256_text, card_rel_for
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index, collect_book_state
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -43,6 +44,7 @@ except ImportError:
     )
     from scripts._privacy import Finding, PrivacyRefusal, classify, sanitize_or_refuse
     from scripts._toolcards import canonical_sha256_text, card_rel_for
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index, collect_book_state
 
 _BINARY_SNIFF_BYTES = 8192
@@ -325,8 +327,14 @@ def promote_draft(
     target_name: str,
     purpose: str,
     safety: str = "read-only",
+    write_log: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Validate, privacy-check, promote a draft into tools/scripts/, and update catalog."""
+    """Validate, privacy-check, promote a draft into tools/scripts/, and update catalog.
+
+    ``write_log`` (v1.2 §B / s2): an optional Write-Policy authorization
+    fragment merged into the report payload for honest visibility; bare
+    calls (no fragment) keep byte-identical reports.
+    """
     root_res = Path(root).resolve()
 
     try:
@@ -475,6 +483,7 @@ def promote_draft(
             "destination": dest_rel,
             "catalog_updated": True,
             "card": card_rel,
+            **(write_log or {}),
         },
     )
 
@@ -573,6 +582,13 @@ def main(argv: list[str] | None = None) -> int:
     p_promote.add_argument("--name", required=True, help="Target filename under tools/scripts/")
     p_promote.add_argument("--purpose", required=True, help="Catalog purpose description")
     p_promote.add_argument("--safety", default="read-only", help="Safety classification (default: read-only)")
+    p_promote.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this promotion under `Write Policy: deny`; logged in the result "
+        "and the report.",
+    )
     p_promote.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_archive = sub.add_parser("archive", help="Archive an inbox/ or tools/drafts/ file")
@@ -596,13 +612,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "scan":
             result = scan_inbox_and_drafts(root)
         elif args.command == "promote":
-            result = promote_draft(
-                root,
-                args.draft,
-                target_name=args.name,
-                purpose=args.purpose,
-                safety=args.safety,
-            )
+            # v1.2 §B (s2): Write-Policy gate BEFORE any mutation (activation:
+            # engages when policies/work.md exists); the refusal flows through
+            # the standard REFUSED_* rc mapping and names the authorization path.
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                result = promote_draft(
+                    root,
+                    args.draft,
+                    target_name=args.name,
+                    purpose=args.purpose,
+                    safety=args.safety,
+                    write_log=write_log_fragment(auth),
+                )
+                result.update(write_log_fragment(auth))
         else:
             result = archive_item(root, args.path)
     except (ValueError, OSError, UnicodeDecodeError) as exc:

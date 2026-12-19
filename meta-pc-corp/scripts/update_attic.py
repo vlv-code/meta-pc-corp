@@ -22,6 +22,7 @@ try:
         utc_now_iso,
         workspace_lock,
     )
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,6 +35,7 @@ except ImportError:
         utc_now_iso,
         workspace_lock,
     )
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 
 _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
@@ -203,8 +205,18 @@ def _rollback_applied(
 
 
 @workspace_lock
-def apply_update(target: Path, source_repo: Path) -> dict[str, object]:
-    """Snapshot, journal, and atomically update ONLY .attic/scripts/ and .attic/skills/."""
+def apply_update(
+    target: Path,
+    source_repo: Path,
+    *,
+    write_log: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Snapshot, journal, and atomically update ONLY .attic/scripts/ and .attic/skills/.
+
+    ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
+    fragment merged into the journal for honest visibility; bare calls keep
+    byte-identical journals.
+    """
     target_res = Path(target).resolve()
     if not (target_res / ATTIC_DIR).is_dir():
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
@@ -253,6 +265,9 @@ def apply_update(target: Path, source_repo: Path) -> dict[str, object]:
         "updated_files": changed_files,
         "added_files": added_files,
         "entries": journal_entries,
+        # v1.2 §B (s2): Write-Policy authorization log (empty when the gate
+        # is inactive or no authorization was exercised via the CLI surface).
+        **(write_log or {}),
     }
     atomic_write_text(
         target_res / journal_rel,
@@ -398,6 +413,14 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--source", required=True, help="Source meta-pc-corp repository directory")
         p.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
         p.add_argument("--json", action="store_true", help="Emit JSON output")
+        if cmd_name == "apply":
+            p.add_argument(
+                "--confirm-write",
+                action="store_true",
+                help="Per-call Write-Policy authorization (v1.2 §B): explicit "
+                "consent for this apply under `Write Policy: deny`; logged in "
+                "the result and the update journal.",
+            )
 
     p_rest = sub.add_parser("restore", help="Restore managed framework files from an update journal")
     p_rest.add_argument("--journal", required=True, help="Path to .attic/reports/update-<stamp>.json")
@@ -420,7 +443,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "check":
             result = check_update(target, Path(args.source))
         elif args.command == "apply":
-            result = apply_update(target, Path(args.source))
+            # v1.2 §B (s2): Write-Policy gate on the CLI apply surface, BEFORE
+            # any mutation (activation: engages when policies/work.md exists).
+            # Library calls without the fragment keep the backward-compatible
+            # contract (bare apply_update is ungated, like the tune surface).
+            auth = authorize_write(target, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                write_log = write_log_fragment(auth)
+                result = apply_update(target, Path(args.source), write_log=write_log)
+                result.update(write_log)
         else:
             result = restore_update(target, Path(args.journal))
     except (ValueError, OSError, UnicodeDecodeError) as exc:

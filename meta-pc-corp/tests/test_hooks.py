@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,12 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+# v1.2 §B (s2, packet h-8b237f35730a): fixtures in this module run as
+# AUTHORIZED hook sessions (ATTIC_ALLOW_WRITE=1) so the pre-s2 boundaries
+# verdicts they pin stay unchanged; the Write-Policy decision class itself is
+# pinned by TestWritePolicyHooks with explicit hermetic env control per case.
+os.environ["ATTIC_ALLOW_WRITE"] = "1"
 
 
 ALL_HARNESSES = (
@@ -1188,6 +1195,250 @@ class TestVerifyProfileAwareness(unittest.TestCase):
             errors = " ".join(harness["errors"])
             self.assertIn("local/attic-verify", errors)
             self.assertNotIn("green_write_allow", harness["checks"])
+
+
+# Directive-block fixture (mirrors test_boundaries_and_access.WORK_DENY_TEXT —
+# module independence; the suite is RED before the template exists).
+WORK_DENY_TEXT = (
+    "# Workspace Write Policy\n"
+    "\n"
+    "Write Policy: deny\n"
+    "\n"
+    "Read-only by default. Every mutation requires explicit authorization:\n"
+    "the per-call `--confirm-write` flag, or `ATTIC_ALLOW_WRITE` exported\n"
+    "with the exact value `1` (never implicit).\n"
+)
+
+
+class TestWritePolicyHooks(unittest.TestCase):
+    """v1.2 §B (s2, spec §2.4): mutation-blocking hook decision class.
+
+    Best-effort cooperative layer on top of the enforceable CLI core:
+    - Edit/Write-shaped calls targeting NON-Green-Zone paths in a
+      deny-default workspace are denied (stacking: the Write Policy demands
+      its OWN authorization — ATTIC_ALLOW_RED_ZONE=1 alone does not satisfy
+      it); Green Zone (inbox/, workspace/, tools/drafts/, .attic/runtime/)
+      stays free-write (v1 North Star #3 — zero-ceremony raw intake).
+    - Bash-shaped mutation commands are denied by the guard family extended
+      with the Write-Policy check (green-target redirects carve out).
+    - Silent no-op outside attics (existing invariant); the gate engages
+      only when policies/work.md exists.
+    - SessionStart advisory digest surfaces the Write-Policy state.
+
+    Hermetic env: every case controls ATTIC_ALLOW_WRITE / ATTIC_ALLOW_RED_ZONE
+    explicitly (the module-level authorized-session default is overridden).
+    """
+
+    HARNESS_MATRIX = ALL_HARNESSES
+
+    def _attic(self, *, work_policy: bool = True) -> Path:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="wp-hooks-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="claude-code")
+        self.assertEqual(res["status"], "OK", res)
+        # Permissive access policy (existing fixture convention) so the access
+        # gate does not mask the write-policy verdicts under test.
+        (root / "policies" / "access.md").write_text(
+            "---\n"
+            "allowed_harnesses: [\"*\"]\n"
+            "allowed_models: [\"local/*\"]\n"
+            "unknown_model_policy: warn\n"
+            "git_remote_policy: forbid\n"
+            "allowed_git_remotes: []\n"
+            "---\n",
+            encoding="utf-8",
+        )
+        if work_policy:
+            (root / "policies" / "work.md").write_text(WORK_DENY_TEXT, encoding="utf-8")
+        else:
+            # init now deploys the work.md template — remove it to exercise
+            # the INACTIVE (policy-free) path honestly.
+            deployed = root / "policies" / "work.md"
+            if deployed.exists():
+                deployed.unlink()
+        return root
+
+    def _run(
+        self,
+        harness: str,
+        event: str,
+        payload: dict | str,
+        root: Path,
+        *,
+        env_overrides: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
+        from hooks import dispatch as hook_dispatch
+
+        stdin_text = payload if isinstance(payload, str) else json.dumps(payload)
+        argv = ["--harness", harness, "--event", event, "--cwd", str(root)]
+        buf = io.StringIO()
+        env = {"ATTIC_ALLOW_WRITE": "", "ATTIC_ALLOW_RED_ZONE": ""}
+        env.update(env_overrides or {})
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            sys, "stdin", io.StringIO(stdin_text)
+        ), redirect_stdout(buf):
+            os.environ.pop("ATTIC_MODEL", None)
+            rc = hook_dispatch.main(argv)
+        return rc, buf.getvalue()
+
+    @staticmethod
+    def _denied_verdict(harness: str) -> str:
+        return "block" if harness == "codex" else "deny"
+
+    def test_write_policy_denies_non_green_write_tools_all_harnesses(self):
+        root = self._attic()
+        cases = (
+            # (relpath, expected verdict under Write Policy: deny)
+            ("knowledge/env.md", "deny"),        # yellow
+            ("experience/tasks.md", "deny"),     # yellow
+            ("tools/scripts/t.py", "deny"),      # yellow
+            ("AGENTS.md", "deny"),               # red — stacked over ask
+            ("policies/access.md", "deny"),      # red — stacked over ask
+            ("inbox/note.md", "allow"),          # Green carve-out
+            ("workspace/scratch.txt", "allow"),  # Green carve-out
+            ("tools/drafts/t.py", "allow"),      # Green carve-out
+            (".attic/runtime/log.txt", "allow"),  # Green carve-out
+        )
+        for rel, expected in cases:
+            for harness in self.HARNESS_MATRIX:
+                with self.subTest(path=rel, harness=harness):
+                    payload = {"tool_name": "Write", "tool_input": {"file_path": rel}}
+                    rc, out = self._run(harness, "pre-tool-use", payload, root)
+                    data = json.loads(out)
+                    dec = _extract_decision(harness, data)
+                    want = expected if expected == "allow" else self._denied_verdict(harness)
+                    self.assertEqual(dec, want, f"{rel} under deny-default")
+
+    def test_write_policy_env_authorization_falls_through_to_boundaries(self):
+        root = self._attic()
+        for rel, expected in (
+            ("knowledge/env.md", "allow"),  # yellow: boundaries allows
+            ("AGENTS.md", "ask"),           # red: boundaries ask (template policy)
+        ):
+            with self.subTest(path=rel):
+                payload = {"tool_name": "Edit", "tool_input": {"file_path": rel}}
+                rc, out = self._run(
+                    "claude-code", "pre-tool-use", payload, root,
+                    env_overrides={"ATTIC_ALLOW_WRITE": "1"},
+                )
+                self.assertEqual(_extract_decision("claude-code", json.loads(out)), expected)
+
+    def test_write_policy_red_zone_override_does_not_satisfy_write_policy(self):
+        # Stacking pin: ATTIC_ALLOW_RED_ZONE=1 alone does NOT authorize a
+        # non-green write while the Write Policy denies (spec §2.4 — the
+        # Write Policy demands its OWN authorization vocabulary).
+        root = self._attic()
+        payload = {"tool_name": "Edit", "tool_input": {"file_path": "AGENTS.md"}}
+        rc, out = self._run(
+            "claude-code", "pre-tool-use", payload, root,
+            env_overrides={"ATTIC_ALLOW_RED_ZONE": "1"},
+        )
+        self.assertEqual(rc, 2)
+        self.assertEqual(
+            _extract_decision("claude-code", json.loads(out)), "deny"
+        )
+
+    def test_write_policy_bash_mutation_class(self):
+        root = self._attic()
+        mutations = (
+            "rm knowledge/x.md",
+            "rm -rf knowledge/",
+            "echo hi > knowledge/x.md",
+            "mkdir -p knowledge/env",
+            "sed -i s/a/b/ knowledge/x.md",
+            "mv tools/drafts/t.py knowledge/t.py",
+            "git commit -m mutate",
+        )
+        for cmd in mutations:
+            with self.subTest(cmd=cmd):
+                payload = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+                rc, out = self._run("claude-code", "pre-tool-use", payload, root)
+                self.assertEqual(
+                    _extract_decision("claude-code", json.loads(out)),
+                    "deny",
+                    f"mutation-shaped bash must deny under Write Policy: deny",
+                )
+        allowed = (
+            "ls -la",
+            "cat knowledge/x.md",
+            "git status",
+            "echo hi > inbox/n.md",        # Green-target redirect carve-out
+            "touch workspace/new.txt",     # Green-target carve-out
+            "python scripts/check_privacy.py --help",
+        )
+        for cmd in allowed:
+            with self.subTest(cmd=cmd):
+                payload = {"tool_name": "Bash", "tool_input": {"command": cmd}}
+                rc, out = self._run("claude-code", "pre-tool-use", payload, root)
+                self.assertEqual(
+                    _extract_decision("claude-code", json.loads(out)), "allow", cmd
+                )
+        # Authorized session: mutation-shaped bash falls through to allow.
+        payload = {"tool_name": "Bash", "tool_input": {"command": "rm knowledge/x.md"}}
+        rc, out = self._run(
+            "claude-code", "pre-tool-use", payload, root,
+            env_overrides={"ATTIC_ALLOW_WRITE": "1"},
+        )
+        self.assertEqual(_extract_decision("claude-code", json.loads(out)), "allow")
+
+    def test_write_policy_inactive_without_policy_file(self):
+        root = self._attic(work_policy=False)
+        payload = {"tool_name": "Write", "tool_input": {"file_path": "knowledge/env.md"}}
+        rc, out = self._run("claude-code", "pre-tool-use", payload, root)
+        self.assertEqual(_extract_decision("claude-code", json.loads(out)), "allow")
+        rc2, out2 = self._run("claude-code", "session-start", {}, root)
+        self.assertNotIn("WRITE-POLICY", out2)
+
+    def test_session_start_digest_surfaces_write_policy_state(self):
+        root = self._attic()
+        rc, out = self._run("claude-code", "session-start", {}, root)
+        self.assertEqual(rc, 0)
+        data = json.loads(out)
+        msg = data["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("WRITE-POLICY", msg)
+        self.assertIn("ATTIC_ALLOW_WRITE", msg)
+        self.assertLessEqual(len(msg), 4000)
+
+    def test_silent_noop_outside_attic(self):
+        tmp = tempfile.mkdtemp(prefix="wp-noop-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        empty = Path(tmp) / "empty"
+        empty.mkdir()
+        payload = {"tool_name": "Write", "tool_input": {"file_path": "knowledge/env.md"}}
+        rc, out = self._run("claude-code", "pre-tool-use", payload, empty)
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out), {})
+
+    def test_verify_is_write_aware_on_deny_workspace(self):
+        # install.py verify probes must report the STACKED effective posture:
+        # on a deny-default workspace with an unauthorized probe session the
+        # red-write probe expects deny (not the bare boundaries ask).
+        root = self._attic(work_policy=True)
+        inst = subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "hooks" / "install.py"),
+                "install", "--harness", "claude-code", "--target", str(root), "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(inst.returncode, 0, msg=inst.stdout + inst.stderr)
+        env = os.environ.copy()
+        env["ATTIC_ALLOW_WRITE"] = ""  # hermetic UNAUTHORIZED probe session
+        proc = subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "hooks" / "install.py"),
+                "verify", "--harness", "claude-code", "--target", str(root), "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout)
+        harness = data["harnesses"]["claude-code"]
+        self.assertTrue(harness["ok"], msg=" ".join(harness["errors"]))
+        self.assertTrue(harness["checks"]["red_write_policy"])
 
 
 if __name__ == "__main__":

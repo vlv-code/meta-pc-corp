@@ -13,10 +13,12 @@ from typing import Any
 try:
     from scripts._common import ATTIC_DIR, atomic_write_text, attic_lock, find_attic_root
     from scripts._privacy import PrivacyRefusal, sanitize_or_refuse
+    from scripts._workpolicy import authorize_write, write_log_fragment
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, atomic_write_text, attic_lock, find_attic_root
     from scripts._privacy import PrivacyRefusal, sanitize_or_refuse
+    from scripts._workpolicy import authorize_write, write_log_fragment
 
 EXPERIENCE_FILES: tuple[str, ...] = (
     "experience/solutions.md",
@@ -242,6 +244,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Dry-run check; exit 1 if any table exceeds max-rows",
     )
+    parser.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for the --apply rotation under `Write Policy: deny`; logged in the "
+        "result.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -270,6 +279,21 @@ def main(argv: list[str] | None = None) -> int:
     if not root.is_dir():
         return _emit_error("ERROR", f"root directory does not exist: {root}", as_json=args.json, rc=2)
 
+    # v1.2 §B (s2): Write-Policy gate — only the MUTATING call (--apply) is
+    # gated; dry-run/--check are read-only surfaces and stay open under deny
+    # (there is nothing to refuse). Activation: engages when work.md exists.
+    write_log: dict[str, object] = {}
+    if args.apply:
+        auth = authorize_write(root, confirm=bool(args.confirm_write))
+        if not auth["allowed"]:
+            refusal = auth["refusal"]
+            if args.json:
+                print(json.dumps({**refusal, "rc": 1}, indent=2, ensure_ascii=False))
+            else:
+                sys.stderr.write(f"[REFUSED_WRITE_POLICY] {refusal['reason']}\n")
+            return 1
+        write_log = write_log_fragment(auth)
+
     try:
         result = compact_experience(
             root,
@@ -290,6 +314,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error("ERROR", str(exc), as_json=args.json, rc=2)
+
+    # Write-Policy authorization log (empty when the gate is inactive —
+    # byte-identical results for policy-free workspaces).
+    result.update(write_log)
 
     rc = 1 if (args.check and result["needs_compaction"]) else 0
     if args.json:

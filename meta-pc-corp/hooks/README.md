@@ -26,6 +26,7 @@
 2. Parse errors or conflicting directives in `policies/boundaries.md` fail closed to `deny`.
 3. `ATTIC_ALLOW_RED_ZONE=1` permits Red/Black file edits only; shell `git push`, `--no-verify`, and secret guards remain enforced.
 4. On harnesses without interactive `ask` (`codex`, `cursor`), `ask` and `force_ask` degrade fail-closed to `block` / `deny` (`rc=2`).
+5. The Write-Policy layer (v1.2 §B) stacks on top: in a `Write Policy: deny` workspace, non-Green-Zone edits are denied even with `ATTIC_ALLOW_RED_ZONE=1` unless `ATTIC_ALLOW_WRITE=1` (exact value) is exported — the Write Policy demands its own authorization.
 
 ## Honest Boundaries
 
@@ -34,6 +35,7 @@
 - **Model Identifier Visibility**: Some harnesses omit the active model ID from hook payloads (`ATTIC_MODEL` may also be used); when unknown, `check_access.py` applies `unknown_model_policy` (`warn` or `deny`).
 - **Endpoint Allowlist Visibility**: `allowed_endpoints` is an engine-side check (`check_access.py --endpoint <url>`); hook payloads do not yet expose the provider endpoint, so in-hook enforcement applies only to endpoint strings a harness actually reports. An empty allowlist denies any presented endpoint (fail closed).
 - **Cooperative-Agent Boundary**: These hooks and `policies/access.md` are configuration-level policy for **cooperative** agents, not a security perimeter — a non-cooperative process can bypass them. Hard isolation requires OS-level controls (dedicated user accounts, sandboxing, file permissions) and network-level egress controls; see the "Honest Security Boundary" section in `policies/access.md`.
+- **Write-Policy Boundary (v1.2 §B / s2)**: the Write-Policy mutation class in `dispatch.py` governs **cooperative** agents that deliver mutation payloads through supported harness tools — Edit/Write-shaped calls targeting non-Green-Zone paths, and mutation-shaped Bash commands, deny under `Write Policy: deny` unless `ATTIC_ALLOW_WRITE=1` (exact value) is exported. A payload-blind or determined path mutates regardless: **the CLI layer (the mutator gates in `scripts/*.py`) is the enforceable core**, and the Write Policy is a policy gate, not an OS sandbox — hard isolation requires filesystem-level controls. The Green Zone (`inbox/`, `workspace/`, `tools/drafts/`, `.attic/runtime/`) stays free-write; the gate engages only when `policies/work.md` exists and stays a silent no-op outside attics.
 
 ## CLI Usage
 

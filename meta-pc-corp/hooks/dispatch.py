@@ -5,6 +5,17 @@ Supported harnesses: claude-code, zcode, antigravity, codex, gemini, cursor, cop
 Supported events: session-start, pre-tool-use, post-tool-use, post-tool-use-failure,
 pre-invocation, pre-compact.
 
+Decision classes (v1.2 §B / s2): access-policy gate, boundaries red-zone
+protection, and the Write-Policy mutation class — Edit/Write-shaped calls
+targeting non-Green-Zone paths, and mutation-shaped Bash commands, are
+denied in a `Write Policy: deny` workspace unless the exact-value
+`ATTIC_ALLOW_WRITE=1` env authorization is active (the Red-Zone override
+does NOT satisfy the Write Policy — it demands its own authorization).
+Green Zone (inbox/, workspace/, tools/drafts/, .attic/runtime/) stays
+free-write; the gate engages only when `policies/work.md` exists; outside
+attics the dispatcher remains a silent no-op. This layer is best-effort
+(cooperative agents); the CLI mutator gates are the enforceable core.
+
 Zero external dependencies: Python 3.10+ standard library only.
 """
 from __future__ import annotations
@@ -36,6 +47,12 @@ from scripts.check_boundaries import (  # noqa: E402
     classify_path,
     parse_boundaries,
     resolve_red_policy,
+)
+from scripts._workpolicy import (  # noqa: E402
+    WORK_WRITE_ENV,
+    classify_bash_mutation,
+    parse_work_policy,
+    resolve_work_policy,
 )
 from scripts.compact_memory import compact_experience  # noqa: E402
 from scripts.inspect_attic import inspect_workspace  # noqa: E402
@@ -365,6 +382,49 @@ def _evaluate_paths(
     return effective, f"Red-Zone boundary protection ({effective}) for: {detail}"
 
 
+def _resolve_write_policy(root: Path) -> str | None:
+    """Effective Write Policy of the workspace; None = gate inactive."""
+    return resolve_work_policy(parse_work_policy(root / "policies" / "work.md"))
+
+
+def _write_policy_authorized() -> bool:
+    """Exact-value env authorization (Step 17 pattern — never implicit)."""
+    return os.environ.get(WORK_WRITE_ENV) == "1"
+
+
+def _evaluate_write_policy(
+    paths: list[str],
+    root: Path,
+) -> tuple[str | None, str]:
+    """Stacked verdict for NON-Green-Zone targets under `Write Policy: deny`.
+
+    Returns ``(None, "")`` when the gate is inactive, the session is
+    write-authorized, or every target is Green/outside (carve-out —
+    zero-ceremony raw intake survives). Under deny the Write Policy demands
+    its OWN authorization: ``ATTIC_ALLOW_RED_ZONE=1`` does NOT satisfy it
+    (spec §2.4). Fail-closed: a malformed boundaries file classifies every
+    path black (blocked), mirroring ``_evaluate_paths``.
+    """
+    if _resolve_write_policy(root) != "deny":
+        return None, ""
+    if _write_policy_authorized():
+        return None, ""
+    spec = parse_boundaries(root / "policies" / "boundaries.md")
+    blocked: list[str] = []
+    for raw_p in paths:
+        rel_disp, zone = _classify_target_path(raw_p, root, spec)
+        if zone in ("yellow", "red", "black"):
+            blocked.append(f"{rel_disp} ({zone})")
+    if not blocked:
+        return None, ""
+    detail = ", ".join(blocked)
+    return (
+        "deny",
+        f"Write Policy: deny — mutation blocked for {detail}; authorize with "
+        f"{WORK_WRITE_ENV}=1 (exact value) or the per-call CLI flag on mutators",
+    )
+
+
 def _map_pre_tool_output(
     harness: str,
     raw_decision: str,
@@ -509,6 +569,17 @@ def _handle_session_start(root: Path, harness: str, payload: dict[str, Any]) -> 
     if access_dec in ("warn", "deny"):
         lines.append(f"[ACCESS {access_dec.upper()}] {access_reason}")
 
+    # v1.2 §B (s2): the advisory digest surfaces the Write-Policy state
+    # (mandatory grounding preload feed, spec §2.4/§5.3).
+    write_policy_state = _resolve_write_policy(root)
+    if write_policy_state == "deny":
+        lines.append(
+            "[WRITE-POLICY deny] Read-only by default: mutations need explicit "
+            "authorization — the per-call --confirm-write flag on mutator CLIs, "
+            "or ATTIC_ALLOW_WRITE=1 (exact value). Green Zone (inbox/, "
+            "workspace/, tools/drafts/, .attic/runtime/) stays free-write."
+        )
+
     if stale_recipes:
         shown = ", ".join(str(p) for p in stale_recipes[:10])
         suffix = f" (+{len(stale_recipes) - 10} more)" if len(stale_recipes) > 10 else ""
@@ -537,6 +608,8 @@ def _handle_session_start(root: Path, harness: str, payload: dict[str, Any]) -> 
     )
     if access_dec in ("warn", "deny"):
         short_status += f" [access={access_dec}]"
+    if write_policy_state == "deny":
+        short_status += " [write=deny]"
 
     out = _format_context_output(harness, "session-start", digest, short_status=short_status)
     return _emit_json(out, rc=0)
@@ -587,10 +660,50 @@ def _handle_pre_tool_use(
             if not patch_paths:
                 out, rc = _map_pre_tool_output(harness, "deny", "unreadable inline apply_patch target path")
                 return _emit_json(out, rc=rc)
+            # Verdicts compute inside the stdout-suppressing block; the
+            # emit stays OUTSIDE it (a swallowed emit would return rc
+            # without the JSON verdict the harness needs).
             with contextlib.redirect_stdout(io.StringIO()):
-                dec, reason = _evaluate_paths(patch_paths, root, red_policy)
+                wp_dec, wp_reason = _evaluate_write_policy(patch_paths, root)
+                if wp_dec:
+                    dec, reason = wp_dec, wp_reason
+                else:
+                    dec, reason = _evaluate_paths(patch_paths, root, red_policy)
             out, rc = _map_pre_tool_output(harness, dec, reason)
             return _emit_json(out, rc=rc)
+
+        # v1.2 §B (s2): Write-Policy mutation class for shell commands —
+        # mutation-shaped commands in a deny-default workspace are blocked
+        # unless the exact-value env authorization is active; Green-target
+        # redirects carve out (best-effort cooperative layer, spec §2.4).
+        if _resolve_write_policy(root) == "deny" and not _write_policy_authorized():
+            is_mutation, targets = classify_bash_mutation(cmd)
+            if is_mutation:
+                wp_spec = parse_boundaries(root / "policies" / "boundaries.md")
+                if not targets:
+                    out, rc = _map_pre_tool_output(
+                        harness,
+                        "deny",
+                        "Write Policy: deny — mutation-shaped command blocked; "
+                        "target unverifiable (fail-closed); authorize with "
+                        f"{WORK_WRITE_ENV}=1 (exact value)",
+                    )
+                    return _emit_json(out, rc=rc)
+                non_green = [
+                    t
+                    for t in targets
+                    if _classify_target_path(t, root, wp_spec)[1]
+                    in ("yellow", "red", "black")
+                ]
+                if non_green:
+                    out, rc = _map_pre_tool_output(
+                        harness,
+                        "deny",
+                        "Write Policy: deny — mutation-shaped command blocked; "
+                        "target(s) outside the Green Zone; authorize with "
+                        f"{WORK_WRITE_ENV}=1 (exact value)",
+                    )
+                    return _emit_json(out, rc=rc)
 
         out, rc = _map_pre_tool_output(harness, "allow", "shell command allowed")
         return _emit_json(out, rc=rc)
@@ -602,7 +715,16 @@ def _handle_pre_tool_use(
             out, rc = _map_pre_tool_output(harness, "deny", "unreadable write tool target path")
             return _emit_json(out, rc=rc)
         with contextlib.redirect_stdout(io.StringIO()):
-            dec, reason = _evaluate_paths(paths, root, red_policy)
+            # v1.2 §B (s2): Write-Policy decision class, STACKED over the
+            # boundaries verdict — non-Green-Zone targets deny under
+            # `Write Policy: deny` unless the exact-value env authorization
+            # is active (the Red-Zone override does not satisfy it).
+            # Emit stays outside the redirect (see the patch-heredoc note).
+            wp_dec, wp_reason = _evaluate_write_policy(paths, root)
+            if wp_dec:
+                dec, reason = wp_dec, wp_reason
+            else:
+                dec, reason = _evaluate_paths(paths, root, red_policy)
         out, rc = _map_pre_tool_output(harness, dec, reason)
         return _emit_json(out, rc=rc)
 

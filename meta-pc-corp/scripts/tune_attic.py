@@ -69,6 +69,7 @@ try:
     )
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
     from scripts._toolcards import canonical_sha256
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index, collect_book_state
     from scripts.check_access import parse_access_policy
     from scripts.check_boundaries import (
@@ -91,6 +92,7 @@ except ImportError:
     )
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
     from scripts._toolcards import canonical_sha256
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index, collect_book_state
     from scripts.check_access import parse_access_policy
     from scripts.check_boundaries import (
@@ -284,7 +286,11 @@ def _rollback_entries(
 
 @workspace_lock
 def apply_tune_plan(
-    root: Path, plan_path: Path, *, confirm_sha256: str | None = None
+    root: Path,
+    plan_path: Path,
+    *,
+    confirm_sha256: str | None = None,
+    write_log: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Validate, snapshot, and atomically apply a batch Red-Zone tuning plan.
 
@@ -293,6 +299,13 @@ def apply_tune_plan(
     parsed here (single read, no re-read race). ``None`` keeps the
     backward-compatible posture documented in the module docstring; the CLI
     apply surface always supplies it (``--confirm-sha256`` is required).
+
+    ``write_log`` (v1.2 §B / s2, optional keyword): a Write-Policy
+    authorization fragment merged into the apply report for honest
+    visibility. The Write-Policy GATE itself lives on the CLI apply surface
+    (same enforcement posture as ``--confirm-sha256``: library calls without
+    it keep the backward-compatible contract — bare calls produce
+    byte-identical reports).
     """
     root_res = Path(root).resolve()
     try:
@@ -575,6 +588,9 @@ def apply_tune_plan(
         # sanctioned Red-Zone override was exercised.
         "plan_sha256": plan_sha,
         "red_zone_override": red_zone_override,
+        # v1.2 §B (s2): Write-Policy authorization log (empty when the gate
+        # is inactive or no authorization was exercised via the CLI surface).
+        **(write_log or {}),
     }
     atomic_write_text(
         root_res / report_rel,
@@ -733,6 +749,13 @@ def main(argv: list[str] | None = None) -> int:
         "approval to this exact plan; a mismatch refuses (backlog §7). "
         "Missing -> fail-closed usage error (rc=2).",
     )
+    p_apply.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this apply under `Write Policy: deny`; logged in the result and "
+        "the apply report.",
+    )
     p_apply.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_restore = sub.add_parser("restore", help="Restore a previously applied tune plan from snapshot")
@@ -756,9 +779,22 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "analyze":
             result = analyze_friction(root)
         elif args.command == "apply":
-            result = apply_tune_plan(
-                root, Path(args.plan), confirm_sha256=args.confirm_sha256
-            )
+            # v1.2 §B (s2): Write-Policy gate on the CLI apply surface, BEFORE
+            # any mutation (activation: engages when policies/work.md exists).
+            # Library calls without the fragment keep the backward-compatible
+            # contract (the Red-Zone e2e pin calls apply_tune_plan bare).
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                write_log = write_log_fragment(auth)
+                result = apply_tune_plan(
+                    root,
+                    Path(args.plan),
+                    confirm_sha256=args.confirm_sha256,
+                    write_log=write_log,
+                )
+                result.update(write_log)
         else:
             result = restore_tune_plan(root, Path(args.plan))
     except (ValueError, OSError, UnicodeDecodeError) as exc:
@@ -779,7 +815,12 @@ def main(argv: list[str] | None = None) -> int:
             override_note = (
                 " red_zone_override=true" if result.get("red_zone_override") else ""
             )
-            print(f"[TUNE] status={status}{override_note}")
+            write_note = (
+                f" write_override={result.get('write_authorization')}"
+                if result.get("write_override")
+                else ""
+            )
+            print(f"[TUNE] status={status}{override_note}{write_note}")
         else:
             msg = result.get("reason") or result.get("error") or status
             sys.stderr.write(f"[TUNE-{status}] {msg}\n")

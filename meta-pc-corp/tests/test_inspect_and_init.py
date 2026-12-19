@@ -13,6 +13,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+# v1.2 §B (s2, packet h-8b237f35730a): fixtures in this module run as
+# AUTHORIZED sessions (the deployed work.md template is deny-default) so the
+# pre-s2 mutator behavior they pin stays unchanged; the Write-Policy gates
+# themselves are pinned by TestWritePolicyGate in test_boundaries_and_access.
+os.environ["ATTIC_ALLOW_WRITE"] = "1"
+
 
 def _snapshot_tree(root: Path) -> dict[str, tuple[str, int]]:
     """Capture relative paths, types/hashes-free mtime_ns/size to verify zero writes."""

@@ -13,11 +13,13 @@ from typing import Any
 try:
     from scripts._common import ATTIC_DIR, atomic_write_text, find_attic_root, today_iso, workspace_lock
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, atomic_write_text, find_attic_root, today_iso, workspace_lock
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 
 TASKS_RELPATH = "experience/tasks.md"
@@ -481,6 +483,12 @@ def main(argv: list[str] | None = None) -> int:
     p_prom.add_argument("--id", required=True, dest="probe_id", help="Probe ID (e.g., DIAG-001)")
     p_prom.add_argument("--fix", required=True, dest="fix_plan", help="Remediation plan")
     p_prom.add_argument("--date", default=None, help="Entry date YYYY-MM-DD (default: today UTC)")
+    p_prom.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this promotion under `Write Policy: deny`; logged in the result.",
+    )
 
     p_close = subparsers.add_parser("close-probe", help="Close a probe and check off its open lines")
     _add_common(p_close)
@@ -521,12 +529,22 @@ def main(argv: list[str] | None = None) -> int:
                 date_str=args.date,
             )
         elif args.command == "promote":
-            result = promote_probe(
-                root,
-                probe_id=args.probe_id,
-                fix_plan=args.fix_plan,
-                date_str=args.date,
-            )
+            # v1.2 §B (s2): Write-Policy gate BEFORE any mutation (promote is
+            # the packet-listed mutating subcommand, spec §2.2). Authorized
+            # sessions pass through to the existing evidence discipline
+            # (BLOCKED_NO_EVIDENCE still fails closed).
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                promote_log = write_log_fragment(auth)
+                result = promote_probe(
+                    root,
+                    probe_id=args.probe_id,
+                    fix_plan=args.fix_plan,
+                    date_str=args.date,
+                )
+                result.update(promote_log)
         elif args.command == "close-probe":
             result = close_probe(
                 root,

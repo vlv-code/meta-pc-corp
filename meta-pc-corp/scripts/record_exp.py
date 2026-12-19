@@ -13,11 +13,13 @@ from typing import Any
 try:
     from scripts._common import ATTIC_DIR, atomic_write_text, find_attic_root, today_iso, workspace_lock
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, atomic_write_text, find_attic_root, today_iso, workspace_lock
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
+    from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 
 KIND_TO_FILE: dict[str, str] = {
@@ -184,6 +186,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pin", action="store_true", help="Pin entry to prevent compaction rotation")
     parser.add_argument("--date", default=None, help="Entry date YYYY-MM-DD (default: today UTC)")
     parser.add_argument("--no-index", action="store_true", help="Skip .attic/index.md refresh")
+    parser.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this mutation under `Write Policy: deny`; logged in the result.",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -196,6 +204,19 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root).resolve() if args.root else (find_attic_root() or Path.cwd().resolve())
     if not root.is_dir():
         return _emit_error("ERROR", f"root directory does not exist: {root}", as_json=args.json, rc=2)
+
+    # v1.2 §B (s2): Write-Policy gate — consulted BEFORE any mutation; a deny
+    # refusal names the authorization path and performs zero mutations. The
+    # gate engages when policies/work.md exists (activation rule, spec §2.2).
+    auth = authorize_write(root, confirm=bool(args.confirm_write))
+    if not auth["allowed"]:
+        refusal = auth["refusal"]
+        if args.json:
+            print(json.dumps({**refusal, "rc": 1}, indent=2, ensure_ascii=False))
+        else:
+            sys.stderr.write(f"[REFUSED_WRITE_POLICY] {refusal['reason']}\n")
+        return 1
+    write_log = write_log_fragment(auth)
 
     try:
         result = record_entry(
@@ -224,11 +245,21 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error("ERROR", str(exc), as_json=args.json, rc=2)
 
+    # Write-Policy authorization log (empty fragment when the gate is
+    # inactive — byte-identical results for policy-free workspaces).
+    result.update(write_log)
+
     if args.json:
         print(json.dumps({**result, "rc": 0}, indent=2, ensure_ascii=False))
     else:
         reviews = len(result.get("review_findings", []))  # type: ignore[arg-type]
-        print(f"[RECORD] status=OK file={result['file']} review_findings={reviews}")
+        override_note = ""
+        if write_log.get("write_override"):
+            override_note = f" write_override={write_log.get('write_authorization')}"
+        print(
+            f"[RECORD] status=OK file={result['file']} "
+            f"review_findings={reviews}{override_note}"
+        )
     return 0
 
 
