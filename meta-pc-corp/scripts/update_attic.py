@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Managed framework updater (.attic/scripts/ and .attic/skills/) with journaled restore."""
+"""Managed framework updater (.attic/scripts/ and .attic/skills/) with journaled restore.
+
+v1.3 U1: ONE verified source resolution shared by check and apply — product
+package identity (plugin.json name) with single-nested-package resolution for
+clean clones, a pinned managed-composition floor verified before any journal
+or write, and apply-time re-verification of the check report's source
+fingerprint + expected_before hashes (the meta-project plan-pin pattern at
+product scale). Every source refusal performs ZERO workspace mutations.
+"""
 from __future__ import annotations
 
 import argparse
@@ -39,6 +47,62 @@ except ImportError:
     from scripts.build_index import build_index
 
 _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
+
+# -- v1.3 U1: product-package identity + pinned managed composition -----------
+# The composition sets are a FLOOR pinned from the product tree at this
+# release: a valid source carries ALL of them (extras tolerated — future
+# versions may add files). The change that evolves the managed inventory
+# re-pins these sets in the same step. Old same-name root manifests fail the
+# floor (auditor acceptance: the manifest name alone is NOT sufficient
+# identity).
+PRODUCT_PACKAGE_NAME = "meta-pc-corp"
+IDENTITY_MANIFEST_NAME = "plugin.json"
+
+EXPECTED_MANAGED_SCRIPTS = frozenset({
+    "__init__.py",
+    "_common.py",
+    "_privacy.py",
+    "_toolcards.py",
+    "_workpolicy.py",
+    "build_index.py",
+    "check_access.py",
+    "check_boundaries.py",
+    "check_privacy.py",
+    "compact_memory.py",
+    "curate_inbox.py",
+    "export_sanitized.py",
+    "init_attic.py",
+    "inspect_attic.py",
+    "pref_ledger.py",
+    "recall.py",
+    "record_exp.py",
+    "task_ledger.py",
+    "triage_incident.py",
+    "tune_attic.py",
+    "update_attic.py",
+})
+
+EXPECTED_MANAGED_SKILLS = frozenset({
+    "curate-attic",
+    "export-sanitized",
+    "ground-attic",
+    "harvest-artifact",
+    "init-attic",
+    "push-to-hive-attic",
+    "record-experience",
+    "scan-attic",
+    "triage-attic",
+    "tune-attic",
+    "update-attic",
+})
+
+
+class SourceIdentityError(ValueError):
+    """The --source root is not a verified meta-pc-corp product package."""
+
+
+class SourceCompositionError(ValueError):
+    """The source package misses part of the pinned managed inventory."""
 
 
 def _is_managed_relpath(relpath: str) -> bool:
@@ -91,6 +155,87 @@ def _read_normalized_payload(path: Path) -> tuple[bool, str, bytes]:
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+# -- v1.3 U1: source identity, resolution, composition floor -------------------
+
+
+def _is_product_package(pkg: Path) -> bool:
+    """Identity probe: a product package carries plugin.json with our name."""
+    manifest = pkg / IDENTITY_MANIFEST_NAME
+    if not manifest.is_file():
+        return False
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(data, dict) and data.get("name") == PRODUCT_PACKAGE_NAME
+
+
+def _resolve_source_package(source_root: Path) -> Path:
+    """Resolve ONE verified product package from --source (check AND apply).
+
+    Resolution order: (1) the root itself when it carries the product identity
+    manifest; (2) a clean-clone root without the identity — the SINGLE nested
+    directory carrying it, surfaced explicitly via ``source_resolved``; more
+    than one nested candidate is an ambiguity refusal. A root with no identity
+    at all (foreign project) is refused; an old same-name root manifest passes
+    identity but fails the composition floor below (name alone is never
+    sufficient — auditor acceptance).
+    """
+    root = Path(source_root)
+    if not root.is_dir():
+        raise SourceIdentityError(f"source does not exist or is not a directory: {root}")
+    if _is_product_package(root):
+        return root.resolve()
+    candidates = [
+        child
+        for child in sorted(root.iterdir())
+        if child.is_dir() and not child.name.startswith(".") and _is_product_package(child)
+    ]
+    if len(candidates) == 1:
+        return candidates[0].resolve()
+    if len(candidates) > 1:
+        raise SourceIdentityError(
+            "ambiguous source: multiple nested product packages found ("
+            + ", ".join(str(c) for c in candidates)
+            + ") — point --source at ONE product package directory"
+        )
+    raise SourceIdentityError(
+        "no product package identity: expected plugin.json with name "
+        f"\"{PRODUCT_PACKAGE_NAME}\" at the source root or in a single nested "
+        "package directory — refusing an unverified source"
+    )
+
+
+def _verify_source_composition(pkg: Path) -> None:
+    """Managed-composition floor: the source must carry the FULL pinned
+    inventory (scripts + skills). FLOOR semantics — extras are tolerated
+    (future versions may add files); any missing pinned entry means the
+    package is older than or foreign to this updater. Verified before any
+    journal creation or write (v1.3 U1, backlog §A1 treatment item 2).
+    """
+    scripts_dir = pkg / "scripts"
+    present_scripts = (
+        {p.name for p in scripts_dir.glob("*.py") if p.is_file()}
+        if scripts_dir.is_dir()
+        else set()
+    )
+    missing_scripts = sorted(EXPECTED_MANAGED_SCRIPTS - present_scripts)
+    skills_dir = pkg / "skills"
+    present_skills = (
+        {d.name for d in skills_dir.iterdir() if d.is_dir() and not d.name.startswith(".")}
+        if skills_dir.is_dir()
+        else set()
+    )
+    missing_skills = sorted(EXPECTED_MANAGED_SKILLS - present_skills)
+    if missing_scripts or missing_skills:
+        raise SourceCompositionError(
+            "source managed composition does not carry the pinned product inventory "
+            f"(missing scripts: {missing_scripts}; missing skills: {missing_skills}) — "
+            "the package is older than or foreign to this updater; refusing before "
+            "any journal or write"
+        )
 
 
 def _collect_managed_sources(source_repo: Path) -> list[tuple[Path, str]]:
@@ -163,13 +308,123 @@ def _plan_managed_diff(
     return plan, changed_files, added_files, unchanged_count
 
 
+# -- v1.3 U1: source fingerprint + expected_before + check-report re-verification
+
+
+def _source_fingerprint(sources: list[tuple[Path, str]]) -> str:
+    """Canonical hash of the FULL managed source set (dest_rel + content hash).
+
+    Detects any version/content swap of the source package between check and
+    apply — including swaps invisible in the planned diff (unchanged files).
+    """
+    pairs: list[list[str]] = []
+    for src_path, dest_rel in sources:
+        _, _, norm_bytes = _read_normalized_payload(src_path)
+        pairs.append([dest_rel, _sha256_bytes(norm_bytes)])
+    pairs.sort()
+    return _sha256_bytes(json.dumps(pairs, ensure_ascii=False).encode("utf-8"))
+
+
+def _expected_before_map(
+    target_res: Path, plan: list[tuple[Path, str, bool, str, bytes]]
+) -> dict[str, str | None]:
+    """Target-side before-hashes for every planned path (None = absent)."""
+    before: dict[str, str | None] = {}
+    for _, dest_rel, _, _, _ in plan:
+        dest_path = target_res / dest_rel
+        if dest_path.is_file():
+            _, _, cur_bytes = _read_normalized_payload(dest_path)
+            before[dest_rel] = _sha256_bytes(cur_bytes)
+        else:
+            before[dest_rel] = None
+    return before
+
+
+def _verify_check_report(
+    target_res: Path,
+    plan: list[tuple[Path, str, bool, str, bytes]],
+    report: dict[str, object],
+    current_fingerprint: str,
+) -> dict[str, object] | None:
+    """Re-verify a check report at apply time (meta-project plan-pin pattern).
+
+    Returns a REFUSED_STALE_CHECK dict on ANY deviation — source fingerprint
+    mismatch first, then planned-set divergence, then per-file before-hash
+    mismatch — or None when the report still holds. Zero writes on every path.
+    """
+    if not isinstance(report, dict):
+        return {
+            "status": "REFUSED_STALE_CHECK",
+            "stale_kind": "source",
+            "reason": "check report is not a JSON object",
+        }
+    recorded_fp = report.get("source_fingerprint")
+    if not isinstance(recorded_fp, str) or not recorded_fp:
+        return {
+            "status": "REFUSED_STALE_CHECK",
+            "stale_kind": "source",
+            "reason": "check report lacks source_fingerprint — the checked source cannot be re-verified",
+        }
+    if recorded_fp != current_fingerprint:
+        return {
+            "status": "REFUSED_STALE_CHECK",
+            "stale_kind": "source",
+            "reason": "source package content changed since the check report "
+            "(fingerprint mismatch): version/content swap between check and apply",
+        }
+    recorded_eb = report.get("expected_before")
+    if not isinstance(recorded_eb, dict):
+        return {
+            "status": "REFUSED_STALE_CHECK",
+            "stale_kind": "target",
+            "reason": "check report lacks the expected_before map",
+        }
+    planned = {dest_rel for _, dest_rel, _, _, _ in plan}
+    if set(recorded_eb) != planned:
+        diverged = sorted(set(recorded_eb) ^ planned)
+        return {
+            "status": "REFUSED_STALE_CHECK",
+            "stale_kind": "target",
+            "path": diverged[0] if diverged else None,
+            "reason": "planned file set changed since the check report: " + ", ".join(diverged),
+        }
+    for dest_rel, recorded_hash in recorded_eb.items():
+        dest_path = target_res / str(dest_rel)
+        if dest_path.is_file():
+            _, _, cur_bytes = _read_normalized_payload(dest_path)
+            current_hash: str | None = _sha256_bytes(cur_bytes)
+        else:
+            current_hash = None
+        if current_hash != recorded_hash:
+            return {
+                "status": "REFUSED_STALE_CHECK",
+                "stale_kind": "target",
+                "path": str(dest_rel),
+                "reason": f"target file changed since the check report: {dest_rel}",
+            }
+    return None
+
+
 def check_update(target: Path, source_repo: Path) -> dict[str, object]:
-    """Read-only SHA-256 comparison of managed framework files."""
+    """Read-only SHA-256 comparison of managed framework files.
+
+    v1.3 U1: the source is resolved and its managed composition verified
+    BEFORE any diff; the JSON result surfaces ``source_resolved``, the source
+    ``source_fingerprint`` and the target-side ``expected_before`` map that a
+    later ``apply --check-report`` re-verifies.
+    """
     target_res = Path(target).resolve()
     if not (target_res / ATTIC_DIR).is_dir():
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
     try:
-        _, changed_files, added_files, unchanged_count = _plan_managed_diff(target_res, source_repo)
+        pkg = _resolve_source_package(Path(source_repo))
+        _verify_source_composition(pkg)
+        sources = _collect_managed_sources(pkg)
+        plan, changed_files, added_files, unchanged_count = _plan_managed_diff(target_res, pkg)
+    except SourceIdentityError as exc:
+        return {"status": "REFUSED_SOURCE", "reason": str(exc)}
+    except SourceCompositionError as exc:
+        return {"status": "REFUSED_SOURCE_COMPOSITION", "reason": str(exc)}
     except (ValueError, OSError) as exc:
         return {"status": "ERROR", "reason": str(exc)}
 
@@ -179,6 +434,9 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         "changed_files": changed_files,
         "added_files": added_files,
         "unchanged_count": unchanged_count,
+        "source_resolved": str(pkg),
+        "source_fingerprint": _source_fingerprint(sources),
+        "expected_before": _expected_before_map(target_res, plan),
     }
 
 
@@ -204,27 +462,50 @@ def _rollback_applied(
                 dest.unlink()
 
 
-@workspace_lock
 def apply_update(
     target: Path,
     source_repo: Path,
     *,
     write_log: dict[str, object] | None = None,
+    check_report: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    """Snapshot, journal, and atomically update ONLY .attic/scripts/ and .attic/skills/.
+    """Verify the source, then snapshot, journal, and atomically update ONLY
+    .attic/scripts/ and .attic/skills/.
+
+    v1.3 U1: source resolution, the managed-composition floor, and — when a
+    check report is supplied — the expected_before re-verification ALL happen
+    before the workspace lock, before journal creation, and before the first
+    write; every refusal performs ZERO workspace mutations.
 
     ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
     fragment merged into the journal for honest visibility; bare calls keep
-    byte-identical journals.
+    byte-identical journals. ``check_report`` (v1.3 U1, optional keyword): the
+    JSON object of a prior ``check`` run; when present, apply re-verifies its
+    source fingerprint and expected_before hashes and refuses with
+    REFUSED_STALE_CHECK on any drift. When absent, apply executes its own
+    plan and reports ``re_planned: true`` (the meta-project RE-PLANNED
+    pattern — an honest notice, not a silent re-plan).
     """
     target_res = Path(target).resolve()
     if not (target_res / ATTIC_DIR).is_dir():
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
 
     try:
-        plan, changed_files, added_files, _ = _plan_managed_diff(target_res, source_repo)
+        pkg = _resolve_source_package(Path(source_repo))
+        _verify_source_composition(pkg)
+        sources = _collect_managed_sources(pkg)
+        plan, changed_files, added_files, _ = _plan_managed_diff(target_res, pkg)
+    except SourceIdentityError as exc:
+        return {"status": "REFUSED_SOURCE", "reason": str(exc)}
+    except SourceCompositionError as exc:
+        return {"status": "REFUSED_SOURCE_COMPOSITION", "reason": str(exc)}
     except (ValueError, OSError) as exc:
         return {"status": "ERROR", "reason": str(exc)}
+
+    if check_report is not None:
+        stale = _verify_check_report(target_res, plan, check_report, _source_fingerprint(sources))
+        if stale is not None:
+            return stale
 
     if not plan:
         return {
@@ -232,8 +513,34 @@ def apply_update(
             "updated_files": [],
             "added_files": [],
             "journal_path": None,
+            "source_resolved": str(pkg),
+            "re_planned": check_report is None,
         }
 
+    return _apply_update_locked(
+        target_res,
+        plan,
+        changed_files,
+        added_files,
+        write_log=write_log,
+        source_resolved=str(pkg),
+        re_planned=check_report is None,
+    )
+
+
+@workspace_lock
+def _apply_update_locked(
+    target_res: Path,
+    plan: list[tuple[Path, str, bool, str, bytes]],
+    changed_files: list[str],
+    added_files: list[str],
+    *,
+    write_log: dict[str, object] | None,
+    source_resolved: str,
+    re_planned: bool,
+) -> dict[str, object]:
+    """Write phase under the workspace lock (v1.3 U1: reached only after every
+    verification gate passed — snapshots, journal, atomic replace, index)."""
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     snapshot_rel = f"{ATTIC_DIR}/reports/update-snapshots/{stamp}"
     journal_rel = f"{ATTIC_DIR}/reports/update-{stamp}.json"
@@ -299,6 +606,8 @@ def apply_update(
         "updated_files": changed_files,
         "added_files": added_files,
         "journal_path": journal_rel,
+        "source_resolved": source_resolved,
+        "re_planned": re_planned,
     }
 
 
@@ -421,6 +730,15 @@ def main(argv: list[str] | None = None) -> int:
                 "consent for this apply under `Write Policy: deny`; logged in "
                 "the result and the update journal.",
             )
+            p.add_argument(
+                "--check-report",
+                default=None,
+                help="Path to a JSON `check` report (v1.3 U1): apply re-verifies "
+                "its source fingerprint and expected_before hashes before any "
+                "write and refuses with REFUSED_STALE_CHECK (zero mutations) on "
+                "any drift. Without it, apply executes its own plan and reports "
+                "re_planned=true (the meta-project RE-PLANNED pattern).",
+            )
 
     p_rest = sub.add_parser("restore", help="Restore managed framework files from an update journal")
     p_rest.add_argument("--journal", required=True, help="Path to .attic/reports/update-<stamp>.json")
@@ -451,9 +769,28 @@ def main(argv: list[str] | None = None) -> int:
             if not auth["allowed"]:
                 result = dict(auth["refusal"])
             else:
-                write_log = write_log_fragment(auth)
-                result = apply_update(target, Path(args.source), write_log=write_log)
-                result.update(write_log)
+                # v1.3 U1: optional check-report re-verification input (file
+                # errors are operational ERRORs; content gaps refuse inside
+                # apply_update as REFUSED_STALE_CHECK — zero writes).
+                check_report = None
+                report_error = None
+                if args.check_report:
+                    report_path = Path(args.check_report)
+                    if not report_path.is_file():
+                        report_error = f"check report not found: {report_path}"
+                    else:
+                        try:
+                            check_report = json.loads(report_path.read_text(encoding="utf-8"))
+                        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                            report_error = f"invalid check report JSON: {exc}"
+                if report_error:
+                    result = {"status": "ERROR", "reason": report_error}
+                else:
+                    write_log = write_log_fragment(auth)
+                    result = apply_update(
+                        target, Path(args.source), write_log=write_log, check_report=check_report
+                    )
+                    result.update(write_log)
         else:
             result = restore_update(target, Path(args.journal))
     except (ValueError, OSError, UnicodeDecodeError) as exc:

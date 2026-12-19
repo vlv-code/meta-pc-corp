@@ -69,6 +69,16 @@ def _build_temp_source_repo(base: Path) -> Path:
         src / "scripts",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
+    # v1.3 U1: a valid update source is a product package — identity manifest
+    # plus the full managed skills inventory (composition floor). demo-skill
+    # rides as an allowed extra. The upgrade is pre-fix-neutral (identity was
+    # unchecked before U1); post-fix it is REQUIRED for the source to resolve.
+    shutil.copy2(REPO_ROOT / "plugin.json", src / "plugin.json")
+    shutil.copytree(
+        REPO_ROOT / "skills",
+        src / "skills",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     skill_dir = src / "skills" / "demo-skill"
     skill_dir.mkdir(parents=True, exist_ok=True)
     (skill_dir / "SKILL.md").write_text("# Demo Skill\nInitial v1\n", encoding="utf-8")
@@ -1329,6 +1339,272 @@ class TestUpdateAttic(unittest.TestCase):
             (self.target / ".attic" / "scripts" / "_common.py").read_text(encoding="utf-8"),
             common_before_restore,
         )
+
+
+class TestUpdateSourceIdentity(unittest.TestCase):
+    """v1.3 Wave A / U1: update source identity + expected_before re-verification.
+
+    Ports the auditor scenarios from ``check_update_source.py`` (product /
+    checkout root / foreign — mirrored here against the real two-layer
+    checkout) plus the backlog §A1 acceptance cases (old same-name root
+    package, nested ambiguity, stale check report, source swap, disposable
+    copy rollback + post-update surfaces). The meta-project updater pattern
+    at product scale: ONE source resolution shared by check and apply,
+    composition floor pinned pre-journal, apply re-verifies expected_before
+    hashes, every refusal performs ZERO workspace mutations (auditor
+    snapshot discipline: byte content, not mtimes).
+    """
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        # A real workspace initialized from the REAL product package: the
+        # product source is UP_TO_DATE against it by construction.
+        self.ws = self.base / "attic"
+        res = init_workspace(self.ws, harness="codex", source_repo=REPO_ROOT)
+        self.assertEqual(res["status"], "OK", res)
+        self.repo_root = REPO_ROOT.parent  # two-layer checkout root
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # -- helpers ---------------------------------------------------------------
+
+    def _snapshot(self) -> dict[str, object]:
+        """Auditor-style byte snapshot of the workspace (content, not mtimes)."""
+        snap: dict[str, object] = {}
+        for p in sorted(self.ws.rglob("*")):
+            rel = p.relative_to(self.ws).as_posix()
+            snap[rel] = p.read_bytes() if p.is_file() else ("dir",)
+        return snap
+
+    def _run_cli(self, argv: list[str]) -> tuple[int, dict]:
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "scripts" / "update_attic.py"),
+             *argv, "--json"],
+            cwd=str(self.base), env=env, capture_output=True, text=True,
+            encoding="utf-8", timeout=120,
+        )
+        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        return proc.returncode, payload
+
+    def _copy_product_package(self, dest: Path) -> Path:
+        """Disposable copy of the product package (scripts + skills + manifest)."""
+        for sub in ("scripts", "skills"):
+            shutil.copytree(
+                REPO_ROOT / sub, dest / sub,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+        shutil.copy2(REPO_ROOT / "plugin.json", dest / "plugin.json")
+        return dest
+
+    # -- auditor scenario 1: product package source (GREEN even pre-fix) -------
+
+    def test_product_source_up_to_date_zero_mutation(self) -> None:
+        from scripts.update_attic import check_update
+
+        before = self._snapshot()
+        res = check_update(self.ws, REPO_ROOT)
+        self.assertEqual(res["status"], "UP_TO_DATE")
+        self.assertEqual(res["changed_files"], [])
+        self.assertEqual(res["added_files"], [])
+        self.assertEqual(self._snapshot(), before)
+
+    # -- auditor scenario 2: clean-clone root resolves the nested package ------
+
+    def test_checkout_root_resolves_single_nested_product_package(self) -> None:
+        before = self._snapshot()
+        rc, res = self._run_cli(["check", "--source", str(self.repo_root),
+                                 "--target", str(self.ws)])
+        self.assertEqual(rc, 0, res)
+        self.assertEqual(res["status"], "UP_TO_DATE")
+        self.assertEqual(res["added_files"], [])
+        self.assertEqual(res["changed_files"], [])
+        self.assertEqual(Path(str(res["source_resolved"])).resolve(), REPO_ROOT.resolve())
+        self.assertEqual(self._snapshot(), before)
+
+        # check AND apply select the SAME single source; wrapper modules and
+        # skills never enter the workspace.
+        rc_a, res_a = self._run_cli(["apply", "--source", str(self.repo_root),
+                                     "--target", str(self.ws)])
+        self.assertEqual(rc_a, 0, res_a)
+        self.assertEqual(res_a["status"], "UP_TO_DATE")
+        self.assertEqual(Path(str(res_a["source_resolved"])).resolve(), REPO_ROOT.resolve())
+        self.assertEqual(self._snapshot(), before)
+        deployed_scripts = {p.name for p in (self.ws / ".attic" / "scripts").iterdir()}
+        self.assertNotIn("update_meta_project.py", deployed_scripts)
+        deployed_skills = {p.name for p in (self.ws / ".attic" / "skills").iterdir()}
+        self.assertNotIn("init-meta-project", deployed_skills)
+
+    # -- auditor scenario 3: foreign synthetic project -------------------------
+
+    def test_foreign_source_refused_zero_mutation(self) -> None:
+        foreign = self.base / "foreign"
+        (foreign / "scripts").mkdir(parents=True)
+        (foreign / "scripts" / "_common.py").write_text("# unrelated package\n", encoding="utf-8")
+        (foreign / "skills" / "elsewhere").mkdir(parents=True)
+        (foreign / "skills" / "elsewhere" / "SKILL.md").write_text("# unrelated skill\n", encoding="utf-8")
+
+        before = self._snapshot()
+        rc, res = self._run_cli(["check", "--source", str(foreign), "--target", str(self.ws)])
+        self.assertEqual(rc, 1, res)
+        self.assertTrue(str(res.get("status", "")).startswith("REFUSED"))
+        self.assertTrue(str(res.get("reason") or "").strip())
+        self.assertEqual(self._snapshot(), before)
+        self.assertEqual(list(self.ws.glob(".attic/reports/update-*.json")), [])
+
+    # -- acceptance case 3: old root manifest with the SAME name ---------------
+
+    def test_old_samename_root_package_refused_by_composition(self) -> None:
+        old = self.base / "old_root"
+        (old / "scripts").mkdir(parents=True)
+        (old / "scripts" / "_common.py").write_text("# old module\n", encoding="utf-8")
+        (old / "skills" / "init-attic").mkdir(parents=True)
+        (old / "skills" / "init-attic" / "SKILL.md").write_text("# old skill\n", encoding="utf-8")
+        (old / "plugin.json").write_text(
+            json.dumps({"name": "meta-pc-corp", "version": "0.9.0"}), encoding="utf-8"
+        )
+
+        before = self._snapshot()
+        rc, res = self._run_cli(["check", "--source", str(old), "--target", str(self.ws)])
+        self.assertEqual(rc, 1, res)
+        self.assertEqual(res.get("status"), "REFUSED_SOURCE_COMPOSITION")
+        reason = str(res.get("reason") or "")
+        self.assertIn("task_ledger.py", reason)
+        self.assertIn("push-to-hive-attic", reason)
+        self.assertEqual(self._snapshot(), before)
+
+    def test_ambiguous_nested_candidates_refused(self) -> None:
+        amb = self.base / "ambiguous_root"
+        for name in ("meta-pc-corp", "meta-pc-corp-mirror"):
+            pkg = amb / name
+            (pkg / "scripts").mkdir(parents=True)
+            (pkg / "scripts" / "_common.py").write_text("# x\n", encoding="utf-8")
+            (pkg / "plugin.json").write_text(
+                json.dumps({"name": "meta-pc-corp", "version": "1.0.0"}), encoding="utf-8"
+            )
+
+        before = self._snapshot()
+        rc, res = self._run_cli(["check", "--source", str(amb), "--target", str(self.ws)])
+        self.assertEqual(rc, 1, res)
+        self.assertTrue(str(res.get("status", "")).startswith("REFUSED"))
+        self.assertIn("ambigu", str(res.get("reason") or "").lower())
+        self.assertEqual(self._snapshot(), before)
+
+    # -- expected_before re-verification (check -> apply drift) ----------------
+
+    def test_stale_expected_before_apply_refused(self) -> None:
+        rc0, check = self._run_cli(["check", "--source", str(REPO_ROOT), "--target", str(self.ws)])
+        self.assertEqual(rc0, 0, check)
+        report = self.base / "check-report.json"
+        report.write_text(json.dumps(check), encoding="utf-8")
+
+        # Mutate one target file after the check — the drift the plan must catch.
+        target_file = self.ws / ".attic" / "scripts" / "recall.py"
+        target_file.write_text(
+            target_file.read_text(encoding="utf-8") + "\n# post-check drift\n", encoding="utf-8"
+        )
+
+        before = self._snapshot()
+        rc, res = self._run_cli([
+            "apply", "--source", str(REPO_ROOT), "--target", str(self.ws),
+            "--check-report", str(report),
+        ])
+        self.assertEqual(rc, 1, res)
+        self.assertEqual(res.get("status"), "REFUSED_STALE_CHECK")
+        self.assertEqual(res.get("stale_kind"), "target")
+        self.assertIn("recall.py", json.dumps(res))
+        self.assertEqual(self._snapshot(), before)
+
+    def test_source_swap_between_check_and_apply_refused(self) -> None:
+        src_copy = self._copy_product_package(self.base / "src_copy")
+        rc0, check = self._run_cli(["check", "--source", str(src_copy), "--target", str(self.ws)])
+        self.assertEqual(rc0, 0, check)
+        self.assertEqual(check.get("status"), "UP_TO_DATE")
+        report = self.base / "swap-report.json"
+        report.write_text(json.dumps(check), encoding="utf-8")
+
+        # Swap source content after the check (same composition, new bytes).
+        (src_copy / "scripts" / "recall.py").write_text("# swapped source\n", encoding="utf-8")
+
+        before = self._snapshot()
+        rc, res = self._run_cli([
+            "apply", "--source", str(src_copy), "--target", str(self.ws),
+            "--check-report", str(report),
+        ])
+        self.assertEqual(rc, 1, res)
+        self.assertEqual(res.get("status"), "REFUSED_STALE_CHECK")
+        self.assertEqual(res.get("stale_kind"), "source")
+        self.assertEqual(self._snapshot(), before)
+
+    def test_apply_without_check_report_replans_with_notice(self) -> None:
+        src_copy = self._copy_product_package(self.base / "replan_copy")
+        (src_copy / "scripts" / "recall.py").write_text("# replan revision\n", encoding="utf-8")
+
+        rc, res = self._run_cli(["apply", "--source", str(src_copy), "--target", str(self.ws)])
+        self.assertEqual(rc, 0, res)
+        self.assertEqual(res.get("status"), "UPDATED")
+        self.assertTrue(res.get("re_planned"))
+        self.assertIn(".attic/scripts/recall.py", res.get("updated_files", []))
+
+    # -- acceptance: disposable copy apply + surfaces + rollback ---------------
+
+    def test_disposable_copy_apply_surfaces_and_rollback(self) -> None:
+        good = self._copy_product_package(self.base / "good_package")
+        (good / "scripts" / "extra_added_tool.py").write_text("X = 1\n", encoding="utf-8")
+        (good / "scripts" / "recall.py").write_text("# good-package revision\n", encoding="utf-8")
+
+        rc, res = self._run_cli(["check", "--source", str(good), "--target", str(self.ws)])
+        self.assertEqual(rc, 1, res)
+        self.assertEqual(res.get("status"), "UPDATE_AVAILABLE")
+        self.assertIn(".attic/scripts/extra_added_tool.py", res.get("added_files", []))
+        self.assertIn(".attic/scripts/recall.py", res.get("changed_files", []))
+
+        rc, res = self._run_cli(["apply", "--source", str(good), "--target", str(self.ws)])
+        self.assertEqual(rc, 0, res)
+        self.assertEqual(res.get("status"), "UPDATED")
+
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            [sys.executable, "-B", str(self.ws / ".attic" / "scripts" / "inspect_attic.py"),
+             "--target", str(self.ws), "--read-only", "--json"],
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout).get("state"), "HEALTHY_ACTIVE")
+
+        proc = subprocess.run(
+            [sys.executable, "-B", str(self.ws / ".attic" / "scripts" / "recall.py"),
+             "--query", "attic", "--root", str(self.ws), "--json"],
+            capture_output=True, text=True, encoding="utf-8", env=env, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        rc2, res2 = self._run_cli(["check", "--source", str(good), "--target", str(self.ws)])
+        self.assertEqual(rc2, 0, res2)
+        self.assertEqual(res2.get("status"), "UP_TO_DATE")
+
+        # Rollback from the deliberately-good package: added foreign file
+        # removed, changed file reverted, user pages untouched.
+        user_page = self.ws / "knowledge" / "acceptance-note.md"
+        user_page.write_text("# Acceptance\nuser page\n", encoding="utf-8")
+        recall_before = (REPO_ROOT / "scripts" / "recall.py").read_text(encoding="utf-8")
+
+        rc, res = self._run_cli([
+            "restore", "--journal", str(self.ws / str(res["journal_path"])),
+            "--target", str(self.ws),
+        ])
+        self.assertEqual(rc, 0, res)
+        self.assertEqual(res.get("status"), "RESTORED")
+        self.assertFalse((self.ws / ".attic" / "scripts" / "extra_added_tool.py").exists())
+        self.assertEqual(
+            (self.ws / ".attic" / "scripts" / "recall.py").read_text(encoding="utf-8"),
+            recall_before,
+        )
+        self.assertEqual(user_page.read_text(encoding="utf-8"), "# Acceptance\nuser page\n")
 
 
 def _canon_hash(data: bytes) -> str:

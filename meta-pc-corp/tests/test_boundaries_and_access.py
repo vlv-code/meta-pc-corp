@@ -1347,6 +1347,17 @@ class TestWritePolicyGate(unittest.TestCase):
             src / "scripts",
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
+        # v1.3 U1 compatibility (disclosed in the Step 49 report): a valid
+        # update source is a product package — identity manifest + the full
+        # managed-skills inventory (composition floor). The upgrade is
+        # pre-fix-neutral (identity was unchecked before U1) and preserves
+        # this test's purpose: recall.py stays the single changed file.
+        shutil.copytree(
+            REPO_ROOT / "skills",
+            src / "skills",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        shutil.copy2(REPO_ROOT / "plugin.json", src / "plugin.json")
         skill_dir = src / "skills" / "demo-skill"
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text("# Demo Skill\nInitial v1\n", encoding="utf-8")

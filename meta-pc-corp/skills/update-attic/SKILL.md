@@ -24,14 +24,18 @@ description: Safely check, apply, and roll back upstream meta-pc-corp framework 
 
 ## Execution steps
 
-1. Check for available managed updates against the local `meta-pc-corp` source checkout:
+1. Check for available managed updates. `--source` must be a **product package root** — the directory carrying `plugin.json` with `"name": "meta-pc-corp"`:
+   - installed distribution / product checkout: point `--source` at the product root (the `meta-pc-corp/` directory inside a two-layer dev repo);
+   - two-layer dev-repo ROOT is accepted too: the updater resolves the SINGLE nested product package inside and surfaces it as `source_resolved` (multiple nested candidates → ambiguity refusal, never a guess).
+
    ```bash
-   python .attic/scripts/update_attic.py check --source <source-repo-dir> --target . --json
+   python .attic/scripts/update_attic.py check --source <product-root-or-checkout-root> --target . --json
    ```
-2. Review `changed_files` and `added_files`. If `status == "UP_TO_DATE"`, stop.
-3. Apply the journaled update (automatically creates snapshots under `.attic/reports/update-snapshots/` and refreshes `.attic/index.md`). The apply is subject to the deployed Write Policy (`policies/work.md`, §2.2 activation rules): under `deny`, an unauthorized apply refuses BEFORE any mutation — authorize per call with `--confirm-write` or `ATTIC_ALLOW_WRITE=1` (exact value, never implicit); the authorization is logged in the result and report:
+   `check` is read-only on EVERY path (zero workspace mutations). Unverified sources are refused WITH an explanation and zero mutations (no journal, no snapshots, no lock): `REFUSED_SOURCE` (no product identity at root or in a single nested package; ambiguous candidates) or `REFUSED_SOURCE_COMPOSITION` (the package misses part of the pinned managed inventory — older than or foreign to this updater). A same-name manifest alone is never sufficient identity.
+2. Review `changed_files` and `added_files`; note `source_resolved`, `source_fingerprint` and `expected_before`. If `status == "UP_TO_DATE"`, stop.
+3. Apply the journaled update (automatically creates snapshots under `.attic/reports/update-snapshots/` and refreshes `.attic/index.md`). To pin the check→apply window, save the step-1 JSON and pass it back with `--check-report <path>`: apply re-verifies the source fingerprint and the target `expected_before` hashes and refuses with `REFUSED_STALE_CHECK` (zero writes, before any journal) on any version/content swap or target drift. Without it, apply executes its own plan and reports `re_planned: true` (an honest notice — same source resolution and composition floor still enforced). The apply is subject to the deployed Write Policy (`policies/work.md`, §2.2 activation rules): under `deny`, an unauthorized apply refuses BEFORE any mutation — authorize per call with `--confirm-write` or `ATTIC_ALLOW_WRITE=1` (exact value, never implicit); the authorization is logged in the result and report:
    ```bash
-   python .attic/scripts/update_attic.py apply --source <source-repo-dir> --target . --json
+   python .attic/scripts/update_attic.py apply --source <product-root-or-checkout-root> --target . --json [--check-report <saved-check.json>]
    ```
 4. Verify workspace health after updating:
    ```bash
