@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dual-profile privacy checker CLI for meta-pc-corp.
+"""Multi-profile privacy checker CLI for meta-pc-corp (corp-attic / portable-export / hive-push).
 
 Audit modes (Step 15, backlog §5 semantics):
 - ``--path``: explicit file/directory target (walks dirs, skips .git/workspace/.superpowers).
@@ -13,6 +13,15 @@ Audit modes (Step 15, backlog §5 semantics):
 ``--export-verification`` is the FINAL EXPORT GATE posture: PRIVACY-WAIVE
 markers are ignored (waivers are for repo-internal audits only) and REVIEW
 findings are treated as BLOCK (stricter posture for external transmission).
+
+v1.2 §D (s4) — ``hive-push`` is the push-stage second filter: the refusal
+set BLOCKs like corp-attic, business context is ALLOWED, REVIEW tiers never
+block, PRIVACY-WAIVE markers are auto-ignored (external transmission), and
+push-scope path exclusions (``tasks/``, ``tools/drafts/``, ``inbox/``,
+``archive/inbox/``, ``personalization/``) REFUSE the scan VISIBLY
+(``REFUSED_PUSH_SCOPE``, rc=1, paths listed — never content) instead of
+silently skipping. Gate postures are profile-scoped: combining
+``--export-verification`` with ``hive-push`` fails closed (rc=2).
 """
 from __future__ import annotations
 
@@ -36,6 +45,28 @@ except ImportError:
 _BINARY_SNIFF_BYTES = 8192
 _WAIVE_RE = re.compile(r"PRIVACY-WAIVE:\s*([A-Z][A-Z0-9_-]*)")
 _WALK_SKIP_DIRS = frozenset({".git", "workspace", ".superpowers", "__pycache__"})
+
+#: v1.2 §D (s4): push-scope path exclusions — content under these prefixes
+#: NEVER leaves in a hive-push scan (task books, unpromoted drafts, inbox
+#: captures, personalization). Fail-closed bias: presence in the scanned set
+#: REFUSES the push scan visibly (``REFUSED_PUSH_SCOPE``), never a silent
+#: skip. Component-precise matching: ``archive/other.md`` is NOT ``archive/inbox``.
+PUSH_EXCLUDED_PREFIXES = (
+    "tasks",
+    "tools/drafts",
+    "inbox",
+    "archive/inbox",
+    "personalization",
+)
+
+
+def _is_push_excluded(rel: str) -> bool:
+    """Component-precise push-scope prefix match on a relative path."""
+    parts = rel.replace("\\", "/").split("/")
+    return any(
+        parts[: len(prefix.split("/"))] == prefix.split("/")
+        for prefix in PUSH_EXCLUDED_PREFIXES
+    )
 
 
 def _is_binary(data: bytes) -> bool:
@@ -187,7 +218,7 @@ def _read_file_bytes(path: Path) -> tuple[bytes | None, str | None]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check_privacy",
-        description="Dual-profile privacy checker (never echoes matched secrets).",
+        description="Multi-profile privacy checker (never echoes matched secrets).",
     )
     parser.add_argument(
         "--profile",
@@ -217,7 +248,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help=(
             "Final export gate posture: ignore PRIVACY-WAIVE markers and treat "
-            "REVIEW findings as BLOCK (rc=1). Waivers are for repo-internal audits only."
+            "REVIEW findings as BLOCK (rc=1). Waivers are for repo-internal audits "
+            "only. Profile-scoped: refused with --profile hive-push (rc=2) — "
+            "hive-push REVIEW findings never block."
         ),
     )
     parser.add_argument(
@@ -238,6 +271,14 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+
+    if args.export_verification and args.profile == "hive-push":
+        sys.stderr.write(
+            "[PRIVACY-ERROR] --export-verification is the portable-export "
+            "final-gate posture; gate modes are profile-scoped — hive-push "
+            "REVIEW findings never block (spec §4.3). Remove the flag.\n"
+        )
+        return 2
 
     root = Path(args.root).resolve() if args.root else Path.cwd().resolve()
     if not root.exists():
@@ -307,10 +348,47 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"[PRIVACY-ERROR] unsupported path type: {args.path}\n")
             return 2
 
+    # -- v1.2 §D (s4): hive-push push-scope exclusions -----------------------
+    # Fail-closed VISIBLE refusal: drafts/books/personalization in the scanned
+    # set mean pushed-set construction is wrong — the report names the PATHS,
+    # never the content. Waivers are repo-internal: hive-push (external
+    # transmission) auto-ignores them (below).
+    push_exclusions: list[str] | None = None
+    if args.profile == "hive-push":
+        push_exclusions = list(PUSH_EXCLUDED_PREFIXES)
+        excluded = sorted(rel for rel, _data, _err in targets if _is_push_excluded(rel))
+        if excluded:
+            refusal: dict[str, Any] = {
+                "status": "REFUSED_PUSH_SCOPE",
+                "profile": args.profile,
+                "scanned_files": 0,
+                "findings": [],
+                "skipped": [],
+                "excluded_paths": excluded,
+                "push_exclusions": push_exclusions,
+                "counts": {"BLOCK": 0, "REVIEW": 0},
+                "audit_mode": audit_mode,
+                "export_verification": bool(args.export_verification),
+                "include_untracked": bool(args.include_untracked),
+                "rc": 1,
+            }
+            if args.json:
+                print(json.dumps(refusal, indent=2, ensure_ascii=False))
+            else:
+                print(
+                    f"[PRIVACY_REFUSED_PUSH_SCOPE] {len(excluded)} push-scope "
+                    "path(s) in the scanned set — task books, drafts, inbox "
+                    "captures and personalization content NEVER leaves in a "
+                    "push:"
+                )
+                for rel in excluded:
+                    print(f"[PRIVACY_INFO] Excluded: {rel}")
+            return 1
+
     report = _scan_targets(
         targets,
         profile=args.profile,
-        ignore_waivers=bool(args.export_verification),
+        ignore_waivers=bool(args.export_verification) or args.profile == "hive-push",
         escalate_review=bool(args.export_verification),
     )
     findings = report["findings"]
@@ -320,24 +398,22 @@ def main(argv: list[str] | None = None) -> int:
     rc = 1 if blocks else 0
 
     if args.json:
-        print(
-            json.dumps(
-                {
-                    "status": status,
-                    "profile": args.profile,
-                    "scanned_files": report["scanned_files"],
-                    "findings": findings,
-                    "skipped": report["skipped"],
-                    "counts": {"BLOCK": blocks, "REVIEW": reviews},
-                    "audit_mode": audit_mode,
-                    "export_verification": bool(args.export_verification),
-                    "include_untracked": bool(args.include_untracked),
-                    "rc": rc,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+        json_payload: dict[str, Any] = {
+            "status": status,
+            "profile": args.profile,
+            "scanned_files": report["scanned_files"],
+            "findings": findings,
+            "skipped": report["skipped"],
+            "counts": {"BLOCK": blocks, "REVIEW": reviews},
+            "audit_mode": audit_mode,
+            "export_verification": bool(args.export_verification),
+            "include_untracked": bool(args.include_untracked),
+            "rc": rc,
+        }
+        if push_exclusions is not None:
+            # Self-describing exclusion declaration in every hive-push report.
+            json_payload["push_exclusions"] = push_exclusions
+        print(json.dumps(json_payload, indent=2, ensure_ascii=False))
         return rc
 
     for entry in report["skipped"]:

@@ -6,6 +6,7 @@ unknown_model_policy: deny
 allowed_endpoints: ["http://127.0.0.1:*", "http://localhost:*"]
 git_remote_policy: forbid
 allowed_git_remotes: []
+push_policy: disabled
 ---
 # Access & Model Policy
 
@@ -23,6 +24,12 @@ python scripts/init_attic.py --target <attic-dir> --access-profile corp-managed
 - **`corp-strict`** (default): explicit harness allowlist, local-model allowlist, `unknown_model_policy: deny`, loopback-only `allowed_endpoints`, `git_remote_policy: forbid`. Intended for air-gapped or local-only attics.
 - **`corp-managed`**: the same deny-by-default core, with `git_remote_policy: allowlist` and a centrally-managed `allowed_git_remotes` structure. It starts empty (deny all remotes); operators add approved corporate URLs from central configuration instead of weakening the core. It is never weaker than `corp-strict` in any dimension.
 - Unknown profile names fail closed: `init-attic` refuses with an error and deploys nothing.
+
+## Push Governance (`push_policy`)
+
+Push is **OPTIONAL** and ships **disabled by default** (v1.2 §D / s4): `push_policy: disabled` means nothing is pushed from this attic without an explicit operator instruction. Enabling push is a deliberate Red-Zone policy edit — set the frontmatter value to `enabled` by hand (`init-attic` never overwrites this file, so the edit survives re-initialization). `git_remote_policy` remains the second gate, unchanged: `forbid` blocks remotes outright; `allowlist` admits only centrally-approved URLs. Check the gate verdict any time with `python .attic/scripts/check_access.py --push-gate --json` (allowed only when `push_policy: enabled` AND `git_remote_policy` is not `forbid`).
+
+When push is enabled, the pre-push gates are engine primitives: tracked-mode privacy sweep CLEAN, the full test battery, and the `hive-push` second filter over the whole pushed set (`check_privacy.py --profile hive-push` — secrets and private-tier PII BLOCK; business context is allowed; `tasks/`, `tools/drafts/`, `inbox/`, `archive/inbox/`, `personalization/` content is push-scope excluded and REFUSES the scan visibly — it never leaves). The `push-to-hive-attic` skill (v1.2 §D — the skill directory lands in s6) orchestrates these primitives per push. The framework repo itself may be pushed **through** these gates («можно спокойно пушить» — gates, not around them).
 
 ### Endpoint semantics
 

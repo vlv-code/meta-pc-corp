@@ -21,6 +21,10 @@ except ImportError:
 
 VALID_UNKNOWN_MODEL_POLICIES = frozenset({"warn", "deny"})
 VALID_GIT_REMOTE_POLICIES = frozenset({"forbid", "allowlist"})
+# v1.2 §D (s4): push is OPTIONAL in initialized attic workspaces — "disabled"
+# is the shipped fail-closed default; "enabled" is an explicit operator
+# instruction (a manual Red-Zone policy edit), never implicit.
+VALID_PUSH_POLICIES = frozenset({"disabled", "enabled"})
 
 # --- Fail-closed named access profiles (review backlog §2, P0-2) ---------------
 #
@@ -55,6 +59,8 @@ ACCESS_PROFILES: dict[str, dict[str, object]] = {
         "allowed_endpoints": list(_LOOPBACK_ENDPOINTS),
         "git_remote_policy": "forbid",
         "allowed_git_remotes": [],
+        # v1.2 §D (s4): push OPTIONAL — disabled by default in both profiles.
+        "push_policy": "disabled",
     },
     "corp-managed": {
         "allowed_harnesses": list(_PROFILE_HARNESSES),
@@ -68,6 +74,7 @@ ACCESS_PROFILES: dict[str, dict[str, object]] = {
         # central configuration instead of weakening the core.
         "git_remote_policy": "allowlist",
         "allowed_git_remotes": [],
+        "push_policy": "disabled",
     },
 }
 
@@ -167,6 +174,9 @@ class AccessPolicy:
     git_remote_policy: str
     allowed_git_remotes: list[str]
     allowed_endpoints: list[str] = dataclasses.field(default_factory=list)
+    #: v1.2 §D (s4): "disabled" (shipped default, fail-closed) | "enabled"
+    #: (explicit operator instruction — a manual frontmatter edit).
+    push_policy: str = "disabled"
     parse_error: str | None = None
 
 
@@ -247,8 +257,22 @@ def parse_access_policy(path: Path) -> AccessPolicy:
     else:
         endpoints_val, err = _validate_str_list(raw_endpoints, "allowed_endpoints")
         if err or endpoints_val is None:
-            return _fail_policy(err or "invalid allowed_endpoints")
+            return _fail_policy(f"invalid allowed_endpoints: {err}")
         endpoints = endpoints_val
+
+    # Optional field (backward compatible, s4): absent -> "disabled", the
+    # fail-closed default (push is OPTIONAL in initialized attic workspaces;
+    # pre-s4 attics stay valid and keep push off).
+    raw_push = meta.get("push_policy")
+    if raw_push is None:
+        push_policy = "disabled"
+    else:
+        if not isinstance(raw_push, str):
+            return _fail_policy("field 'push_policy' must be 'disabled' or 'enabled'")
+        pp = raw_push.strip().lower()
+        if pp not in VALID_PUSH_POLICIES:
+            return _fail_policy(f"invalid push_policy: {raw_push!r}")
+        push_policy = pp
 
     return AccessPolicy(
         allowed_harnesses=harnesses,
@@ -257,6 +281,7 @@ def parse_access_policy(path: Path) -> AccessPolicy:
         git_remote_policy=grp,
         allowed_git_remotes=remotes,
         allowed_endpoints=endpoints,
+        push_policy=push_policy,
         parse_error=None,
     )
 
@@ -896,6 +921,41 @@ def check_shell_command(policy: AccessPolicy, command: str) -> dict[str, object]
     return {"decision": "allow", "reason": "shell command allowed"}
 
 
+def push_gate_verdict(policy: AccessPolicy) -> dict[str, object]:
+    """Push-gate primitive (v1.2 §D (s4), deliverable 5): the s6
+    ``push-to-hive-attic`` skill orchestrates the pre-push gates around this
+    engine-side verdict. Push is ALLOWED only when ``push_policy`` is
+    explicitly enabled (operator instruction) AND ``git_remote_policy`` is
+    not ``forbid`` — the remote guards layer on top, unchanged. Reasons are
+    always enumerated (honest visibility, Step-17 logging posture)."""
+    reasons: list[str] = []
+    if policy.push_policy != "enabled":
+        reasons.append(
+            "push_policy: disabled — push is OPTIONAL; enabling requires an "
+            "explicit operator instruction (manual edit of policies/access.md)"
+        )
+    if policy.git_remote_policy == "forbid":
+        reasons.append(
+            "git_remote_policy: forbid — no git remotes are permitted in this attic"
+        )
+    decision = "allow" if not reasons else "deny"
+    if reasons:
+        reason = "; ".join(reasons)
+    else:
+        reason = (
+            f"push_policy: enabled; git_remote_policy: {policy.git_remote_policy} "
+            f"({len(policy.allowed_git_remotes)} allowed remotes — an empty "
+            "allowlist still admits no remote until an operator adds approved URLs)"
+        )
+    return {
+        "decision": decision,
+        "reason": reason,
+        "push_policy": policy.push_policy,
+        "git_remote_policy": policy.git_remote_policy,
+        "allowed_git_remotes": list(policy.allowed_git_remotes),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check_access",
@@ -911,6 +971,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Provider endpoint URL to check against allowed_endpoints",
     )
     parser.add_argument("--shell", default=None, help="Shell command string to inspect")
+    parser.add_argument(
+        "--push-gate",
+        action="store_true",
+        help="Push-gate primitive (v1.2 §D s4): verdict for the push skill — "
+        "allowed only when push_policy is enabled AND git_remote_policy is not forbid",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -947,7 +1013,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"[ACCESS-ERROR] {policy.parse_error}\n")
         return 2
 
-    if args.shell is not None:
+    if args.push_gate:
+        result = push_gate_verdict(policy)
+    elif args.shell is not None:
         result = check_shell_command(policy, args.shell)
     else:
         result = evaluate_session_access(

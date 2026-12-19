@@ -1915,5 +1915,178 @@ class TestTuneApplyControls(unittest.TestCase):
         self.assertEqual(manifest.get("failed_path"), ".gitignore")
 
 
+class TestPushPolicyGate(unittest.TestCase):
+    """v1.2 §D (s4, packet h-d6812b999686): ``policies/access.md``
+    ``push_policy`` + the push-gate primitive (deliverable 5 — the s6 skill
+    orchestrates, s4 delivers the engine-side check). ``push_policy:
+    disabled`` is the shipped default (annotation +: push is OPTIONAL in
+    initialized attic workspaces); enabling it is an explicit operator
+    instruction (a manual Red-Zone policy edit); ``git_remote_policy`` hook
+    guards are UNCHANGED and layer on top of the push gate."""
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="pushgate-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.root = Path(tmp) / "attic"
+        res = init_workspace(self.root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+
+    def _policy_path(self) -> Path:
+        return self.root / "policies" / "access.md"
+
+    def _rewrite_frontmatter_field(self, field: str, value: str) -> None:
+        text = self._policy_path().read_text(encoding="utf-8").replace("\r\n", "\n")
+        out = [
+            f"{field}: {value}" if line.startswith(field + ":") else line
+            for line in text.split("\n")
+        ]
+        self._policy_path().write_text("\n".join(out), encoding="utf-8")
+
+    def _run_check_access(self, argv: list[str]) -> tuple[int, dict]:
+        from scripts.check_access import main
+
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = main(argv)
+        except SystemExit as exc:  # argparse-level failures surface as codes
+            rc = exc.code if isinstance(exc.code, int) else 2
+        payload = json.loads(out.getvalue()) if out.getvalue().strip() else {}
+        return rc, payload
+
+    def test_fresh_attic_ships_push_disabled_and_no_remote(self):
+        # Deliverable 4 pin: no-remote-by-default — init never creates a git
+        # repo or remote (characterization pin, guard-green by design).
+        from scripts.check_access import parse_access_policy
+
+        policy = parse_access_policy(self._policy_path())
+        self.assertIsNone(policy.parse_error)
+        self.assertEqual(policy.push_policy, "disabled")
+        self.assertEqual(policy.git_remote_policy, "forbid")
+        self.assertFalse((self.root / ".git").exists(), "init must never configure a remote")
+        self.assertIn(
+            "push_policy: disabled",
+            self._policy_path().read_text(encoding="utf-8"),
+        )
+
+    def test_both_profiles_carry_push_disabled(self):
+        from scripts.check_access import get_access_profile
+
+        for name in ("corp-strict", "corp-managed"):
+            with self.subTest(profile=name):
+                self.assertEqual(get_access_profile(name)["push_policy"], "disabled")
+
+    def test_push_gate_cli_matrix(self):
+        def run_push_gate() -> tuple[int, dict]:
+            return self._run_check_access(
+                ["--root", str(self.root), "--push-gate", "--json"]
+            )
+
+        # disabled + forbid -> deny; the reason names the explicit path.
+        rc, payload = run_push_gate()
+        self.assertEqual(rc, 1)
+        self.assertEqual(payload["decision"], "deny")
+        self.assertIn("push_policy", payload["reason"])
+        self.assertEqual(payload["push_policy"], "disabled")
+        self.assertEqual(payload["git_remote_policy"], "forbid")
+
+        # enabled + forbid -> still deny (git_remote_policy layers on top).
+        self._rewrite_frontmatter_field("push_policy", "enabled")
+        rc, payload = run_push_gate()
+        self.assertEqual(rc, 1)
+        self.assertIn("git_remote_policy", payload["reason"])
+
+        # enabled + allowlist -> allow (remote governance moves to the list).
+        text = self._policy_path().read_text(encoding="utf-8").replace("\r\n", "\n")
+        text = text.replace("git_remote_policy: forbid", "git_remote_policy: allowlist")
+        remote = "git" + "@hive.example." + "internal:team/hive-attic.git"
+        text = text.replace("allowed_git_remotes: []", f'allowed_git_remotes: ["{remote}"]')
+        self._policy_path().write_text(text, encoding="utf-8")
+        rc, payload = run_push_gate()
+        self.assertEqual(rc, 0, payload)
+        self.assertEqual(payload["decision"], "allow")
+        self.assertEqual(payload["push_policy"], "enabled")
+        self.assertEqual(payload["allowed_git_remotes"], [remote])
+
+        # invalid push_policy -> parse fails closed (rc=2 deny).
+        self._rewrite_frontmatter_field("push_policy", "maybe")
+        rc, payload = run_push_gate()
+        self.assertEqual(rc, 2)
+        self.assertEqual(payload["decision"], "deny")
+        self.assertIn("push_policy", payload["parse_error"])
+
+    def test_legacy_policy_without_push_policy_defaults_disabled(self):
+        # Backward compatibility: pre-s4 attics stay valid; absent push_policy
+        # resolves to the fail-closed default (disabled).
+        from scripts.check_access import main, parse_access_policy
+
+        legacy = self.root / "policies" / "access.md"
+        legacy.write_text(
+            "---\n"
+            'allowed_harnesses: ["zcode"]\n'
+            'allowed_models: ["local/*"]\n'
+            "unknown_model_policy: deny\n"
+            "git_remote_policy: forbid\n"
+            "allowed_git_remotes: []\n"
+            "---\n"
+            "# Legacy access page (pre-s4)\n",
+            encoding="utf-8",
+        )
+        policy = parse_access_policy(legacy)
+        self.assertIsNone(policy.parse_error)
+        self.assertEqual(policy.push_policy, "disabled")
+        rc, payload = self._run_check_access(
+            ["--policy", str(legacy), "--push-gate", "--json"]
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(payload["decision"], "deny")
+
+
+class TestHivePushExportInterplay(unittest.TestCase):
+    """Export/push interplay (packet deliverable 7 surface): export REDACTS
+    for external bundles; hive-push is a REFUSING filter over the pushed set.
+    A redacted artifact passes the push filter; raw business content passes
+    the push filter while portable-export blocks it (posture contrast)."""
+
+    def _run_privacy(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "check_privacy.py"), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_redacted_export_artifact_passes_hive_push_filter(self):
+        from scripts._privacy import redact
+
+        biz = (
+            "DC dc01." + "corp." + "local at 10." + "20.30.40 share "
+            + "\\\\" + "filesrv01\\it\\scripts\n"
+        )
+        redacted, findings = redact(biz, profile="portable-export")
+        self.assertTrue(findings, "export redacts business context")
+        # Split-concatenation discipline: even assertion literals never form
+        # contiguous matchable infra forms (the product gate scans this file).
+        self.assertNotIn("10.20.30." + "40", redacted)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "bundle_page.md"
+            p.write_text(redacted, encoding="utf-8")
+            proc = self._run_privacy("--profile", "hive-push", "--path", str(p), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["status"], "CLEAN")
+
+    def test_raw_business_file_clean_under_push_blocks_under_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "infra.md"
+            p.write_text("DC dc01." + "corp." + "local at 10." + "20.30.40\n", encoding="utf-8")
+            push = self._run_privacy("--profile", "hive-push", "--path", str(p), "--json")
+            self.assertEqual(push.returncode, 0, push.stdout + push.stderr)
+            self.assertEqual(json.loads(push.stdout)["status"], "CLEAN")
+            export = self._run_privacy("--profile", "portable-export", "--path", str(p), "--json")
+            self.assertEqual(export.returncode, 1)
+            self.assertEqual(json.loads(export.stdout)["status"], "BLOCK")
+
+
 if __name__ == "__main__":
     unittest.main()

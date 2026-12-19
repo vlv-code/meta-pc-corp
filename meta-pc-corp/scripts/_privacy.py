@@ -1,4 +1,4 @@
-"""Dual-profile (corp-attic / portable-export) privacy detection and redaction.
+"""Triple-profile (corp-attic / portable-export / hive-push) privacy detection and redaction.
 
 v1.2 §A (s1) extension — the two-tier personal-data ethics (operator
 annotation 1, binding): BUSINESS context (roles, departments, office
@@ -11,6 +11,16 @@ used by ``redact`` / ``sanitize_or_refuse``; ``SECRET_CATEGORIES`` keeps its
 exact identity (secrets) — PRIVATE_PII joins the refusal set without
 becoming a "secret" category. Curated patterns detect FORMS, not biography;
 the human filter remains mandatory (see ``templates/policies/privacy.md``).
+
+v1.2 §D (s4) extension — the ``hive-push`` THIRD profile is the push-stage
+second filter: the refusal set (secrets + PRIVATE_PII) BLOCKs exactly like
+corp-attic; business context (internal IPs/DNS/HOSTNAME/UNC, domain accounts,
+emails) is ALLOWED — it is the point of the hive push («внутрянка» base);
+REVIEW tiers stay non-blocking (reported, never blocking). This profile
+REFUSES — it never redacts (redaction is export-only). Push-scope PATH
+exclusions (``tasks/``, ``tools/drafts/``, ``inbox/``, ``archive/inbox/``,
+``personalization/``) live in the CLI layer (``check_privacy.py``) — the
+engine stays profile-only, no parallel scanner.
 """
 from __future__ import annotations
 
@@ -18,7 +28,7 @@ import dataclasses
 import hashlib
 import re
 
-PROFILES = ("corp-attic", "portable-export")
+PROFILES = ("corp-attic", "portable-export", "hive-push")
 SECRET_CATEGORIES = frozenset({"PRIVATE_KEY", "CREDENTIAL"})
 # Refusal set (write-refusing categories): secrets + private-tier PII.
 REFUSE_CATEGORIES = SECRET_CATEGORIES | frozenset({"PRIVATE_PII"})
@@ -58,6 +68,25 @@ _PROFILE_POLICY: dict[str, dict[str, tuple[str, str] | None]] = {
         "LOCAL_TEMP_PATH": ("BLOCK", "REDACT-TO-PLACEHOLDER"),
         "EMAIL": ("REVIEW", "REDACT-TO-PLACEHOLDER"),
         "SESSION_ID": ("REVIEW", "REDACT-TO-PLACEHOLDER"),
+    },
+    # v1.2 §D (s4): push-stage second filter — the refusal set BLOCKs like
+    # corp-attic; business context is ALLOWED (the «внутрянка» base is the
+    # point of the hive push); REVIEW tiers never block a push (item 1
+    # posture preserved). Detection posture mirrors corp-attic (business
+    # categories are not flagged at all in the internal profile either).
+    "hive-push": {
+        "PRIVATE_KEY": ("BLOCK", "REFUSE-WRITE"),
+        "CREDENTIAL": ("BLOCK", "REFUSE-WRITE"),
+        "PRIVATE_PII": ("BLOCK", "REFUSE-WRITE"),
+        "INTERNAL_IP": None,
+        "INTERNAL_DNS": None,
+        "HOSTNAME": None,
+        "UNC_PATH": None,
+        "LOCAL_USER_PATH": None,
+        "LOCAL_TEMP_PATH": None,
+        "DOMAIN_ACCOUNT": ("REVIEW", "REVIEW-HUMAN"),
+        "EMAIL": ("REVIEW", "REVIEW-HUMAN"),
+        "SESSION_ID": ("REVIEW", "REVIEW-HUMAN"),
     },
 }
 

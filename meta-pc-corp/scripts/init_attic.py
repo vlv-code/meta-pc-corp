@@ -195,6 +195,7 @@ def _render_access_policy(template_text: str, profile_name: str) -> str:
         f"allowed_endpoints: {_inline_list(profile['allowed_endpoints'])}",
         f"git_remote_policy: {profile['git_remote_policy']}",
         f"allowed_git_remotes: {_inline_list(profile['allowed_git_remotes'])}",
+        f"push_policy: {profile['push_policy']}",
         "---",
     ]
     return "\n".join(header) + "\n" + body

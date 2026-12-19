@@ -890,5 +890,282 @@ class TestPrivatePIITwoTier(unittest.TestCase):
         self.assertIn("PRIVATE_PII", deployed)
 
 
+class TestHivePushProfile(unittest.TestCase):
+    """v1.2 §D (s4, packet h-d6812b999686): the ``hive-push`` THIRD profile —
+    the push-stage second filter inside the EXISTING engine (no parallel
+    scanner). Posture (spec §4.3 + annotation 1): the refusal set (secrets +
+    PRIVATE_PII) BLOCKs exactly like corp-attic; business context is ALLOWED
+    (it is the point of the hive push — «внутрянка» base); REVIEW tiers stay
+    non-blocking (reported, never blocking)."""
+
+    def test_hive_push_joins_the_profile_tuple(self):
+        from scripts._privacy import PROFILES
+
+        self.assertEqual(PROFILES, ("corp-attic", "portable-export", "hive-push"))
+
+    def test_private_tier_blocks_in_hive_push(self):
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        for label, text in (
+            ("street-address", TestPrivatePIITwoTier.addr_street_form()),
+            ("private-mobile", TestPrivatePIITwoTier.phone_prefixed()),
+        ):
+            with self.subTest(label=label):
+                findings = classify(text, profile="hive-push")
+                self.assertTrue(
+                    any(
+                        f.category == "PRIVATE_PII"
+                        and f.severity == "BLOCK"
+                        and f.action == "REFUSE-WRITE"
+                        for f in findings
+                    ),
+                )
+                with self.assertRaises(PrivacyRefusal):
+                    sanitize_or_refuse(text, profile="hive-push")
+
+    def test_secret_prefixes_block_in_hive_push(self):
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        ghp = "ghp_" + "secretTokenValue1234567890abcdef1234"
+        for label, text in (
+            ("ghp-prefix", ghp),
+            ("env-secret", TestPrivatePIITwoTier.env_secret_suffix_form()),
+            ("private-key", "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtest\n-----END " + "RSA PRIVATE KEY-----"),
+        ):
+            with self.subTest(label=label):
+                findings = classify(text, profile="hive-push")
+                self.assertTrue(
+                    any(f.severity == "BLOCK" for f in findings),
+                )
+                with self.assertRaises(PrivacyRefusal):
+                    sanitize_or_refuse(text, profile="hive-push")
+
+    def test_business_context_allowed_and_never_redacted(self):
+        from scripts._privacy import classify, sanitize_or_refuse
+
+        biz = (
+            "DC dc01." + "corp." + "local at 10." + "20.30.40 share "
+            + "\\\\" + "filesrv01\\it\\scripts; "
+            + TestPrivatePIITwoTier.business_guard_text()
+        )
+        findings = classify(biz, profile="hive-push")
+        self.assertEqual(findings, [], "business context is the point of the push")
+        out_text, out_findings = sanitize_or_refuse(biz, profile="hive-push")
+        self.assertEqual(out_text, biz, "hive-push REFUSES — it never redacts")
+        self.assertEqual(out_findings, [])
+
+    def test_review_tier_non_blocking_in_hive_push(self):
+        from scripts._privacy import classify, sanitize_or_refuse
+
+        acct = "CORP" + "\\jdoe"
+        email = "jdoe@" + "corp-domain.org"
+        sess = "sess" + "_abc123def"
+        review_text = f"Owner {acct} ({email}) session {sess}"
+        findings = classify(review_text, profile="hive-push")
+        self.assertEqual(
+            {f.category for f in findings},
+            {"DOMAIN_ACCOUNT", "EMAIL", "SESSION_ID"},
+        )
+        self.assertTrue(
+            all(f.severity == "REVIEW" and f.action == "REVIEW-HUMAN" for f in findings),
+            "REVIEW tiers never block a push (item 1 posture preserved)",
+        )
+        out_text, _ = sanitize_or_refuse(review_text, profile="hive-push")
+        self.assertEqual(out_text, review_text)
+
+    def test_posture_matrix_three_profiles(self):
+        from scripts._privacy import classify
+
+        biz = "DC dc01." + "corp." + "local at 10." + "20.30.40 share " + "\\\\" + "filesrv01\\it\\scripts"
+        attic_blocks = [f for f in classify(biz, profile="corp-attic") if f.severity == "BLOCK"]
+        export_blocks = [f for f in classify(biz, profile="portable-export") if f.severity == "BLOCK"]
+        push_blocks = [f for f in classify(biz, profile="hive-push") if f.severity == "BLOCK"]
+        self.assertEqual(attic_blocks, [], "business invisible in the internal posture")
+        self.assertTrue(export_blocks, "business BLOCKs the export redactor")
+        self.assertEqual(push_blocks, [], "business is the point of the hive push")
+
+
+class TestHivePushExclusions(unittest.TestCase):
+    """v1.2 §D (s4): push-scope path exclusions — fail-closed VISIBLE refusal
+    (design choice; rationale in the result packet): a push-stage scan whose
+    target set contains ``tasks/``, ``tools/drafts/``, ``inbox/``,
+    ``archive/inbox/``, ``personalization/`` content REFUSES with an honest
+    report (paths listed, never content) instead of silently skipping. The
+    tracked sweep (the canonical pushed set for gitignored books) never
+    false-positives, so a refusal means pushed-set construction is wrong."""
+
+    def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "check_privacy.py"), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def _excluded_tree(self, root: Path) -> None:
+        marker = "zzqx-exclusion-body-marker"
+        (root / "tasks").mkdir()
+        (root / "tasks" / "agent.md").write_text(f"# book\n{marker}\n", encoding="utf-8")
+        (root / "tools" / "drafts").mkdir(parents=True)
+        (root / "tools" / "drafts" / "x.py").write_text("print('draft')\n", encoding="utf-8")
+        (root / "inbox").mkdir()
+        (root / "inbox" / "a.md").write_text("# inbox note\n", encoding="utf-8")
+        (root / "archive" / "inbox").mkdir(parents=True)
+        (root / "archive" / "inbox" / "b.md").write_text("# old inbox\n", encoding="utf-8")
+        (root / "personalization").mkdir()
+        (root / "personalization" / "p.md").write_text("# prefs\n", encoding="utf-8")
+        (root / "knowledge").mkdir()
+        (root / "knowledge" / "clean.md").write_text("# Clean knowledge page.\n", encoding="utf-8")
+
+    def test_excluded_paths_refuse_push_scan_visibly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._excluded_tree(root)
+            proc = self._run_cli(
+                "--profile", "hive-push", "--root", str(root), "--path", ".", "--json"
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "REFUSED_PUSH_SCOPE")
+            self.assertEqual(payload["profile"], "hive-push")
+            self.assertEqual(payload["scanned_files"], 0, "refused BEFORE scanning")
+            self.assertEqual(payload["findings"], [])
+            self.assertEqual(
+                sorted(payload["excluded_paths"]),
+                sorted(
+                    [
+                        "tasks/agent.md",
+                        "tools/drafts/x.py",
+                        "inbox/a.md",
+                        "archive/inbox/b.md",
+                        "personalization/p.md",
+                    ]
+                ),
+            )
+            self.assertEqual(
+                sorted(payload["push_exclusions"]),
+                sorted(["tasks", "tools/drafts", "inbox", "archive/inbox", "personalization"]),
+            )
+            # Never-echo discipline: paths yes, CONTENT never.
+            self.assertNotIn("zzqx-exclusion-body-marker", proc.stdout + proc.stderr)
+
+    def test_exclusion_prefix_precision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "drafts" / "deep").mkdir(parents=True)
+            (root / "tools" / "drafts" / "deep" / "x.py").write_text("x = 1\n", encoding="utf-8")
+            proc = self._run_cli(
+                "--profile", "hive-push", "--root", str(root), "--path", ".", "--json"
+            )
+            self.assertEqual(proc.returncode, 1)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "REFUSED_PUSH_SCOPE")
+            self.assertEqual(payload["excluded_paths"], ["tools/drafts/deep/x.py"])
+
+    def test_lookalike_dirs_not_excluded_scan_proceeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for rel in (
+                "archive/other.md",
+                "inboxx/a.md",
+                "tasksx/b.md",
+                "tools/scripts/ok.py",
+                "knowledge/clean.md",
+            ):
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("# clean\n", encoding="utf-8")
+            proc = self._run_cli(
+                "--profile", "hive-push", "--root", str(root), "--path", ".", "--json"
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(payload["scanned_files"], 5)
+            self.assertEqual(
+                payload["push_exclusions"],
+                ["tasks", "tools/drafts", "inbox", "archive/inbox", "personalization"],
+                "the exclusion declaration is self-describing in every hive-push report",
+            )
+
+    def test_waivers_never_apply_under_hive_push(self):
+        # External transmission: PRIVACY-WAIVE markers are repo-internal;
+        # the push filter auto-ignores them (corp-attic contrast pinned).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "knowledge").mkdir()
+            phone = TestPrivatePIITwoTier.phone_prefixed()
+            (root / "waived.md").write_text(
+                f"Contact {phone}  # PRIVACY-WAIVE: PRIVATE_PII\n", encoding="utf-8"
+            )
+            proc_attic = self._run_cli("--profile", "corp-attic", "--path", str(root / "waived.md"), "--json")
+            self.assertEqual(proc_attic.returncode, 0, "corp-attic honors the waiver (INFO)")
+            self.assertEqual(json.loads(proc_attic.stdout)["status"], "CLEAN")
+            proc_push = self._run_cli("--profile", "hive-push", "--path", str(root / "waived.md"), "--json")
+            self.assertEqual(proc_push.returncode, 1, "hive-push auto-ignores waivers")
+            payload = json.loads(proc_push.stdout)
+            self.assertEqual(payload["status"], "BLOCK")
+            self.assertTrue(any(f["category"] == "PRIVATE_PII" for f in payload["findings"]))
+
+    def test_export_verification_combination_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "clean.md"
+            p.write_text("# clean\n", encoding="utf-8")
+            proc = self._run_cli("--profile", "hive-push", "--export-verification", "--path", str(p))
+            self.assertEqual(proc.returncode, 2, "gate postures are profile-scoped")
+            self.assertIn("hive-push", proc.stderr)
+
+    def test_business_infra_file_clean_under_hive_push(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "infra.md"
+            p.write_text(
+                "DC dc01." + "corp." + "local at 10." + "20.30.40\n", encoding="utf-8"
+            )
+            proc = self._run_cli("--profile", "hive-push", "--path", str(p), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["status"], "CLEAN")
+
+
+class TestNoHardcodedRemoteURL(unittest.TestCase):
+    """§4.2 intent, future-proofed (packet deliverable 6): NO hardcoded git
+    remote URL anywhere in the product tree (skill, scripts, docs, fixtures).
+    Guard-green by design: the current tree passes — the pin exists to FAIL
+    the moment a remote-URL literal is introduced (s6 promise). Pattern
+    fragments are split so this test source never contains a matchable form."""
+
+    def test_no_remote_url_literals_in_product_tree(self):
+        patterns = (
+            # scp-style SSH remote form (user-at-host colon path); comments
+            # below avoid contiguous matchable forms — this pin scans its own
+            # source like every other file (split-concatenation discipline).
+            re.compile("git" + "@" + r"[\w.\-]+:"),
+            re.compile("ssh" + r"://"),                      # generic ssh transport
+            re.compile("git" + r"\+\w+://"),                 # git-wrapped ssh transport
+            re.compile(r"https?://" + r"[^\s/@:]+:[^\s/@]+@"),  # user-at-host credential URL
+        )
+        skip_parts = {".git", "__pycache__", ".superpowers"}
+        skip_suffixes = {".pyc", ".png", ".ico", ".pdf", ".zip", ".jpg", ".gif"}
+        violations: list[str] = []
+        for path in sorted(REPO_ROOT.rglob("*")):
+            if not path.is_file():
+                continue
+            if skip_parts & set(path.parts):
+                continue
+            if path.suffix.lower() in skip_suffixes:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for pattern in patterns:
+                for m in pattern.finditer(text):
+                    line = text.count("\n", 0, m.start()) + 1
+                    violations.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{line}")
+        self.assertEqual(
+            violations,
+            [],
+            "hardcoded remote URL literals found: " + ", ".join(violations),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
