@@ -30,7 +30,7 @@
 
 ### Deterministic Recall & Concurrency Safety (v1.1)
 - **`scripts/recall.py`** — deterministic prior-art recall across `tools/`, `knowledge/`, `experience/` (stable IDs `SOL-NNN` / `FAIL-NNN` / `OBS-NNN`), and `workflows/`; four fixed sections (`RELEVANT TOOLS`, `RELEVANT KNOWLEDGE`, `KNOWN PITFALLS`, `PREVIOUS SOLUTIONS`); `--budget <chars>` and `--json`; deployed as `.attic/scripts/recall.py`.
-- **`attic_lock()`** — all 13 mutating CLI entry points across the 7 mutator scripts are serialized under a cross-process lockfile (atomic `O_CREAT | O_EXCL`, PID + stale-TTL) for initialized attics; concurrent agents cannot lose read-modify-write updates.
+- **`attic_lock()`** — all mutating CLI entry points of the attic suite are serialized under a cross-process lockfile (atomic `O_CREAT | O_EXCL`, PID + stale-TTL) for initialized attics; concurrent agents cannot lose read-modify-write updates. As of v1.1: 13 entry points across 7 mutator scripts; current (v1.3): **19 entry points across 9 lock-engaged scripts** — `task_ledger.py` and `pref_ledger.py` joined in the v1.2 wave (s3/s5); `compact_memory.py` / `build_index.py` hold the two low-level `attic_lock` critical sections.
 
 ---
 
