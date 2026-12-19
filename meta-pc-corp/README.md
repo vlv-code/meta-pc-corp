@@ -71,7 +71,7 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 
 ---
 
-## 10 Canonical Skills
+## 11 Canonical Skills
 
 | Skill | Responsibility |
 |---|---|
@@ -85,6 +85,7 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 | `record-experience` | Atomically append solutions, failures, or observations via `record_exp.py` (privacy-gated) |
 | `triage-attic` | Epistemic incident triage (`probe` → `record-evidence` → `promote` → `close-probe`) in `experience/tasks.md` |
 | `update-attic` | Safely update `.attic/scripts/` & `.attic/skills/` from upstream `meta-pc-corp` with journal rollback |
+| `push-to-hive-attic` | Orchestrate OPTIONAL pushes to a corporate git / hive attic under explicit per-push operator instruction, with pre-push gates (tracked sweep, battery, hive-push second filter via CLI, push-gate verdict) and honest reports |
 
 ---
 

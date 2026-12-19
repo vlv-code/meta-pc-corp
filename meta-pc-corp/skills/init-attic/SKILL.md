@@ -17,7 +17,7 @@ description: Initialize or non-destructively repair a standalone corporate works
 
 - **Owns:**
   - Read-only workspace survey via `scripts/inspect_attic.py --read-only`.
-  - Non-destructive scaffolding of templates, `.attic/scripts/`, `.attic/skills/`, and `.attic/attic.json` via `scripts/init_attic.py`.
+  - Non-destructive scaffolding of templates, `.attic/scripts/`, `.attic/skills/`, and `.attic/attic.json` via `scripts/init_attic.py` — including the v1.2 workspace sections: `tasks/` (two task books + archive), `personalization/` (seeds + archive), the policy pages `work.md` + `privacy.md`, and the gitignore exclusions.
   - Read-only local OS/tool probing into `knowledge/environment/host-profile.md` (`--probe-host`).
   - Installing harness hook configurations via `hooks/install.py` when requested.
 - **Must NOT do:**
@@ -44,4 +44,4 @@ description: Initialize or non-destructively repair a standalone corporate works
    python hooks/install.py install --harness <harness> --red-policy ask --target <target-dir>
    python hooks/install.py verify --harness <harness> --target <target-dir> --json
    ```
-4. Read the generated `.attic/index.md` and `policies/access.md`, then report created/skipped counts and any `unknown_model_policy` / allowlist notes to the user.
+4. Read the generated `.attic/index.md` and `policies/access.md`, verify the scaffolded v1.2 sections (`tasks/agent.md` + `tasks/user.md` + `tasks/archive/`; `personalization/` seeds + `archive/`; `policies/work.md` + `policies/privacy.md`; gitignore excludes `tasks/` + `personalization/`), and confirm the deployed `AGENTS.md` working loop carries the joint Orient preload (agent task book + Write-Policy state + personalization pages — one deterministic read at every agent entry). Then report created/skipped counts and any `unknown_model_policy` / allowlist notes to the user.

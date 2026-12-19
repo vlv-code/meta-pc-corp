@@ -71,7 +71,7 @@
 
 ---
 
-## 10 канонических навыков
+## 11 канонических навыков
 
 | Навык | Зона ответственности |
 |---|---|
@@ -85,6 +85,7 @@
 | `record-experience` | Атомарная запись решений, неудач и наблюдений через `record_exp.py` с проверкой приватности |
 | `triage-attic` | Доказательная диагностика (`probe` → `record-evidence` → `promote` → `close-probe`) в `experience/tasks.md` |
 | `update-attic` | Безопасное обновление `.attic/scripts/` и `.attic/skills/` из upstream `meta-pc-corp` с журналом отката |
+| `push-to-hive-attic` | Оркестрация ОПЦИОНАЛЬНОГО пуша в корпоративный git / hive чердак по явной инструкции оператора на каждый пуш, с предпуш-гейтами (tracked sweep, battery, hive-push второй фильтр через CLI, push-gate) и честными отчётами |
 
 ---
 

@@ -41,4 +41,9 @@ description: Run evidence-first operational incident triage in experience/tasks.
    python .attic/scripts/triage_incident.py --root . promote --id <DIAG-NNN> --fix "<remediation-plan>" --json
    python .attic/scripts/triage_incident.py --root . close-probe --id <DIAG-NNN> --resolution "<verified-resolution>" --json
    ```
-5. Optionally record durable lessons with `record-experience`.
+5. Cross-reference the promoted fix into the OPERATIONAL task book (light integration — the books NEVER merge; `experience/tasks.md` remains the epistemic PROBE/FIX ledger, `tasks/agent.md` the operational book; spec §3.8):
+   ```bash
+   python .attic/scripts/task_ledger.py add --root . --title "FIX-<DIAG-NNN>: <short remediation reference> (triage)" --json
+   ```
+   Then track it through the agent-book lifecycle (`update --status in-flight` while working, `close --resolution "<verified fix>"` when done). Agent-book writes are pre-sanctioned (mandatory tracking) — no extra authorization needed; the epistemic ledger stays untouched by this step.
+6. Optionally record durable lessons with `record-experience`.

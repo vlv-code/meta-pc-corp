@@ -47,7 +47,7 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 - Regenerate `.attic/index.md` with `.attic/scripts/build_index.py`.
 - Verify boundaries (`check_boundaries.py`) and privacy (`check_privacy.py`) before finishing.
 
-## Attic Skills Registry (10 Skills)
+## Attic Skills Registry (11 Skills)
 
 | Skill | Responsibility Boundary |
 |---|---|
@@ -61,6 +61,7 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 | `record-experience` | Append sanitized entries to `experience/solutions.md`, `failures.md`, or `observations.md`. |
 | `triage-attic` | Run epistemic incident triage (`[PROBE]` -> `[EVIDENCE]` -> `[FIX]` -> `[CLOSED]`). |
 | `update-attic` | Safely update `.attic/scripts/` and `.attic/skills/` from upstream `meta-pc-corp`. |
+| `push-to-hive-attic` | Orchestrate OPTIONAL pushes to a corporate git / hive attic under explicit per-push operator instruction, with pre-push gates (tracked sweep, battery, hive-push second filter via CLI, push-gate verdict) and honest reports. |
 
 ## Base Fallback CLI Commands
 
@@ -74,6 +75,7 @@ Run directly from the workspace root with Python 3.10+ (stdlib only):
 - `python .attic/scripts/check_privacy.py` — Scan for secrets and sensitive identifiers (`corp-attic` / `portable-export`).
 - `python .attic/scripts/record_exp.py` — Append a privacy-checked row to `experience/*.md` and refresh index.
 - `python .attic/scripts/task_ledger.py` — Validating two-book task ledger (`add` / `list` / `update` / `close` / `compact`): agent book mandatory and pre-sanctioned; user book writable ONLY under the explicit `--user-book` flag; compaction archives closed rows beyond the newest 20 into `tasks/archive/` (supports `--root`, `--json`).
+- `python .attic/scripts/pref_ledger.py` — Personalization-page budget ledger (`list` page states, free read; `set` replace-one-page and `compact` oldest-first archival into `personalization/archive/`, both gated): pages writable ONLY under the explicit `--personalization` flag + the Write-Policy gate; budget 120 lines/page · 360 total (supports `--root`, `--json`).
 - `python .attic/scripts/curate_inbox.py` — Inspect or promote items from `inbox/`.
 - `python .attic/scripts/tune_attic.py` — Analyze operational friction (`analyze`) and apply or roll back staged Red-Zone wrapper/policy plans in `.attic/reports/tune-<ts>.json` (`apply --plan <report>`, `restore --plan <report>`).
 - `python .attic/scripts/export_sanitized.py` — Build a deterministic `portable-export` bundle.

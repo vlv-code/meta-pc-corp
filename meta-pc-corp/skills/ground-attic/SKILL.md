@@ -27,7 +27,7 @@ description: Recover verified workspace context after session start, context com
 
 ## Execution steps
 
-1. Read `AGENTS.md` and `.attic/index.md` first (do not scan all directories blindly).
+1. Read `AGENTS.md` and `.attic/index.md` first (do not scan all directories blindly). Then complete the MANDATORY joint preload in one deterministic pass — active agent tasks (`tasks/agent.md`), Write-Policy state (`policies/work.md`), and the personalization pages (`personalization/`): not opt-in recall, mandatory reading at every grounding (spec §5.3/§3.7).
 2. Run read-only workspace and task-ledger diagnostics:
    ```bash
    python .attic/scripts/inspect_attic.py --target . --read-only --json

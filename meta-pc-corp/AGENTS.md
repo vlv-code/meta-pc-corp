@@ -9,7 +9,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 ## North Stars
 
 1. **Zero Runtime Dependencies:** All code in `scripts/`, `hooks/`, and `tests/` runs exclusively on the **Python 3.10+ standard library** across Linux, Windows, and macOS.
-2. **Namespace & Workspace Isolation:** Plugin name is `meta-pc-corp`; all 10 skills use attic-scoped names (`*-attic` / `harvest-artifact` / `export-sanitized` / `record-experience`) with zero overlap against `meta-project`. Hooks silently no-op (`{}` / `rc=0`) outside initialized attic workspaces.
+2. **Namespace & Workspace Isolation:** Plugin name is `meta-pc-corp`; all 11 skills use attic-scoped names (`*-attic` / `harvest-artifact` / `export-sanitized` / `record-experience`) with zero overlap against `meta-project`. Hooks silently no-op (`{}` / `rc=0`) outside initialized attic workspaces.
 3. **Strict Repository Privacy Hygiene:** Every tracked file in this repository MUST pass `python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json` with `status == "CLEAN"` (`rc == 0`). Never commit credentials, private keys, internal IPs, internal DNS names, or local user paths.
 4. **Fail-Closed Gates:** Policy conflicts fail closed to `deny`; `source-recipe` refreshes default to `read_only: false`; `export_sanitized.py` runs a mandatory post-redaction verification pass; `triage_incident.py promote` refuses promotion without recorded `[EVIDENCE]`.
 5. **Honest Security Boundaries:** Document explicitly what shell hooks can and cannot enforce across harnesses (see `hooks/README.md`).
@@ -20,8 +20,8 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 
 | Path | Purpose |
 |---|---|
-| `skills/` | 10 canonical skills (`SKILL.md` with frontmatter, boundaries, execution steps) |
-| `scripts/` | Python 3.10+ stdlib CLI suite (`_common.py` — incl. cross-process `attic_lock()` / `@workspace_lock`, `_privacy.py`, `init_attic.py`, `inspect_attic.py`, `build_index.py`, `check_boundaries.py`, `check_access.py`, `check_privacy.py`, `record_exp.py`, `curate_inbox.py`, `compact_memory.py`, `triage_incident.py`, `tune_attic.py`, `export_sanitized.py`, `update_attic.py`, `recall.py` — deterministic prior-art recall) |
+| `skills/` | 11 canonical skills (`SKILL.md` with frontmatter, boundaries, execution steps) |
+| `scripts/` | Python 3.10+ stdlib CLI suite (`_common.py` — incl. cross-process `attic_lock()` / `@workspace_lock`, `_privacy.py`, `_toolcards.py`, `_workpolicy.py`, `init_attic.py`, `inspect_attic.py`, `build_index.py`, `check_boundaries.py`, `check_access.py`, `check_privacy.py`, `record_exp.py`, `curate_inbox.py`, `compact_memory.py`, `triage_incident.py`, `tune_attic.py`, `export_sanitized.py`, `update_attic.py`, `task_ledger.py`, `pref_ledger.py`, `recall.py` — deterministic prior-art recall) |
 | `templates/` | Canonical workspace templates (`AGENTS.md`, `policies/`, `knowledge/`, `experience/`, `tools/`, `workflows/`, `inbox/`, `reports/*.json`, `gitignore.tmpl`) |
 | `hooks/` | Thin cross-harness hook adapter (`dispatch.py`, `install.py`, `hooks.json`, `README.md`) |
 | `tests/` | Stdlib `unittest` suite (`test_*.py`) and parallel runner (`tests/run_parallel.py`) |
@@ -30,7 +30,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 | `docs/superpowers/plans/` | Implementation plan (`2026-12-17-meta-pc-corp-v1.md`) |
 | `docs/review-backlog.md` | Post-v1 hardening wave backlog (`v1.1` roadmap) |
 
-## Canonical Skills (10)
+## Canonical Skills (11)
 
 | Skill | Owns | Must NOT Do |
 |---|---|---|
@@ -44,6 +44,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 | `record-experience` | Atomic recording to `experience/{solutions,failures,observations}.md` via `record_exp.py` | Bypass `corp-attic` privacy refusal |
 | `triage-attic` | Evidence-first `DIAG-NNN` probes, evidence recording, gated `promote`, `close-probe` | Promote `[FIX]` without recorded evidence |
 | `update-attic` | Safe journaled updates of `.attic/scripts/` & `.attic/skills/` (`check`/`apply`/`restore`) | Overwrite user pages or custom policies |
+| `push-to-hive-attic` | Push orchestration + pre-push gates (tracked sweep, battery, hive-push second filter via CLI surface only, push-gate verdict); remote config ONLY on explicit operator instruction; honest JSON/operator reports | Configure remotes or push without per-push explicit instruction; bypass/weaken gates or gate via raw `classify()`; hardcode remote URLs; push excluded paths (`tasks/`, `tools/drafts/`, `inbox/`, `archive/inbox/`, `personalization/`); flip the `push_policy` switch in `policies/access.md` |
 
 ## Local Verification Commands
 

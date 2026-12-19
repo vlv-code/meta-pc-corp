@@ -20,6 +20,7 @@ EXPECTED_SKILLS = {
     "record-experience",
     "triage-attic",
     "update-attic",
+    "push-to-hive-attic",
 }
 
 META_PROJECT_RESERVED_SKILLS = {
@@ -61,7 +62,7 @@ EXPECTED_TEMPLATES = (
 
 
 class TestIntegrity(unittest.TestCase):
-    def test_all_ten_skills_canonical_and_disjoint_from_meta_project(self):
+    def test_all_eleven_skills_canonical_and_disjoint_from_meta_project(self):
         from scripts._common import parse_frontmatter
 
         skills_dir = REPO_ROOT / "skills"

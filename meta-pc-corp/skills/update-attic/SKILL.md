@@ -29,7 +29,7 @@ description: Safely check, apply, and roll back upstream meta-pc-corp framework 
    python .attic/scripts/update_attic.py check --source <source-repo-dir> --target . --json
    ```
 2. Review `changed_files` and `added_files`. If `status == "UP_TO_DATE"`, stop.
-3. Apply the journaled update (automatically creates snapshots under `.attic/reports/update-snapshots/` and refreshes `.attic/index.md`):
+3. Apply the journaled update (automatically creates snapshots under `.attic/reports/update-snapshots/` and refreshes `.attic/index.md`). The apply is subject to the deployed Write Policy (`policies/work.md`, §2.2 activation rules): under `deny`, an unauthorized apply refuses BEFORE any mutation — authorize per call with `--confirm-write` or `ATTIC_ALLOW_WRITE=1` (exact value, never implicit); the authorization is logged in the result and report:
    ```bash
    python .attic/scripts/update_attic.py apply --source <source-repo-dir> --target . --json
    ```
@@ -41,3 +41,8 @@ description: Safely check, apply, and roll back upstream meta-pc-corp framework 
    ```bash
    python .attic/scripts/update_attic.py restore --journal <journal-path> --target . --json
    ```
+6. Record the update work in the agent task book (mandatory tracking; agent-book writes are pre-sanctioned):
+   ```bash
+   python .attic/scripts/task_ledger.py add --root . --title "framework update: <source-repo> @ <journal stamp>" --json
+   ```
+   then `close` it with the applied/rolled-back resolution (§3 — the framework update records its own work as tasks).
