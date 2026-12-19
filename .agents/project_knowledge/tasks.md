@@ -43,10 +43,10 @@ Before starting work, every agent MUST review the active task list and, if neces
 
 - [x] [meta-pc-corp::zcode::zc-main::agent-quality-guardian @ 2026-12-18 21:04] update-meta-project wave 2 (user-direct, full package decision "1"): wrapper v1.0.1 → v1.0.2 — retired the inert `_report_models.py` inline waiver (user-confirmed; file restored byte-identical to upstream and adopted into the lock), applied the 14-component scope via engine companion closure (6 updates + 3 relay-handoff reference migrations + 1 adopt; report `apply-20261218T135811Z-471d1bf5`), lock 66/69 @ `64686e1`, team-prompt resync (4 files, 0 drift), verification battery all green (10/10 @ 149.42s; product gate CLEAN 76; tracked sweep CLEAN 197/1 waived-INFO; boundary 100% @ 206); manual domain now = 3 protected components; session-reload note issued
 
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] **Assignment 1:** Product v1.1 hardening wave per meta-pc-corp/docs/review-backlog.md - full backlog mapped and routed (P0 s1-s5, P1 s6-s8)
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] **Assignment 1:** Product v1.1 hardening wave per meta-pc-corp/docs/review-backlog.md - full backlog mapped and routed (P0 s1-s5, P1 s6-s8)
   - plan: meta-pc-corp/docs/review-backlog.md
   - mode: route
-  - status: open — 17 of 18 tasks closed
+  - status: closed — 18 of 18 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 14:46] Step 11: product P0-1 recall.py deterministic recall + AGENTS.md working loop (execution tracking for Step 7)
   - goal: Backlog item 1: zero-dependency recall.py --query --budget --json, structured sections, stable IDs, working-loop template update
   - decided: n/a
@@ -139,12 +139,39 @@ Before starting work, every agent MUST review the active task list and, if neces
   - done: grounding survey done; no scenario code written (rename-and-add prohibited by tripwire); PATH/env quirk observed and logged
   - open: dispatcher adjudication pending: Option A operator-sanctioned integrity-e2e replacement vs Option B additive non-Red scenario test (dev-lead recommends B)
   - next: await dispatcher adjudication of escalation packet; on ruling, implement the 10-step scenario immediately (design ready)
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 23:42] Step 28: C12 commit hop - Step 18 wave (product module + backlog note + team-state + AGENTS.md count-sync), operator word 2026-12-18; Assignment 1 closeout after verdict
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-18 23:42] Step 28: C12 commit hop - Step 18 wave (product module + backlog note + team-state + AGENTS.md count-sync), operator word 2026-12-18; Assignment 1 closeout after verdict
   - goal: Commit the verified Step 18 wave: product commit (test_acceptance_e2e.py staged explicitly + backlog s8 note), team-state commit (knowledge/profiles), AGENTS.md module-count doc-parity (L20/L98 10->11); final gates; worktree clean; no push
   - decided: operator word «C12 сейчас» (2026-12-18, via dispatcher intake); AGENTS.md two-spot count sync inside the authorized surface (L20 skills-count stays untouched); Steps 6/10 disposition = leave open (init-agent rows, not mine to close - noted environment-blocked/deferred in closeout)
   - done: n/a
   - open: C12 packet h-dd558f47aa84 routed to steward (dry-run verified, stored)
   - next: route C12 packet to steward; on verdict: cross-check, close Step 28, then assignment-close 1 + closeout report (Steps 6/10 noted environment-blocked/deferred per operator)
+
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-19 03:15] **Assignment 2:** Product v1.2 attic wave per meta-pc-corp/docs/review-backlog-v1.2.md (created in Step 29) - zero-secrets/PII principles, read-only-by-default policy, task system with archive, push-to-hive-attic (optional), personalization, skill integration (brainstorming-approved design 2026-12-19)
+  - plan: n/a
+  - mode: route
+  - status: open — 3 of 5 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-19 03:15] Step 29: author review-backlog-v1.2.md + design spec from the approved brainstorming design (docs-only step, no code)
+  - goal: Materialize the operator-approved v1.2 design (sections A-E + skill integration + push semantics with final annotations) into meta-pc-corp/docs/review-backlog-v1.2.md and docs/superpowers/specs/2026-12-19-attic-v12-design.md; format follows review-backlog.md v1.1 conventions; no code, no commits (rides C13)
+  - decided: design approved by operator (2026-12-19, «ок, ехай» + 5 binding annotations: PII two-tier, push scope, meta-project-style archiving, personalization budget, mandatory grounding); full design transcribed in packet h-38702143a718
+  - done: n/a
+  - open: docs release packet h-38702143a718 delivered to dev-lead (start_now)
+  - next: await dev-lead result; then present spec/backlog paths to operator (review gate), then route items s1-s6 (intake-dispatcher)
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-19 03:18] Step 30: dev-lead execution of dispatcher Step 29 (packet h-38702143a718): author review-backlog-v1.2.md + attic-v1.2 design spec (docs-only)
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-19 03:50] Step 31: route v1.2 item s1 (spec §1 — zero-secrets North Star, PRIVATE_PII two-tier, secret extension, policies/privacy.md) full cycle dev->guardian->steward
+  - goal: s1 lands per spec §1 + backlog item 1 acceptance criteria: TDD RED-first, battery stays 11 modules, product gate CLEAN; commit rides C13 on operator word
+  - decided: v1.2 spec + backlog approved at operator review gate (2026-12-19, «Одобряю — запускать s1»); s6 Red-Zone sanction (EXPECTED_SKILLS 10→11) DEFERRED to s6 execution time; wave docs ride C13 together with the s1 surface
+  - done: dev-lead s1 GREEN (Step 32 [x], result h-8428448e2e20): battery 11/11 @158.99s, product gate CLEAN 81, tracked sweep CLEAN 202, 0 deviations, subagents 0; disclosed cycle-2 FP regression (.env-style pattern false-positive on identifier-shaped ACL slug at hooks/install.py:32 -> pattern-level slug exclusion + regression test written RED-first); dispatcher cross-check PASS on all discriminators (surface match incl. weak_spots +1 bullet, red-pin test_integrity.py 0-byte diff, skills/wrapper untouched, anonymization grep 0, North Star #6/#7 content, both gates independently re-run CLEAN)
+  - open: s1 release packet h-3dd0c1a8dd3e delivered to dev-lead (start_now); role chat hard-stalled in needs_attention mid-execution ~20:55Z (queued nudge unconsumed; resolved by operator window interaction ~05:00Z, session running again); [orchestration] observation recorded - see observations.md 2026-12-19; guardian strict_independent verification packet h-8d90d3da4502 delivered (start_now), 9 tasks incl. RED-evidence authenticity + FP-guard teeth probes + blast radius + deploy-path claim
+  - done (guardian): strict_independent verdict h-90160a13dfb8 PASS-with-findings, INFO x2 only, no rework - all 9 tasks green on independent evidence (battery 11/11 re-run; gates exact match 81/202; tests +254/-0 additions-only; cycle-2 regression test exists AND bites; 5 FP guards clean both profiles; private forms refused both profiles; blast radius 2 switch sites; init whole-tree walk deploy claim TRUE; red-pin 0 bytes; surface == claimed, nothing beyond)
+  - decided (C13): operator commit word «C13 сейчас» (2026-12-19, dispatcher intake): commit the verified s1 wave per split C13a product / C13b wave docs / C13c team-state; no push; privacy.md creation operator-sanctioned (spec §1.4 + review gate)
+  - next: C13 execution packet h-506add2688df with steward (start_now); close Step 31 (+ Step 33) after steward verdict; then route s2 (read-only-by-default, spec §2) to dev-lead (intake-dispatcher)
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-19 12:16] Step 32: dev-lead execution of dispatcher Step 31 (packet h-3dd0c1a8dd3e): v1.2 s1 - zero-secrets North Star + PRIVATE_PII two-tier ethics + secret extension + policies/privacy.md
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-19 12:40] Step 33: C13 commit hop - s1 wave (product s1 surface + v1.2 wave docs + team-state split), operator word 2026-12-19; Step 31 closes after steward verdict
+  - goal: verified s1 surface committed per split (product / wave docs / team-state), gates re-run after commits, worktree ends clean apart from engine artifacts
+  - decided: operator commit word «C13 сейчас» (2026-12-19, dispatcher intake AskUserQuestion): commit the verified s1 wave per split (product s1 incl. Red-Zone privacy.md / wave docs / team-state); no push; tracked-sweep expectation corrected to 205 (202 + 3 newly tracked) in the packet
+  - done: n/a
+  - open: C13 execution packet h-506add2688df delivered to steward (start_now); background watch on dispatcher inbox
+  - next: await steward verdict; cross-check plan-as-executed + final gates (tracked CLEAN 205, product CLEAN 81); close Step 33 and Step 31; then route s2 release to dev-lead
 
 ---
 
