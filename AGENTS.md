@@ -17,7 +17,7 @@
 
 ## 2. Repository Meta-Map
 - Wrapper layer (repo root, engine-managed meta-project 1.0.2 — lock `.agents/framework-lock.json`, gitignored): `scripts/` (19 runtime tools), `hooks/` (dispatcher + installer), `skills/` (12 framework skills), `templates/` (15 canonical templates), `.agents/` (registry, knowledge slices, shell skills, reports, framework lock)
-- Subject layer (`meta-pc-corp/`, self-contained product repository): `AGENTS.md` (product manual), `scripts/` (attic CLI suite), `hooks/` (attic harness adapter), `skills/` (10 attic skills), `templates/` (deployed-workspace book), `tests/` (12 unittest modules), `docs/` (spec, plan, v1.1 backlog), distribution manifests (`plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/`)
+- Subject layer (`meta-pc-corp/`, self-contained product repository): `AGENTS.md` (product manual), `scripts/` (attic CLI suite), `hooks/` (attic harness adapter), `skills/` (11 attic skills), `templates/` (deployed-workspace book), `tests/` (12 unittest modules), `docs/` (spec, plan, v1.1 backlog), distribution manifests (`plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/`)
 - Entry Points: wrapper — `python scripts/inspect_meta_project.py --harness auto --read-only --json`; product — `cd meta-pc-corp && python tests/run_parallel.py`
 - Distribution: root `.claude-plugin/marketplace.json` + `.cursor-plugin/marketplace.json` forward to `./meta-pc-corp` (product plugin identity stays in the subject); Antigravity/Gemini/Codex/Copilot installs point at the `meta-pc-corp/` subdirectory
 - Configuration: `.agents/meta-project.json` (workspace registry); product configuration lives in `meta-pc-corp/templates/`
@@ -61,7 +61,7 @@ Before taking any action, the agent MUST consult the corresponding knowledge sli
 - `relaunch-team` — OPTIONAL (installation binding `orchestrator-hosted`): recreates role chats launched by manage.
 
 ### Product skills (`meta-pc-corp/skills/`, attic framework — see product manual):
-- `init-attic`, `scan-attic`, `curate-attic`, `tune-attic`, `harvest-artifact`, `export-sanitized`, `ground-attic`, `record-experience`, `triage-attic`, `update-attic` — responsibility boundaries (Owns / Must NOT Do): `.agents/project_knowledge/architecture.md` §4 appendix and `meta-pc-corp/AGENTS.md`.
+- `init-attic`, `scan-attic`, `curate-attic`, `tune-attic`, `harvest-artifact`, `export-sanitized`, `ground-attic`, `record-experience`, `triage-attic`, `update-attic`, `push-to-hive-attic` — responsibility boundaries (Owns / Must NOT Do): `.agents/project_knowledge/architecture.md` §4 appendix and `meta-pc-corp/AGENTS.md`.
 
 ### Skill Responsibility Boundaries (invariant):
 | Skill | Owns | Must NOT do |
