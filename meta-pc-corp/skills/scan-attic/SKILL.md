@@ -18,7 +18,7 @@ description: Run a read-only health, boundary-coverage, privacy, compaction, and
 - **Owns:**
   - Read-only workspace inspection (`inspect_attic.py --read-only`).
   - Boundary tree audit (`check_boundaries.py --audit-tree`).
-  - Dual-profile privacy check (`check_privacy.py --profile corp-attic --audit-tree`).
+  - Privacy check under the `corp-attic` profile (`check_privacy.py --profile corp-attic --audit-tree`).
   - Detecting `[STALE]` recipes, compaction pressure (`compact_memory.py --check`), and rebuilding `.attic/index.md` (`build_index.py`).
 - **Must NOT do:**
   - Mutate Red-Zone policies (`AGENTS.md`, `policies/**`) or re-initialize workspace templates.

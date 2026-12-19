@@ -22,9 +22,10 @@
 - **Red Zone** (explicit confirmation): `AGENTS.md`, `policies/**`, `.gitignore`, `.attic/scripts/**`, `.attic/skills/**`
 - **Black Zone** (default deny): any path not explicitly mapped
 
-### Dual-Profile Privacy Model
+### Triple-Profile Privacy Model
 - **`corp-attic` (inside workspace):** Refuses secrets (`PRIVATE_KEY`, `CREDENTIAL`) everywhere; permits legitimate internal infrastructure facts (`INTERNAL_IP`, `INTERNAL_DNS`, `UNC_PATH`, `HOSTNAME`); flags `DOMAIN_ACCOUNT`, `EMAIL`, and `SESSION_ID` for review.
 - **`portable-export` (external export & repo CI):** Refuses secrets and redacts/blocks internal IPs, internal DNS, UNC paths, domain accounts, local user paths, emails, and session IDs with a mandatory post-redaction verification pass (`scripts/export_sanitized.py`).
+- **`hive-push` (department-knowledge send — OPTIONAL):** the pre-push second filter for pushes to a corporate git / hive attic; **disabled by default** (`push_policy: disabled` in `policies/access.md`). Excluded push scopes (`tasks/`, `tools/drafts/`, `inbox/`, `archive/inbox/`, `personalization/`) never leave the attic — a visible `REFUSED_PUSH_SCOPE` refusal (paths listed, never content).
 - **Detection boundary:** the `DOMAIN_ACCOUNT` detector uses the meta-project 1.0.1 exclusion form (escape sequences after the domain separator are not treated as account parts); the remaining documented miss class — escape-shaped user parts — is adjudicated (packet `h-cb5023c835c3`).
 
 ### Deterministic Recall & Concurrency Safety (v1.1)

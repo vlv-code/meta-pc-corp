@@ -68,4 +68,4 @@ python -m unittest tests/test_hooks.py -v
 
 ## Roadmap & Review Backlog
 
-Post-v1 hardening status (2026-12-18): `recall.py` (deterministic recall) and cross-process `attic_lock()` shipped (v1.1 P0 wave). Still open: fail-closed `corp-strict`/`corp-managed` access profiles, SHA-256 tool cards, `--confirm-sha256` on `tune_attic.py apply`, and cross-agent E2E acceptance — tracked in [docs/review-backlog.md](docs/review-backlog.md).
+Post-v1 hardening status (2026-12-20): `recall.py` (deterministic recall) and cross-process `attic_lock()` shipped (v1.1 P0 wave); fail-closed `corp-strict`/`corp-managed` access profiles, SHA-256 tool cards, `--confirm-sha256` on `tune_attic.py apply`, and cross-agent E2E acceptance (`tests/test_acceptance_e2e.py`) have since shipped. Current planning: [docs/review-backlog-v1.3.md](docs/review-backlog-v1.3.md); [docs/review-backlog.md](docs/review-backlog.md) (v1.1) is a historical record.
