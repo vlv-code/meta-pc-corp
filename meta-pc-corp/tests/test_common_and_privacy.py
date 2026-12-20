@@ -1744,5 +1744,211 @@ class TestPushVerdictLane(unittest.TestCase):
             self.assertEqual(proc3.returncode, 2)
 
 
+# ---------------------------------------------------------------------------
+# D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5, H1-A/H2-B/H3/H8): the
+# _realstate primitive — verdict matrix + facts + NEVER-execute boundary +
+# freshness vocabulary + remediation gate. HOME CHOICE DISCLOSED: infra-
+# primitive module home (the battery stays 12 — no new test module).
+# ---------------------------------------------------------------------------
+
+class TestRealStateUnits(unittest.TestCase):
+    def _root(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="r2-units-"))
+        (root / "tools" / "scripts").mkdir(parents=True)
+        return root
+
+    def test_verdict_matrix(self):
+        import hashlib
+
+        from scripts._realstate import inspect_script
+
+        root = self._root()
+        body = '"""Ok tool."""\nprint("ok")\n'
+        (root / "tools" / "scripts" / "ok.py").write_text(body, encoding="utf-8")
+        (root / "tools" / "scripts" / "empty.py").write_text("", encoding="utf-8")
+        (root / "tools" / "scripts" / "ws.py").write_text("  \n\t\n", encoding="utf-8")
+        (root / "tools" / "scripts" / "bin.py").write_bytes(b"\x00\x01\x02")
+        (root / "tools" / "scripts" / "undecodable.py").write_bytes(b"\xff\xfe garbage")
+        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+        v = inspect_script(root, "tools/scripts/absent.py", None)
+        self.assertEqual(v["real_state"], "missing")
+        self.assertIsNone(v["hash"])
+        self.assertIsNone(v["syntax_ok"])
+        self.assertFalse(v["non_empty"])
+
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/bin.py", None)["real_state"],
+            "unreadable-corrupt",
+        )
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/undecodable.py", None)["real_state"],
+            "unreadable-corrupt",
+        )
+
+        v = inspect_script(root, "tools/scripts/empty.py", None)
+        self.assertEqual(v["real_state"], "empty")
+        self.assertFalse(v["non_empty"])
+        # whitespace-only counts as empty
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/ws.py", None)["real_state"], "empty"
+        )
+        # fact-1 honesty: "empty" wins over a hash baseline that matches empty
+        empty_digest = hashlib.sha256(b"").hexdigest()
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/empty.py", {"sha256": empty_digest})["real_state"],
+            "empty",
+        )
+
+        # no baseline → honest gap (NO verdict), facts still ride
+        v = inspect_script(root, "tools/scripts/ok.py", None)
+        self.assertIsNone(v["real_state"])
+        self.assertTrue(v["non_empty"])
+        self.assertTrue(v["syntax_ok"])
+        self.assertEqual(v["hash"], digest)
+
+        # card baseline → matching / changed
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/ok.py", {"sha256": digest})["real_state"],
+            "present-matching",
+        )
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/ok.py", {"sha256": "ab" * 32})["real_state"],
+            "present-changed",
+        )
+
+    def test_facts_syntax_and_crlf_stability(self):
+        from scripts._realstate import inspect_script
+
+        root = self._root()
+        (root / "tools" / "scripts" / "bad.py").write_text("def bad(:\n", encoding="utf-8")
+        (root / "tools" / "scripts" / "note.md").write_text("# Plain\n", encoding="utf-8")
+        self.assertFalse(inspect_script(root, "tools/scripts/bad.py", None)["syntax_ok"])
+        # non-Python: syntax fact is None (parse is .py-only)
+        self.assertIsNone(inspect_script(root, "tools/scripts/note.md", None)["syntax_ok"])
+        # canonical hash: CRLF == LF
+        (root / "tools" / "scripts" / "crlf.py").write_bytes(b'"""X."""\r\nprint(1)\r\n')
+        (root / "tools" / "scripts" / "lf.py").write_bytes(b'"""X."""\nprint(1)\n')
+        self.assertEqual(
+            inspect_script(root, "tools/scripts/crlf.py", None)["hash"],
+            inspect_script(root, "tools/scripts/lf.py", None)["hash"],
+        )
+
+    def test_hash_matches_toolcards_canonical(self):
+        """Divergence pin: _realstate hashes byte-identically to the card
+        canonical (the two must never drift)."""
+        from scripts._realstate import inspect_script
+        from scripts._toolcards import canonical_sha256, canonical_sha256_text
+
+        root = self._root()
+        text = '"""Zg."""\r\nprint("x")\r\n'
+        path = root / "tools" / "scripts" / "zg.py"
+        path.write_bytes(text.encode("utf-8"))
+        v = inspect_script(root, "tools/scripts/zg.py", None)
+        self.assertEqual(v["hash"], canonical_sha256(path))
+        self.assertEqual(v["hash"], canonical_sha256_text(text.replace("\r\n", "\n")))
+
+    def test_never_execute_adversarial(self):
+        """H3 security boundary: a script with import-time side effects is
+        NEVER auto-executed by any consumer (inspect / recall / index)."""
+        import scripts.recall as recall_mod  # noqa: F401
+        from scripts._realstate import inspect_script
+        from scripts.build_index import collect_book_state
+
+        root = self._root()
+        marker = root / "RAN_MARKER.txt"
+        script = (
+            "from pathlib import Path\n"
+            f"Path({marker.as_posix()!r}).write_text('RAN', encoding='utf-8')\n"
+            "print('side effect')\n"
+        )
+        (root / "tools" / "scripts" / "evil.py").write_text(script, encoding="utf-8")
+        (root / "tools" / "catalog.md").write_text(
+            "# Tools Catalog\n\n"
+            "| Name | Path | Purpose | Safety | Status |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| evil-tool | `tools/scripts/evil.py` | Evil probe | read-only | verified |\n",
+            encoding="utf-8",
+        )
+        v = inspect_script(root, "tools/scripts/evil.py", None)
+        self.assertTrue(v["syntax_ok"])  # valid syntax — but NEVER run
+        self.assertFalse(marker.exists())
+        recall_mod.recall_workspace(root, "evil", budget=4000)
+        self.assertFalse(marker.exists(), "recall must never execute a recalled script")
+        collect_book_state(root)
+        self.assertFalse(marker.exists(), "indexing must never execute a catalog script")
+
+    def test_realstate_source_has_no_exec_imports(self):
+        """Parse-only attestation: the module source carries zero exec sites."""
+        import scripts._realstate as realstate_mod
+
+        src = Path(realstate_mod.__file__).read_text(encoding="utf-8")
+        for forbidden in (
+            "import subprocess",
+            "import os",
+            "os.system",
+            "os.popen",
+            "runpy",
+            "__import__",
+            "eval(",
+            "exec(",
+        ):
+            self.assertNotIn(forbidden, src, f"forbidden construct in _realstate: {forbidden}")
+
+    def test_freshness_verdict_mirrors_index_rule(self):
+        import datetime as _dt
+
+        from scripts._realstate import freshness_verdict
+
+        today = _dt.date(2026, 12, 20)
+        # stale: missing/invalid date, missing/negative ttl, expired
+        self.assertTrue(freshness_verdict(None, 30, today)["stale"])
+        self.assertTrue(freshness_verdict("not-a-date", 30, today)["stale"])
+        self.assertTrue(freshness_verdict("2020-01-01", None, today)["stale"])
+        self.assertTrue(freshness_verdict("2020-01-01", -1, today)["stale"])
+        self.assertTrue(freshness_verdict("2026-11-01", 14, today)["stale"])
+        # fresh: boundary == ttl is NOT stale; zero ttl same-day is fresh
+        self.assertFalse(freshness_verdict("2026-12-06", 14, today)["stale"])
+        self.assertFalse(freshness_verdict("2026-12-20", 0, today)["stale"])
+        # shape
+        v = freshness_verdict("2026-12-06", 14, today)
+        self.assertEqual(v, {"stale": False, "ttl_days": 14, "last_verified": "2026-12-06"})
+
+    def test_remediation_gate_unknown_safety_refused(self):
+        """H8: unknown update safety → auto-remediation REFUSED (the mark
+        surfaces instead; operator confirms via the existing primitives)."""
+        from scripts._realstate import remediation_gate
+
+        card_ok = {"status": "verified", "sha256": "ab" * 32}
+        self.assertEqual(remediation_gate(card_ok, "read-only", "present-matching"), (True, None))
+        self.assertEqual(remediation_gate(card_ok, "read-only", "missing"), (True, None))
+        self.assertEqual(remediation_gate(card_ok, "read-only", "empty"), (True, None))
+        refused = [
+            remediation_gate(None, "read-only", "missing"),
+            remediation_gate({"status": "verified"}, "read-only", "missing"),
+            remediation_gate(card_ok, "state-changing", "present-matching"),
+            remediation_gate(card_ok, None, "present-matching"),
+            remediation_gate(card_ok, "read-only", "present-changed"),
+            remediation_gate(card_ok, "read-only", "unreadable-corrupt"),
+        ]
+        for allowed, reason in refused:
+            self.assertFalse(allowed)
+            self.assertTrue(reason)
+
+    def test_vocabulary_constants_wire_compatible(self):
+        from scripts._realstate import REAL_STATES
+        from scripts._toolcards import LIFECYCLE_STATUSES
+
+        self.assertEqual(
+            REAL_STATES,
+            ("present-matching", "present-changed", "missing", "unreadable-corrupt", "empty"),
+        )
+        # the declared layer stays wire-compatible (pins/skills/docs unbroken)
+        self.assertEqual(
+            LIFECYCLE_STATUSES,
+            ("draft", "syntax_checked", "tested", "verified", "deprecated"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

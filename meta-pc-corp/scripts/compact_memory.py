@@ -28,7 +28,12 @@ EXPERIENCE_FILES: tuple[str, ...] = (
 
 _SEP_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _MONTH_STAMP_RE = re.compile(r"^\d{4}(0[1-9]|1[0-2])$")
-_ROTATED_ID_RE = re.compile(r"^\|\s*(SOL|FAIL|OBS)-(\d+)\s*\|", re.IGNORECASE)
+# D2/R2 (adjudicated H6-C1, packet h-c21f0e2eb3b5): the rotated-ID pattern is
+# composite-aware — the instance code (A4F0-SOL-0042) PREPENDS to the bare
+# serial; group(1) is the optional code, matching the index canonical form.
+_ROTATED_ID_RE = re.compile(
+    r"^\|\s*(?:([0-9A-Fa-f]{4})-)?(SOL|FAIL|OBS)-(\d+)\s*\|", re.IGNORECASE
+)
 
 
 def _sync_index_after_rotation(root_res: Path, pending_writes: list) -> None:
@@ -224,7 +229,15 @@ def _compact_pass(
                 for row in rotated_rows:
                     m_id = _ROTATED_ID_RE.match(row)
                     if m_id:
-                        moved_ids.append(f"{m_id.group(1).upper()}-{int(m_id.group(2)):04d}")
+                        # D2/R2 (H6-C1): carry the instance code — the index
+                        # canonical keys are code-carrying, so composite rows
+                        # repoint to the archive exactly like bare rows.
+                        code = (m_id.group(1) or "").upper()
+                        typ = m_id.group(2).upper()
+                        serial = int(m_id.group(3))
+                        moved_ids.append(
+                            f"{code}-{typ}-{serial:04d}" if code else f"{typ}-{serial:04d}"
+                        )
                 pending_writes.append((archive_path, arch_new, src_path, src_new, moved_ids))
 
         files_report[relpath] = {

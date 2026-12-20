@@ -641,5 +641,147 @@ class TestExclusionAwareIndexRender(unittest.TestCase):
             self.assertNotIn("excluded)", index_md)
 
 
+# ---------------------------------------------------------------------------
+# D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5, H7-A / seeds 2+3 index
+# side): per-catalog-row real-state marks — the Verified Tools count NEVER
+# drops (honest-visibility policy); the breakdown LABELS deprecated/missing;
+# marks live in a NEW additive state key + the existing Tool Integrity lane.
+# ---------------------------------------------------------------------------
+
+class TestCatalogRealStateMarks(unittest.TestCase):
+    def _write_catalog(self, root: Path, rows: str) -> None:
+        (root / "tools").mkdir(parents=True, exist_ok=True)
+        (root / "tools" / "catalog.md").write_text(
+            "# Tools Catalog\n\n"
+            "| Name | Path | Purpose | Safety | Status |\n"
+            "| --- | --- | --- | --- | --- |\n" + rows,
+            encoding="utf-8",
+        )
+
+    def test_missing_annotated_count_never_drops(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "real_tool.py").write_text('"""Real."""\n', encoding="utf-8")
+            self._write_catalog(
+                root,
+                "| real-tool | `tools/scripts/real_tool.py` | Real tool | read-only | verified |\n"
+                "| ghost-tool | `tools/scripts/ghost_tool.py` | Missing tool | read-only | verified |\n",
+            )
+            state = collect_book_state(root, today=datetime.date(2026, 12, 20))
+            self.assertEqual(len(state["verified_tools"]), 2)  # count never drops
+            self.assertEqual(
+                state["catalog_marks"],
+                [
+                    {
+                        "name": "ghost-tool",
+                        "path": "tools/scripts/ghost_tool.py",
+                        "declared_status": "verified",
+                        "real_state": "missing",
+                    }
+                ],
+            )
+
+    def test_empty_corrupt_changed_marks(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "empty_tool.py").write_text("", encoding="utf-8")
+            (root / "tools" / "scripts" / "bin_tool.py").write_bytes(b"\x00\x01binary")
+            (root / "tools" / "scripts" / "chg_tool.py").write_text('"""Ch."""\n', encoding="utf-8")
+            (root / "tools" / "scripts" / "chg_tool.meta.json").write_text(
+                json.dumps(
+                    {"name": "chg", "status": "verified", "sha256": _canon_hash(b"other bytes\n")}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self._write_catalog(
+                root,
+                "| empty-tool | `tools/scripts/empty_tool.py` | Empty | read-only | verified |\n"
+                "| bin-tool | `tools/scripts/bin_tool.py` | Binary | read-only | verified |\n"
+                "| chg-tool | `tools/scripts/chg_tool.py` | Changed | read-only | verified |\n",
+            )
+            state = collect_book_state(root, today=datetime.date(2026, 12, 20))
+            marks = {m["path"]: m["real_state"] for m in state["catalog_marks"]}
+            self.assertEqual(
+                marks,
+                {
+                    "tools/scripts/empty_tool.py": "empty",
+                    "tools/scripts/bin_tool.py": "unreadable-corrupt",
+                    "tools/scripts/chg_tool.py": "present-changed",
+                },
+            )
+            # the card-layer lane stays as it is (changed ≡ unverified_modified)
+            self.assertEqual(len(state["unverified_tools"]), 1)
+
+    def test_matching_and_legacy_cards_carry_no_mark(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = '"""Ok."""\n'
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "ok_tool.py").write_text(body, encoding="utf-8")
+            (root / "tools" / "scripts" / "ok_tool.meta.json").write_text(
+                json.dumps(
+                    {"name": "ok", "status": "verified", "sha256": _canon_hash(body.encode("utf-8"))}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (root / "tools" / "scripts" / "legacy_tool.py").write_text(body, encoding="utf-8")
+            (root / "tools" / "scripts" / "legacy_tool.meta.json").write_text(
+                json.dumps({"name": "legacy", "status": "verified"}) + "\n", encoding="utf-8"
+            )
+            self._write_catalog(
+                root,
+                "| ok-tool | `tools/scripts/ok_tool.py` | Ok | read-only | verified |\n"
+                "| legacy-tool | `tools/scripts/legacy_tool.py` | Legacy | read-only | verified |\n",
+            )
+            state = collect_book_state(root, today=datetime.date(2026, 12, 20))
+            self.assertEqual(state["catalog_marks"], [])  # honest gap — no invented baseline
+
+    def test_breakdown_and_lane_render(self):
+        from scripts.build_index import collect_book_state, render_index_markdown
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "old_tool.py").write_text('"""Old."""\n', encoding="utf-8")
+            self._write_catalog(
+                root,
+                "| ghost-tool | `tools/scripts/ghost_tool.py` | Missing | read-only | verified |\n"
+                "| old-tool | `tools/scripts/old_tool.py` | Old | read-only | deprecated |\n",
+            )
+            state = collect_book_state(root, today=datetime.date(2026, 12, 20))
+            index_md = render_index_markdown(state)
+            self.assertIn("| Verified tools | 2 |", index_md)  # count stays
+            self.assertIn("| ... of which missing | 1 |", index_md)  # labeled breakdown
+            self.assertIn("| ... of which deprecated | 1 |", index_md)
+            self.assertIn("[missing]", index_md)  # Tool Integrity lane mark
+            self.assertIn("[deprecated]", index_md)  # declared label untouched
+
+    def test_clean_workspace_marks_empty_and_render_unchanged(self):
+        from scripts.build_index import collect_book_state, render_index_markdown
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "ok_tool.py").write_text('"""Ok."""\n', encoding="utf-8")
+            self._write_catalog(
+                root, "| ok-tool | `tools/scripts/ok_tool.py` | Ok | read-only | verified |\n"
+            )
+            state = collect_book_state(root, today=datetime.date(2026, 12, 20))
+            self.assertEqual(state["catalog_marks"], [])
+            index_md = render_index_markdown(state)
+            self.assertNotIn("of which", index_md)
+            self.assertNotIn("Tool Integrity", index_md)
+
+
 if __name__ == "__main__":
     unittest.main()

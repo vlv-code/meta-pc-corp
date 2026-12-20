@@ -130,6 +130,14 @@ def _collect_metrics(target: Path, issues: list[str]) -> dict[str, object]:
         )
     for item in invalid_tool_cards:
         issues.append(f"invalid tool card: {item['card']}: {item['error']}")
+    # D2/R2 (adjudicated H7-A, packet h-c21f0e2eb3b5): the catalog real-state
+    # marks surface as issues — detection rides H1; the catalog stays
+    # operator-owned truth (tooling NEVER edits it).
+    for item in list(book.get("catalog_marks", [])):  # type: ignore[union-attr]
+        issues.append(
+            f"catalog mark [{item['real_state']}]: {item['path']} "
+            f"(declares {item['declared_status']})"
+        )
     return {
         "knowledge_count": len(book.get("knowledge", [])),  # type: ignore[arg-type]
         "stale_recipes": list(book.get("stale_recipes", [])),  # type: ignore[arg-type]

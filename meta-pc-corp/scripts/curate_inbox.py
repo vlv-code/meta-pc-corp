@@ -26,6 +26,7 @@ try:
         workspace_lock,
     )
     from scripts._privacy import Finding, PrivacyRefusal, classify, sanitize_or_refuse
+    from scripts._realstate import non_empty_text
     from scripts._toolcards import canonical_sha256_text, card_rel_for
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index, collect_book_state
@@ -43,6 +44,7 @@ except ImportError:
         workspace_lock,
     )
     from scripts._privacy import Finding, PrivacyRefusal, classify, sanitize_or_refuse
+    from scripts._realstate import non_empty_text
     from scripts._toolcards import canonical_sha256_text, card_rel_for
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index, collect_book_state
@@ -392,12 +394,21 @@ def promote_draft(
             ast.parse(raw_text)
         except (SyntaxError, ValueError) as exc:
             lineno = getattr(exc, "lineno", None)
-            msg = getattr(exc, "msg", None) or str(exc)
-            detail = f"line {lineno}: {msg}" if lineno else str(msg)
+            msg = getattr(exc, "msg") or str(exc)
+            detail = f"line {lineno}: {msg}" if lineno is not None else msg
             return {
                 "status": "REFUSED_SYNTAX",
                 "source": src_rel,
                 "reason": f"Python syntax check failed: {detail}",
+            }
+        if not non_empty_text(raw_text):
+            # D2/R2 (adjudicated H3, seed 1): the empty guard covers the
+            # PYTHON branch — an empty module is valid syntax but NEVER
+            # usable (the former elif hole; whitespace-only counts as empty).
+            return {
+                "status": "REFUSED_SYNTAX",
+                "source": src_rel,
+                "reason": "draft script is empty",
             }
     elif not raw_text.strip():
         return {

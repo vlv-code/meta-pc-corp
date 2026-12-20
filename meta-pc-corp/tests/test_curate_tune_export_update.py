@@ -3285,5 +3285,63 @@ class TestUpdateMigrationC2Surface(unittest.TestCase):
         self.assertEqual(self._plan()["status"], "UP_TO_DATE")
 
 
+# ---------------------------------------------------------------------------
+# D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5, H3 / seed 1): the promote
+# gate's empty guard covers the PYTHON branch (the L402 elif hole) — an empty
+# or whitespace-only .py draft can NEVER reach confirmed-usable again; the
+# existing refusal lanes (binary/syntax/privacy) stay unchanged.
+# ---------------------------------------------------------------------------
+
+class TestPromoteGateRealState(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _promote(self, name: str, content) -> dict:
+        from scripts.curate_inbox import promote_draft
+
+        draft = self.root / "tools" / "drafts" / name
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            draft.write_bytes(content)
+        else:
+            draft.write_text(content, encoding="utf-8")
+        return promote_draft(
+            self.root, f"tools/drafts/{name}", target_name=name, purpose="Probe tool"
+        )
+
+    def test_empty_python_draft_is_refused(self) -> None:
+        res = self._promote("empty_tool.py", "")
+        self.assertEqual(res["status"], "REFUSED_SYNTAX")
+        self.assertIn("empty", res["reason"])
+        self.assertFalse((self.root / "tools" / "scripts" / "empty_tool.py").exists())
+        self.assertFalse((self.root / "tools" / "scripts" / "empty_tool.meta.json").exists())
+        catalog = self.root / "tools" / "catalog.md"
+        if catalog.is_file():
+            self.assertNotIn("empty_tool", catalog.read_text(encoding="utf-8"))
+
+    def test_whitespace_only_python_draft_is_refused(self) -> None:
+        res = self._promote("ws_tool.py", "   \n\n\t\n")
+        self.assertEqual(res["status"], "REFUSED_SYNTAX")
+        self.assertIn("empty", res["reason"])
+        self.assertFalse((self.root / "tools" / "scripts" / "ws_tool.py").exists())
+
+    def test_binary_adjacent_draft_refusal_unchanged(self) -> None:
+        res = self._promote("bin_tool.py", b"\x00\x01\x02binary-adjacent")
+        self.assertEqual(res["status"], "REFUSED_SYNTAX")
+        self.assertIn("binary", res["reason"])
+
+    def test_valid_python_draft_still_promotes_with_verified_card(self) -> None:
+        res = self._promote("ok_tool.py", '"""Ok tool."""\nprint("ok")\n')
+        self.assertEqual(res["status"], "PROMOTED")
+        card = json.loads(
+            (self.root / "tools" / "scripts" / "ok_tool.meta.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(card["status"], "verified")
+
+
 if __name__ == "__main__":
     unittest.main()

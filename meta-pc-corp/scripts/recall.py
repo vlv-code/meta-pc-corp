@@ -9,7 +9,8 @@ the ranked matches into four fixed sections: ``RELEVANT TOOLS``,
 ``RELEVANT KNOWLEDGE``, ``KNOWN PITFALLS``, ``PREVIOUS SOLUTIONS``.
 
 Matching is case-folded substring scoring over query tokens of 2+
-characters (deterministic; no randomness, no clock). Stable experience IDs
+characters (deterministic; no randomness; no clock unless freshness ``as_of``
+is requested). Stable experience IDs
 (B1/M1 adjudicated design): books carry a dedicated leading ID column and
 identity comes from that column ONLY — the separation rule: an ID-like
 token in any other cell is searchable text, never identity. Unmigrated
@@ -26,6 +27,18 @@ catalog status, and a ``verified`` claim whose on-disk canonical sha256
 diverges from the card baseline is downgraded to ``unverified_modified``.
 Schema-malformed cards fail closed into ``skipped_files`` — never trusted,
 never crashing the recall (see ``scripts/_toolcards.py`` for the schema).
+
+D2/R2 (adjudicated H1/H3/H4-B/H5-B/H6-C2, packet h-c21f0e2eb3b5): tools
+carry an ORTHOGONAL real_state verdict — missing / empty / unreadable-corrupt /
+present-changed, parse-only, never executed; a healthy tool or a legacy card
+(no hash baseline) carries NO annotation (the honest gap). Knowledge
+source-recipes and experience books with page-level frontmatter carry a
+``freshness`` verdict on the build_index TTL vocabulary, and the payload
+carries ``as_of`` (the freshness reference date — explicit ``today`` or the
+calendar day). Render decoration rides OUTSIDE the snippet value
+(``[MISSING]``/``[STALE]`` — the C2 snippet isolation stays untouched).
+Explicit-ID lookup gains an in-memory bounded suffix probe: composite index
+keys (``CODE-TYPE-NNNN``) resolve bare queries without a scan or book writes.
 
 The ``--budget`` unit is CHARACTERS: the maximum total length of recalled
 entry snippets summed across all sections (structural headers, entry
@@ -77,6 +90,7 @@ surface today — alternatives stay preserved via full-text-on-demand only.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import re
 import sys
@@ -85,6 +99,7 @@ from typing import Any
 
 try:
     from scripts._common import ATTIC_DIR, find_attic_root, parse_frontmatter
+    from scripts._realstate import freshness_verdict, inspect_script, resolve_today
     from scripts._toolcards import effective_status, load_valid_card
     from scripts.record_exp import INDEX_RELPATH, _load_index, _save_index
     from scripts.build_index import (
@@ -98,6 +113,7 @@ try:
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, find_attic_root, parse_frontmatter
+    from scripts._realstate import freshness_verdict, inspect_script, resolve_today
     from scripts._toolcards import effective_status, load_valid_card
     from scripts.record_exp import INDEX_RELPATH, _load_index, _save_index
     from scripts.build_index import (
@@ -416,6 +432,19 @@ def _collect_tool_candidates(root: Path, skipped: list[str]) -> list[dict[str, A
             # D1/R1 (adjudicated G5): card tags ride the provenance projection.
             target["tags"] = tags_text
 
+    # D2/R2 (adjudicated H1-A/H3): the ORTHOGONAL real-state dimension —
+    # detection rides _realstate (parse-only, never executed); only PROBLEM
+    # values annotate (missing/empty/corrupt/changed): a present file without
+    # a hash baseline carries NO verdict (the honest gap), and a matching
+    # baseline is the healthy path (no annotation noise).
+    for rel, cand in by_path.items():
+        parent = Path(rel).parent.as_posix()
+        stem = Path(rel).stem
+        verdict = inspect_script(root, rel, cards.get((parent, stem)))
+        state = verdict["real_state"]
+        if state is not None and state != "present-matching":
+            cand["real_state"] = state
+
     return list(by_path.values())
 
 
@@ -450,6 +479,14 @@ def _collect_knowledge_candidates(root: Path, skipped: list[str]) -> list[dict[s
                 # D1/R1 (adjudicated G2 tie-break + G5 projection): the
                 # frontmatter verification date where parseable.
                 "last_verified": str(meta.get("last_verified") or "").strip(),
+                # D2/R2 (adjudicated H4-B): the recipe TTL rides the same
+                # freshness vocabulary build_index consumes.
+                "ttl_days": (
+                    meta.get("ttl_days")
+                    if isinstance(meta.get("ttl_days"), int)
+                    and not isinstance(meta.get("ttl_days"), bool)
+                    else None
+                ),
                 "prio": 0,
             }
         )
@@ -601,6 +638,32 @@ def _collect_experience_candidates(root: Path, skipped: list[str]) -> list[dict[
     return out
 
 
+def _book_freshness_map(
+    root_res: Path, today_res: datetime.date
+) -> dict[str, dict[str, Any]]:
+    """D2/R2 (adjudicated H4-B): page-level frontmatter freshness for the
+    experience books — a book whose frontmatter carries ``last_verified`` or
+    ``ttl_days`` hands its entries the page verdict; a book without those keys
+    carries NO freshness (zero change). The four table parsers ignore the
+    frontmatter block (tolerance pinned in TestR2BookFrontmatterTolerance)."""
+    out: dict[str, dict[str, Any]] = {}
+    for rel, _prefix, _kind, _section in _EXPERIENCE_SOURCES:
+        path = root_res / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # the collector reports unreadable books in skipped_files
+        meta, _body = parse_frontmatter(text)
+        if "last_verified" not in meta and "ttl_days" not in meta:
+            continue
+        out[rel] = freshness_verdict(
+            meta.get("last_verified"), meta.get("ttl_days"), today_res
+        )
+    return out
+
+
 def _query_id_pairs(query_norm: str) -> set[tuple[str, int]]:
     """Distinct (prefix, serial-integer) pairs mentioned in a query — the
     integer form is what legacy equivalence (SOL-5 ≡ SOL-0005) keys on."""
@@ -702,10 +765,22 @@ def _collect_archived_id_candidates(
         return len(candidates) > before
 
     # Fast path: the index maps canonical IDs to their file (live or archive).
+    # D2/R2 (adjudicated H6-C2): the in-memory bounded suffix probe resolves a
+    # bare (TYPE, serial) query against COMPOSITE index keys (CODE-TYPE-NNNN)
+    # without a scan and without book writes — every sorted suffix match is
+    # tried (ambiguous serials), the first hit wins, and the bounded scan below
+    # stays the fallback. No dual-key writes: bare keys collide across instance
+    # codes (the eliminated option).
     for pair in sorted(wanted):
-        rel = index.get(f"{pair[0]}-{pair[1]:04d}")
-        if rel and _try_rel(rel, pair):
-            resolved.add(pair)
+        bare_key = f"{pair[0]}-{pair[1]:04d}"
+        candidate_rels: list[str | None] = [index.get(bare_key)]
+        candidate_rels.extend(
+            index[k] for k in sorted(index) if k != bare_key and k.endswith(f"-{bare_key}")
+        )
+        for rel in candidate_rels:
+            if rel and _try_rel(rel, pair):
+                resolved.add(pair)
+                break
 
     # Bounded scan for unresolved IDs: the book's live file (survives a stale
     # index entry) then its archive files in stamp order.
@@ -837,6 +912,14 @@ def _public_entry(cand: dict[str, Any], score: int, snippet: str) -> dict[str, A
         # C2 F5-iii: contradictory-claim annotation — BOTH sources listed,
         # nothing auto-resolved («последняя правка ≠ истина»).
         entry["subject_claims"] = cand["subject_claims"]
+    if "real_state" in cand:
+        # D2/R2 (adjudicated H1-A/H2-B): the ORTHOGONAL real-state dimension —
+        # problem values only; the declared lifecycle layer stays wire-compatible.
+        entry["real_state"] = cand["real_state"]
+    if "freshness" in cand:
+        # D2/R2 (adjudicated H4-B/H5): the freshness verdict on the build_index
+        # TTL vocabulary (recipes + experience-book frontmatter).
+        entry["freshness"] = cand["freshness"]
     prov = _provenance_projection(cand)
     if prov:
         # D1/R1 (adjudicated G5): additive JSON-surface-only provenance —
@@ -991,6 +1074,7 @@ def recall_workspace(
     *,
     budget: int = DEFAULT_BUDGET,
     max_answer_chars: int | None = None,
+    today: datetime.date | None = None,
 ) -> dict[str, Any]:
     """Deterministically recall prior art from an attic workspace root."""
     if not isinstance(query, str) or not query.strip():
@@ -1006,6 +1090,9 @@ def recall_workspace(
     root_res = Path(root).resolve()
     if not root_res.is_dir():
         raise ValueError(f"root directory does not exist: {root_res}")
+    # D2/R2 (adjudicated H5-B): the freshness reference date — explicit
+    # ``today`` or the calendar day (the build_index _resolve_today precedent).
+    today_res = resolve_today(today)
 
     tokens = _query_tokens(query)
     query_norm = query.casefold()
@@ -1056,6 +1143,22 @@ def recall_workspace(
     # REPORTED with both sources, never auto-resolved.
     _annotate_subject_claims(candidates)
 
+    # D2/R2 (adjudicated H4-B/H5-B): the freshness attach — knowledge
+    # source-recipes carry their frontmatter TTL verdict; experience entries
+    # inherit their BOOK's page-level frontmatter verdict; tool real_state
+    # already rides the collector. Attached BEFORE packing so the reservation
+    # ranking and the renders see the same surface.
+    book_freshness = _book_freshness_map(root_res, today_res)
+    for cand in candidates:
+        if str(cand.get("kind", "")) == "source-recipe":
+            cand["freshness"] = freshness_verdict(
+                cand.get("last_verified"), cand.get("ttl_days"), today_res
+            )
+        elif "freshness" not in cand:
+            page_verdict = book_freshness.get(str(cand.get("path", "")))
+            if page_verdict is not None:
+                cand["freshness"] = page_verdict
+
     sections, dropped = _rank_and_pack(candidates, tokens, budget, query_norm, preseed_keys)
 
     # D1/R1 (adjudicated G3): re-query-on-empty — ZERO matches (nothing
@@ -1082,6 +1185,7 @@ def recall_workspace(
         "sections": sections,
         "dropped_by_budget": dropped,
         "skipped_files": sorted(set(skipped)),
+        "as_of": today_res.isoformat(),
     }
     if dictionary_info is not None:
         payload["dictionary"] = dictionary_info
@@ -1118,6 +1222,29 @@ def recall_workspace(
     return payload
 
 
+# D2/R2 (adjudicated H5-B): render-side decoration tokens — the annotation
+# rides OUTSIDE the snippet value (the C2 outcome isolation: snippet bytes
+# stay untouched).
+_REAL_STATE_TOKEN = {
+    "missing": "[MISSING]",
+    "empty": "[EMPTY]",
+    "unreadable-corrupt": "[CORRUPT]",
+    "present-changed": "[CHANGED]",
+}
+
+
+def _entry_decoration(entry: dict[str, Any]) -> str:
+    """Deterministic entry-line decoration: real-state token + [STALE]."""
+    tokens: list[str] = []
+    token = _REAL_STATE_TOKEN.get(str(entry.get("real_state", "")))
+    if token:
+        tokens.append(token)
+    freshness = entry.get("freshness")
+    if isinstance(freshness, dict) and freshness.get("stale"):
+        tokens.append("[STALE]")
+    return (" " + " ".join(tokens)) if tokens else ""
+
+
 def render_recall_text(payload: dict[str, Any], *, compact: bool = False) -> str:
     """Render a recall payload as deterministic plain text.
 
@@ -1135,7 +1262,8 @@ def render_recall_text(payload: dict[str, Any], *, compact: bool = False) -> str
             compact_lines.append(f"== {section} ==")
             for entry in entries:
                 compact_lines.append(
-                    f"- [{entry['id']}] {entry['path']} — {entry['snippet']}"
+                    f"- [{entry['id']}] {entry['path']}"
+                    f"{_entry_decoration(entry)} — {entry['snippet']}"
                 )
                 prov = entry.get("provenance") or {}
                 if prov:
@@ -1158,7 +1286,8 @@ def render_recall_text(payload: dict[str, Any], *, compact: bool = False) -> str
             status = entry.get("status") or entry.get("kind") or ""
             lines.append(
                 f"- [{entry['id']}] {entry['path']} "
-                f"({status}, score={entry['score']}) {entry['snippet']}"
+                f"({status}, score={entry['score']})"
+                f"{_entry_decoration(entry)} {entry['snippet']}"
             )
     return "\n".join(lines) + "\n"
 

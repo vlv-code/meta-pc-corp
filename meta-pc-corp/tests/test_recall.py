@@ -4,6 +4,7 @@ Covers: section structure, stable experience IDs, budget accounting,
 determinism, unicode matching, and adversarial inputs (empty query,
 zero/huge/negative budget, missing root, malformed files, no-match).
 """
+import datetime
 import io
 import json
 import sys
@@ -1852,6 +1853,302 @@ class TestR1Adversarial(unittest.TestCase):
             payload = json.loads(out1)
             self.assertIn("dictionary", payload)  # page exists → honest record
             self.assertEqual(payload["dictionary"]["expansions"], {})
+
+
+# ---------------------------------------------------------------------------
+# D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5): H5-B additive
+# annotations — real_state (tools: missing/corrupt/changed/empty) + freshness
+# (recipes & experience books: stale/ttl/last_verified) on the JSON surface;
+# render-side decoration OUTSIDE the snippet value (C2 isolation verbatim);
+# as_of + the explicit today param; H6-C2 suffix-probe composite fast-path.
+# ---------------------------------------------------------------------------
+
+R2_CATALOG_HDR = (
+    "# Tools Catalog\n\n"
+    "| Name | Path | Purpose | Safety | Status |\n"
+    "| --- | --- | --- | --- | --- |\n"
+)
+
+R2_SOLUTIONS_HDR6 = (
+    "# Verified Solutions\n\n"
+    "intro line\n\n"
+    "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+
+
+class TestR2Annotations(unittest.TestCase):
+    def _catalog_root(self, root: Path, rows: str) -> Path:
+        (root / "tools").mkdir(parents=True, exist_ok=True)
+        (root / "tools" / "catalog.md").write_text(R2_CATALOG_HDR + rows, encoding="utf-8")
+        return root
+
+    def test_missing_catalog_tool_annotated(self):
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._catalog_root(
+                Path(tmp),
+                "| ghost-tool | `tools/scripts/ghost_tool.py` | Missing ghost tool | read-only | verified |\n",
+            )
+            payload = recall_workspace(root, "ghost", today=datetime.date(2026, 12, 20))
+            self.assertEqual(payload["as_of"], "2026-12-20")
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["id"], "ghost-tool")
+            self.assertEqual(entry["real_state"], "missing")
+            text = render_recall_text(payload)
+            self.assertIn("[MISSING]", text)
+            self.assertTrue(
+                any(
+                    ln.startswith("- [ghost-tool]")
+                    and "[MISSING]" in ln
+                    and entry["snippet"] in ln
+                    for ln in text.split("\n")
+                ),
+                "decoration renders OUTSIDE the snippet value",
+            )
+
+    def test_empty_tool_annotated(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "empty_probe.py").write_text("", encoding="utf-8")
+            payload = recall_workspace(root, "empty_probe", today=datetime.date(2026, 12, 20))
+            entries = payload["sections"]["RELEVANT TOOLS"]
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0]["real_state"], "empty")
+
+    def test_changed_card_annotated_status_unchanged(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = '"""Zephyrwidget tool."""\n'
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "zg_tool.py").write_text(body, encoding="utf-8")
+            (root / "tools" / "scripts" / "zg_tool.meta.json").write_text(
+                json.dumps(
+                    {"name": "zg-tool", "status": "verified", "sha256": "ab" * 32}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "zephyrwidget", today=datetime.date(2026, 12, 20))
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(entry["real_state"], "present-changed")
+            self.assertEqual(entry["status"], "unverified_modified")  # card layer untouched
+
+    def test_healthy_carded_tool_carries_no_annotation(self):
+        """confirmed-usable composition (H2-B): no real_state verdict + declared
+        verified = the healthy path — NO annotation noise (guard)."""
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = '"""Zephyrwidget tool."""\n'
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "zg_tool.py").write_text(body, encoding="utf-8")
+            import hashlib
+
+            digest = hashlib.sha256(
+                body.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+            ).hexdigest()
+            (root / "tools" / "scripts" / "zg_tool.meta.json").write_text(
+                json.dumps({"name": "zg-tool", "status": "verified", "sha256": digest}) + "\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "zephyrwidget", today=datetime.date(2026, 12, 20))
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertNotIn("real_state", entry)
+            self.assertNotIn("[CHANGED]", render_recall_text(payload))
+
+    def test_legacy_card_honest_gap_no_verdict(self):
+        """risk #8: a legacy card (no sha256) invents NO baseline — declared
+        stands, no real_state verdict (honest gap)."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools" / "scripts").mkdir(parents=True)
+            (root / "tools" / "scripts" / "legacy_tool.py").write_text(
+                '"""Zephyrwidget legacy."""\n', encoding="utf-8"
+            )
+            (root / "tools" / "scripts" / "legacy_tool.meta.json").write_text(
+                json.dumps({"name": "legacy-tool", "status": "verified"}) + "\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "zephyrwidget", today=datetime.date(2026, 12, 20))
+            entry = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertNotIn("real_state", entry)
+            self.assertEqual(entry["status"], "verified")
+
+    def test_recipe_freshness_stale_and_fresh(self):
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "knowledge").mkdir(parents=True)
+            (root / "knowledge" / "old_recipe.md").write_text(
+                "---\nkind: source-recipe\nttl_days: 30\nlast_verified: 2020-01-01\n---\n"
+                "# Recipe Alpha\n\nRegistry sync alpha note.\n",
+                encoding="utf-8",
+            )
+            (root / "knowledge" / "fresh_recipe.md").write_text(
+                "---\nkind: source-recipe\nttl_days: 30\nlast_verified: 2026-12-20\n---\n"
+                "# Recipe Beta\n\nRegistry sync beta note.\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "registry", today=datetime.date(2026, 12, 20))
+            by_path = {
+                e["path"]: e for e in payload["sections"]["RELEVANT KNOWLEDGE"]
+            }
+            old = by_path["knowledge/old_recipe.md"]
+            self.assertEqual(
+                old["freshness"],
+                {"stale": True, "ttl_days": 30, "last_verified": "2020-01-01"},
+            )
+            fresh = by_path["knowledge/fresh_recipe.md"]
+            self.assertEqual(
+                fresh["freshness"],
+                {"stale": False, "ttl_days": 30, "last_verified": "2026-12-20"},
+            )
+            text = render_recall_text(payload)
+            stale_lines = [
+                ln for ln in text.split("\n")
+                if ln.startswith("- [knowledge/old_recipe.md]")
+            ]
+            self.assertTrue(stale_lines and "[STALE]" in stale_lines[0])
+            fresh_lines = [
+                ln for ln in text.split("\n")
+                if ln.startswith("- [knowledge/fresh_recipe.md]")
+            ]
+            self.assertTrue(fresh_lines and "[STALE]" not in fresh_lines[0])
+
+    def test_experience_book_frontmatter_freshness(self):
+        from scripts.recall import recall_workspace
+
+        row = ("| SOL-0001 | 2026-12-01 | [net] | ws-01 | Resolver timeout "
+               "| Pin the resolver to IPv4 |\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / "experience" / "solutions.md").write_text(
+                "---\nlast_verified: 2020-01-01\nttl_days: 7\n---\n"
+                + R2_SOLUTIONS_HDR6 + row,
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "resolver", today=datetime.date(2026, 12, 20))
+            entry = payload["sections"]["PREVIOUS SOLUTIONS"][0]
+            self.assertEqual(
+                entry["freshness"],
+                {"stale": True, "ttl_days": 7, "last_verified": "2020-01-01"},
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / "experience" / "solutions.md").write_text(
+                R2_SOLUTIONS_HDR6 + row, encoding="utf-8"
+            )
+            payload = recall_workspace(root, "resolver", today=datetime.date(2026, 12, 20))
+            entry = payload["sections"]["PREVIOUS SOLUTIONS"][0]
+            self.assertNotIn("freshness", entry)  # no fm → zero change
+
+    def test_as_of_default_and_determinism(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            rc1, out1, _ = _run_main(["--query", "zephyrshelf", "--root", str(root), "--json"])
+            rc2, out2, _ = _run_main(["--query", "zephyrshelf", "--root", str(root), "--json"])
+            self.assertEqual((rc1, out1), (rc2, out2))
+            payload = json.loads(out1)
+            self.assertEqual(payload["as_of"], datetime.date.today().isoformat())
+
+    def test_suffix_probe_composite_fast_path(self):
+        """H6-C2: a composite ID resolves through the index suffix-probe — the
+        archive file name deliberately does NOT match the bounded-scan glob
+        (solutions_*.md), so ONLY the probe can resolve it."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / "archive" / "experience").mkdir(parents=True)
+            (root / ".attic" / "runtime").mkdir(parents=True)
+            (root / "experience" / "solutions.md").write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
+            rel = "archive/experience/rotated_202601.md"  # NOT solutions_*.md
+            (root / rel).write_text(
+                R2_SOLUTIONS_HDR6
+                + "| A4F0-SOL-0009 | 2026-01-09 | [net] | ws-09 | Resolver lease "
+                  "| Renew the lease |\n",
+                encoding="utf-8",
+            )
+            (root / ".attic" / "runtime" / "experience_ids.json").write_text(
+                json.dumps({"schema": 1, "entries": {"A4F0-SOL-0009": rel}}) + "\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "A4F0-SOL-0009", budget=10_000)
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols], ["A4F0-SOL-0009"])
+            self.assertEqual(sols[0]["id_source"], "column")
+
+    def test_suffix_probe_ambiguous_serial_tries_all_matches(self):
+        """Two composite keys share one serial: the probe tries every sorted
+        suffix match; the row lives in the SECOND file — resolution holds."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / "archive" / "experience").mkdir(parents=True)
+            (root / ".attic" / "runtime").mkdir(parents=True)
+            (root / "experience" / "solutions.md").write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
+            rel_a = "archive/experience/empty_202601.md"
+            rel_b = "archive/experience/full_202601.md"
+            (root / rel_a).write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
+            (root / rel_b).write_text(
+                R2_SOLUTIONS_HDR6
+                + "| BBBB-SOL-0010 | 2026-01-10 | [net] | ws-10 | Resolver issue "
+                  "| Resolver fix |\n",
+                encoding="utf-8",
+            )
+            (root / ".attic" / "runtime" / "experience_ids.json").write_text(
+                json.dumps(
+                    {"schema": 1, "entries": {"AAAA-SOL-0010": rel_a, "BBBB-SOL-0010": rel_b}}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "SOL-0010", budget=10_000)
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols], ["BBBB-SOL-0010"])
+            self.assertEqual(sols[0]["path"], rel_b)
+
+    def test_c2_outcome_isolation_with_annotations(self):
+        """Family (i): the C2 contract holds alongside the R2 annotations —
+        composite identity + authorship isolation + provenance; experience
+        entries never carry tool real_state."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / "experience" / "solutions.md").write_text(
+                C2_SOLUTIONS_HEADER9
+                + f"| {C2_CODE}-SOL-0007 | 2026-12-01 | [net] | ws-01 | Zebra timeout "
+                + f"| Prefer IPv4 fallback | {C2_CODE}:agent | resolver-timeout | SOL-0001 |\n",
+                encoding="utf-8",
+            )
+            payload = recall_workspace(root, "Zebra", today=datetime.date(2026, 12, 20))
+            entry = payload["sections"]["PREVIOUS SOLUTIONS"][0]
+            self.assertEqual(entry["id"], f"{C2_CODE}-SOL-0007")
+            self.assertEqual(entry["id_source"], "column")
+            self.assertNotIn(f"{C2_CODE}:agent", entry["snippet"])
+            self.assertNotIn("resolver-timeout", entry["snippet"])
+            self.assertNotIn("real_state", entry)
+            self.assertIn("provenance", entry)
 
 
 if __name__ == "__main__":

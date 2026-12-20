@@ -33,7 +33,7 @@ try:
         parse_frontmatter,
         today_iso,
     )
-    from scripts._toolcards import collect_tool_integrity
+    from scripts._toolcards import collect_catalog_marks, collect_tool_integrity
     # v1.3 G4: single-source push-exclusion vocabulary — the index render and
     # the hive-push refusal layer must never drift apart (ID-coupling lesson).
     from scripts.check_privacy import _is_push_excluded
@@ -48,7 +48,7 @@ except ImportError:
         parse_frontmatter,
         today_iso,
     )
-    from scripts._toolcards import collect_tool_integrity
+    from scripts._toolcards import collect_catalog_marks, collect_tool_integrity
     from scripts.check_privacy import _is_push_excluded
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -59,6 +59,21 @@ _SEP_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _UNCHECKED_TASK_RE = re.compile(r"^\s*[-*]\s+\[\s\]")
 _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
 _PLACEHOLDER_NAMES = frozenset({"", "-", "--", "---", "—", "none", "(none)", "tbd", "n/a"})
+
+# D2/R2 (adjudicated H7-A, packet h-c21f0e2eb3b5): Tool Integrity lane labels
+# for the catalog real-state marks (the declared labels stay as declared).
+_MARK_LABEL = {
+    "missing": "missing",
+    "empty": "empty",
+    "unreadable-corrupt": "corrupt",
+    "present-changed": "changed",
+}
+_MARK_DETAIL = {
+    "missing": "file absent",
+    "empty": "file empty",
+    "unreadable-corrupt": "file unreadable or binary",
+    "present-changed": "on-disk sha256 diverges from the card baseline",
+}
 
 
 def _resolve_today(today: datetime.date | None) -> datetime.date:
@@ -309,6 +324,10 @@ def collect_book_state(
     workflows = _collect_simple_list(root_res / "workflows", root_res, md_only=True)
     open_tasks, open_probes = _count_tasks_and_probes(root_res / "experience" / "tasks.md")
     unverified_tools, invalid_tool_cards = collect_tool_integrity(root_res, verified_tools)
+    # D2/R2 (adjudicated H7-A, packet h-c21f0e2eb3b5): catalog real-state
+    # marks — detection rides H1 (_realstate via _toolcards); the Verified
+    # Tools COUNT never drops (the honest-visibility policy constrains it).
+    catalog_marks = collect_catalog_marks(root_res, verified_tools)
 
     return {
         "generated_date": today_date.isoformat(),
@@ -317,6 +336,7 @@ def collect_book_state(
         "verified_tools": verified_tools,
         "unverified_tools": unverified_tools,
         "invalid_tool_cards": invalid_tool_cards,
+        "catalog_marks": catalog_marks,
         "draft_scripts": draft_scripts,
         "inbox_items": inbox_items,
         "workflows": workflows,
@@ -337,6 +357,29 @@ def render_index_markdown(state: dict[str, object]) -> str:
     open_probes = int(state.get("open_probes", 0))  # type: ignore[arg-type]
     generated_date = str(state.get("generated_date", ""))
 
+    # D2/R2 (adjudicated H7-A, packet h-c21f0e2eb3b5): the Verified tools
+    # count stays EXACT with a LABELED breakdown — deprecated/missing are
+    # annotated, never dropped (risk #3, operator-approved rendering).
+    marks = list(state.get("catalog_marks", []))  # type: ignore[arg-type]
+    mark_counts: dict[str, int] = {}
+    for item in marks:
+        wire = str(item.get("real_state", ""))
+        mark_counts[wire] = mark_counts.get(wire, 0) + 1
+    deprecated_count = sum(
+        1 for t in verified_tools if str(t.get("status", "")).lower() == "deprecated"
+    )
+    breakdown: list[str] = []
+    for wire, label in (
+        ("missing", "missing"),
+        ("empty", "empty"),
+        ("unreadable-corrupt", "corrupt"),
+        ("present-changed", "changed"),
+    ):
+        if mark_counts.get(wire):
+            breakdown.append(f"| ... of which {label} | {mark_counts[wire]} |")
+    if deprecated_count:
+        breakdown.append(f"| ... of which deprecated | {deprecated_count} |")
+
     lines: list[str] = [
         "# Attic Book Index",
         "",
@@ -349,15 +392,20 @@ def render_index_markdown(state: dict[str, object]) -> str:
         f"| Knowledge pages | {len(knowledge)} |",
         f"| Stale recipes | {len(stale_recipes)} |",
         f"| Verified tools | {len(verified_tools)} |",
-        f"| Draft scripts | {len(draft_scripts)} |",
-        f"| Inbox items | {len(inbox_items)} |",
-        f"| Workflows | {len(workflows)} |",
-        f"| Open tasks | {open_tasks} |",
-        f"| Open probes | {open_probes} |",
-        "",
-        "## Knowledge & Source Recipes",
-        "",
     ]
+    lines.extend(breakdown)
+    lines.extend(
+        [
+            f"| Draft scripts | {len(draft_scripts)} |",
+            f"| Inbox items | {len(inbox_items)} |",
+            f"| Workflows | {len(workflows)} |",
+            f"| Open tasks | {open_tasks} |",
+            f"| Open probes | {open_probes} |",
+            "",
+            "## Knowledge & Source Recipes",
+            "",
+        ]
+    )
 
     if not knowledge:
         lines.append("- (none)")
@@ -384,11 +432,12 @@ def render_index_markdown(state: dict[str, object]) -> str:
             purpose_part = f" — {tool['purpose']}" if tool.get("purpose") else ""
             lines.append(f"- `{tool['name']}`{path_part}{purpose_part}{status}")
 
-    # Tool Integrity (backlog §6): rendered only when card state exists, so
-    # card-free workspaces keep byte-identical indexes.
-    unverified_tools = list(state.get("unverified_tools", []))  # type: ignore[arg-type]
-    invalid_tool_cards = list(state.get("invalid_tool_cards", []))  # type: ignore[arg-type]
-    if unverified_tools or invalid_tool_cards:
+    # Tool Integrity (backlog §6): rendered only when card state OR catalog
+    # marks exist, so clean workspaces keep byte-identical indexes.
+    # D2/R2 (H7-A): the lane also carries the real-state catalog marks.
+    unverified_tools = list(state.get("unverified_tools", []))  # type: ignore[union-attr]
+    invalid_tool_cards = list(state.get("invalid_tool_cards", []))  # type: ignore[union-attr]
+    if unverified_tools or invalid_tool_cards or marks:
         lines.extend(["", "## Tool Integrity", ""])
         for item in unverified_tools:
             lines.append(
@@ -397,6 +446,14 @@ def render_index_markdown(state: dict[str, object]) -> str:
             )
         for item in invalid_tool_cards:
             lines.append(f"- [invalid_card] `{item['card']}` — {item['error']}")
+        for item in marks:
+            wire = str(item.get("real_state", ""))
+            label = _MARK_LABEL.get(wire, wire)
+            detail = _MARK_DETAIL.get(wire, "real-state mark")
+            lines.append(
+                f"- [{label}] `{item['path']}` — catalog declares "
+                f"`{item.get('declared_status', '')}`, {detail}"
+            )
 
     for heading, items in (
         ("## Draft Scripts", draft_scripts),

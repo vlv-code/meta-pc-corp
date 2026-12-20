@@ -1705,5 +1705,46 @@ class TestGitignoreMirrorConsistency(unittest.TestCase):
         self.assertEqual(tuple(MIGRATION_GITIGNORE_LINES), expected)
 
 
+# ---------------------------------------------------------------------------
+# D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5, H7-A): catalog real-state
+# marks surface as inspect issues — the EXISTING issues lane (detection rides
+# H1; no new report surface; metrics schema untouched).
+# ---------------------------------------------------------------------------
+
+class TestInspectCatalogMarkIssues(unittest.TestCase):
+    def test_catalog_marks_surface_as_issues(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            (root / "tools").mkdir(parents=True, exist_ok=True)
+            (root / "tools" / "catalog.md").write_text(
+                "# Tools Catalog\n\n"
+                "| Name | Path | Purpose | Safety | Status |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| ghost-tool | `tools/scripts/ghost_tool.py` | Missing tool | read-only | verified |\n",
+                encoding="utf-8",
+            )
+            res = inspect_workspace(root, harness="codex")
+            self.assertTrue(
+                any("catalog mark" in issue for issue in res["issues"]), res["issues"]
+            )
+            self.assertTrue(
+                any("ghost_tool.py" in issue for issue in res["issues"]), res["issues"]
+            )
+
+    def test_clean_workspace_issues_stay_empty(self):
+        """Guard: no catalog → no marks → the issues lane stays clean (the
+        L111/L173 discipline)."""
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            res = inspect_workspace(root, harness="codex")
+            self.assertEqual(res["issues"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

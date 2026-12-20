@@ -1842,5 +1842,140 @@ class TestC2InstanceCodesAndAuthorship(unittest.TestCase):
         self.assertRegex(cells[1], r"^\d{4}-\d{2}-\d{2}$")
 
 
+# ---------------------------------------------------------------------------
+# D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5): carry-over 1 (H6-C1 —
+# _ROTATED_ID_RE composite-awareness + the canonical-key build) and the H4-B
+# risk-#6 discipline (book frontmatter tolerated by ALL table parsers —
+# pinned BEFORE any frontmatter-consuming surgery).
+# ---------------------------------------------------------------------------
+
+R2_BOOK_HDR = (
+    "# Verified Solutions\n\n"
+    "intro line\n\n"
+    "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+
+R2_BOOK_FM = "---\nlast_verified: 2026-01-01\nttl_days: 7\n---\n"
+
+
+class TestR2RotationCompositeSync(unittest.TestCase):
+    """H6-C1: rotated COMPOSITE rows repoint their canonical index entries to
+    the archive rel (the bare-key build drops the code today; index canonicals
+    carry it). The BARE-row repoint is the green-through guard."""
+
+    def test_rotation_repoints_composite_and_bare_index_entries(self):
+        from scripts.compact_memory import compact_experience
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / ".attic" / "runtime").mkdir(parents=True)
+            rows = (
+                "| A4F0-SOL-0001 | 2026-12-01 | [net] | ws-01 | Composite issue | Composite fix |\n"
+                + "".join(
+                    f"| SOL-{i:04d} | 2026-12-01 | [net] | ws-01 | Issue {i} | Fix {i} |\n"
+                    for i in range(2, 7)
+                )
+            )
+            (root / "experience" / "solutions.md").write_text(R2_BOOK_HDR + rows, encoding="utf-8")
+            index_path = root / ".attic" / "runtime" / "experience_ids.json"
+            index_path.write_text(
+                json.dumps(
+                    {
+                        "schema": 1,
+                        "entries": {
+                            "A4F0-SOL-0001": "experience/solutions.md",
+                            "SOL-0002": "experience/solutions.md",
+                        },
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            result = compact_experience(
+                root, max_rows=5, keep_rows=2, dry_run=False, month_stamp="202612"
+            )
+            self.assertEqual(result["status"], "COMPACTED")
+            entries = json.loads(index_path.read_text(encoding="utf-8"))["entries"]
+            arch_rel = "archive/experience/solutions_202612.md"
+            self.assertEqual(entries["SOL-0002"], arch_rel)  # bare guard (works today)
+            self.assertEqual(entries["A4F0-SOL-0001"], arch_rel)  # COMPOSITE — the fix
+            archive = (root / arch_rel).read_text(encoding="utf-8")
+            self.assertIn("| A4F0-SOL-0001 |", archive)  # P5: rows move VERBATIM
+            live = (root / "experience" / "solutions.md").read_text(encoding="utf-8")
+            self.assertNotIn("A4F0-SOL-0001", live)
+            self.assertIn("SOL-0005", live)
+
+
+class TestR2BookFrontmatterTolerance(unittest.TestCase):
+    """H4-B risk #6: book frontmatter is IGNORED by every table parser —
+    pinned BEFORE any frontmatter-consuming surgery. The hypothesis verifies
+    TRUE by construction (green-from-start characterization guards by design;
+    the RED side of the family lives in test_recall (freshness consumption))."""
+
+    def test_table_parsers_ignore_book_frontmatter(self):
+        from scripts.build_index import _iter_unfenced_lines
+        from scripts.compact_memory import _parse_experience_table
+        from scripts.recall import _collect_experience_candidates, _scan_book_file
+
+        row = ("| SOL-0001 | 2026-12-01 | [net] | ws-01 | Timeout issue "
+               "| Fix applied |\n")
+        plain = R2_BOOK_HDR + row
+        fm = R2_BOOK_FM + plain
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            book = root / "experience" / "solutions.md"
+
+            book.write_text(fm, encoding="utf-8")
+            skipped: list = []
+            cands_fm = _collect_experience_candidates(root, skipped)
+            book.write_text(plain, encoding="utf-8")
+            cands_plain = _collect_experience_candidates(root, skipped)
+            self.assertEqual(cands_fm, cands_plain)  # 1) candidate collection
+            self.assertEqual(len(cands_fm), 1)
+
+            book.write_text(fm, encoding="utf-8")
+            c1, d1 = _scan_book_file(
+                root, "experience/solutions.md", "SOL", "solution",
+                "PREVIOUS SOLUTIONS", {("SOL", 1)}, skipped,
+            )  # 2) bounded-scan path
+            self.assertEqual(len(c1), 1)
+            self.assertEqual(d1, {"SOL-0001": "experience/solutions.md"})
+
+            h_plain, d_plain, _ = _parse_experience_table(plain)  # 3) compact parser
+            h_fm, d_fm, _ = _parse_experience_table(fm)
+            self.assertEqual(d_plain, d_fm)  # data rows identical
+            self.assertIn("---", h_fm[0])  # fm rides header_lines (documented)
+
+            self.assertIn("---", _iter_unfenced_lines(fm))  # 4) pass-through
+
+    def test_compact_rotation_preserves_book_frontmatter(self):
+        from scripts.compact_memory import compact_experience
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            rows = "".join(
+                f"| SOL-{i:04d} | 2026-12-01 | [net] | ws-01 | Issue {i} | Fix {i} |\n"
+                for i in range(1, 7)
+            )
+            (root / "experience" / "solutions.md").write_text(
+                R2_BOOK_FM + R2_BOOK_HDR + rows, encoding="utf-8"
+            )
+            result = compact_experience(
+                root, max_rows=5, keep_rows=2, dry_run=False, month_stamp="202612"
+            )
+            self.assertEqual(result["status"], "COMPACTED")
+            live = (root / "experience" / "solutions.md").read_text(encoding="utf-8")
+            self.assertTrue(live.startswith("---\nlast_verified:"))  # fm survives
+            self.assertNotIn("SOL-0001", live)  # rotation happened
+            archive = (root / "archive" / "experience" / "solutions_202612.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("SOL-0001", archive)
+
+
 if __name__ == "__main__":
     unittest.main()

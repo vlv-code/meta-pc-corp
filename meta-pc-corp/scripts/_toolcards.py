@@ -55,6 +55,8 @@ import json
 import re
 from pathlib import Path, PurePosixPath
 
+from scripts._realstate import inspect_script
+
 LIFECYCLE_STATUSES = ("draft", "syntax_checked", "tested", "verified", "deprecated")
 UNVERIFIED_MODIFIED = "unverified_modified"
 
@@ -187,3 +189,37 @@ def collect_tool_integrity(
     unverified.sort(key=lambda item: item["path"])
     invalid.sort(key=lambda item: item["card"])
     return unverified, invalid
+
+
+def collect_catalog_marks(root: Path, catalog_tools: list[dict]) -> list[dict]:
+    """D2/R2 (adjudicated H7-A, packet h-c21f0e2eb3b5): per-catalog-row
+    real-state marks — detection rides ``_realstate.inspect_script`` (H1).
+
+    Marked rows: missing / empty / unreadable-corrupt / present-changed.
+    DECLARED labels are never marks: ``deprecated`` stays a declared status
+    (the honest-visibility policy — never silently dropped); a present file
+    without a hash baseline carries NO mark (the honest gap — risk #8);
+    schema-malformed cards stay in the ``invalid_tool_cards`` lane."""
+    marks: list[dict[str, str]] = []
+    for tool in catalog_tools:
+        rel = str(tool.get("path") or "").strip().replace("\\", "/")
+        if not rel:
+            continue
+        card_path = root / card_rel_for(rel)
+        card = None
+        if card_path.is_file():
+            data, _error = load_valid_card(card_path)
+            card = data
+        verdict = inspect_script(root, rel, card)
+        state = verdict["real_state"]
+        if state is None or state == "present-matching":
+            continue
+        marks.append(
+            {
+                "name": str(tool.get("name") or ""),
+                "path": rel,
+                "declared_status": str(tool.get("status") or ""),
+                "real_state": state,
+            }
+        )
+    return marks
