@@ -1022,5 +1022,837 @@ class TestC2RecallRecognition(unittest.TestCase):
         self.assertNotIn("subject_claims", sols2[f"{C2_CODE}-SOL-0003"])
 
 
+# ---------------------------------------------------------------------------
+# D1/R1 PHASE-2 (adjudicated packet h-349a0296b50d — operator ruling
+# G1-C/G2-B/G3-D/G4-C/G5-C VERBATIM + coupling bounds): budget reservation +
+# exact-ID pre-seed (G2), RU morphology — re-query-on-empty + workspace
+# synonym dictionary (G3), optional format knobs + measurement (G4), additive
+# JSON-surface provenance (G5). Families (a)-(g) per the release. Guards
+# re-assert the accounting/tiny-budget/byte-identity pins and the C2 recall
+# contract. Eval-pair corpus: 12 DE-IDENTIFIED synthetic RU pairs + 4 noise
+# controls (privacy fixture discipline: generic office vocabulary only — no
+# real org names, no personal data; no sensitive-looking literals, so no
+# split-concatenation needed).
+# ---------------------------------------------------------------------------
+
+R1_FILLER = "placeholder detail text for the draft tool record. "
+
+R1_SOLUTIONS_HDR6 = (
+    "# Verified Solutions\n\n"
+    "intro line\n\n"
+    "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+
+R1_SOLUTION_ROW = (
+    "| SOL-0001 | 2026-12-01 | [net] | ws-01 | Resolver timeout on the IPv6 path "
+    "| Pin the resolver to IPv4 via a hosts-file override; verified on ws-01 |\n"
+)
+
+# The Fact-1 crowd: every draft snippet is 221 chars, the solution snippet is
+# 105 — under budget 4000 the fragments exhaust the leftover (18x221=3978,
+# leftover 22 < 105) and today's sequential pack DROPS the only solution.
+R1_CROWD_TOTAL = 26  # 25 drafts + 1 solution; all match «resolver»
+
+R1_ARCH_REL = "archive/experience/solutions_202611.md"
+R1_ARCH_ROW = (
+    "| SOL-0004 | 2026-11-09 | [net] | ws-04 | Resolver lease expiry on the archive path "
+    "| Renew the resolver lease via the scheduled hosts-override refresh; verified under "
+    "load; rollback window 15 minutes |\n"
+)
+R1_COMP_REL = "archive/experience/solutions_202610.md"
+R1_COMP_ROW = (
+    "| A4F0-SOL-0008 | 2026-10-08 | [net] | ws-08 | Resolver lease expiry composite "
+    "| Renew via the scheduled hosts-override refresh; verified under load; rollback 15 min |\n"
+)
+
+# Captured at HEAD 828075f (pre-R1): today's EXACT text render for
+# _workspace_a + «zephyrshelf» @ budget 4000 — the G4 default-off byte-identity
+# guard literal (both knobs OFF ⇒ the text surface does not move).
+R1_GUARD_TEXT_ZEPHYRSHELF = (
+    '[RECALL] status=OK query="zephyrshelf" budget=4000 matches=5 dropped=0\n'
+    "== RELEVANT TOOLS ==\n"
+    "- [list-depts] tools/scripts/list_depts.py (verified, score=5) "
+    "List zephyrshelf units\n"
+    "== RELEVANT KNOWLEDGE ==\n"
+    "- [knowledge/organization/departments.md] knowledge/organization/departments.md "
+    "(note, score=4) Map zephyrshelf units onto departments and cost centers.\n"
+    "- [workflows/onboard_workstation.md] workflows/onboard_workstation.md "
+    "(workflow, score=1) Provision the quarknet endpoint and register the asset in "
+    "zephyrshelf.\n"
+    "== KNOWN PITFALLS ==\n"
+    "- [OBS-0001] experience/observations.md (observation, score=1) zephyrshelf paging "
+    "is case-sensitive \u2192 normalize the query before searching\n"
+    "== PREVIOUS SOLUTIONS ==\n"
+    "- [SOL-0001] experience/solutions.md (solution, score=1) zephyrshelf timeout on "
+    "large org charts \u2192 raise the timeout and retry once\n"
+)
+
+# Captured at HEAD 828075f: the exact solution snippet (C2 outcome isolation —
+# summary → outcome ONLY; G5 must not touch it).
+R1_SOLUTION_SNIPPET = (
+    "Resolver timeout on the IPv6 path \u2192 Pin the resolver to IPv4 via a hosts-file "
+    "override; verified on ws-01"
+)
+
+# RU morphology fixture (de-identified generic vocabulary, from the phase-1
+# recon reproduction): the inflected triple «структура подразделений» (1 hit),
+# «покажи структуру подразделения» (0 today), «подраздел» (1 hit).
+R1_ORG_NOTES = (
+    "# Справочник структуры\n\n"
+    "Заметка: структура подразделений отдела — координирует отдел А; "
+    "вопрос к руководителю направления.\n"
+)
+
+# Workspace synonym dictionary page (synthetic operator-curated content; the
+# page lives under personalization/ — per-workspace, never product-shipped).
+R1_SYNONYM_PAGE = (
+    "# Синонимы — локальная страница оператора (синтетика)\n"
+    "согласование = утверждение, аппробация\n"
+)
+R1_CONSENT_NOTES = "# Заметки\n\nСогласование правил ведёт реестр.\n"
+
+# Evaluation protocol (adjudicated G3): 12 de-identified RU query pairs —
+# (canonical, inflected/variant). The variant side is the zero-hit morphology
+# shape the auditor reported; post-R1 every pair must resolve (re-query or
+# dictionary). 4 noise controls must stay at zero matches (false-positive
+# measurement BEFORE adoption).
+R1_EVAL_PAIRS = (
+    ("структура", "структуру"),
+    ("изменение", "изменения"),
+    ("заявка", "заявки"),
+    ("доступ", "доступу"),
+    ("подразделение", "подразделения"),
+    ("отчёт", "отчёты"),
+    ("резерв", "резервной"),
+    ("уведомление", "уведомления"),
+    ("журнал", "журнале"),
+    ("расписание", "расписанию"),
+    ("администратор", "администратора"),
+    ("согласование", "утверждение"),  # the dictionary pair
+)
+R1_EVAL_NOISE = (
+    "квантовый паровоз",
+    "флюгер перрон",
+    "кактус гитара",
+    "облепиха вензель",
+)
+R1_EVAL_CORPUS = {
+    "knowledge/org-notes.md": R1_ORG_NOTES,
+    "knowledge/registry.md": "# Реестр\n\nУчёт изменений в реестре ведёт дежурный администратор.\n",
+    "knowledge/requests.md": "# Заявки\n\nСогласование правил ведёт реестр заявок.\n",
+    "knowledge/access.md": "# Доступ\n\nДоступ к реестру выдаёт администратор.\n",
+    "knowledge/reports.md": "# Отчёты\n\nОтчёты по резерву формируются ежемесячно.\n",
+    "knowledge/backup.md": "# Резервные копии\n\nРезервная копия реестра хранится отдельно.\n",
+    "knowledge/staff.md": "# Штат\n\nШтатное расписание утверждает отдел-кадров.\n",
+    "knowledge/notifications.md": "# Уведомления\n\nУведомления о журнале приходят автоматически.\n",
+}
+
+
+def _r1_crowd(root: Path, drafts: int = 25) -> None:
+    """Fact-1 fixture promoted from the phase-1 recon driver: one solution row +
+    N drafts whose docstrings yield 221-char snippets; «resolver» matches all."""
+    _write(root / "experience" / "solutions.md", R1_SOLUTIONS_HDR6 + R1_SOLUTION_ROW)
+    for i in range(1, drafts + 1):
+        doc = (
+            f"Draft probe {i:02d} — resolver cache sync working notes. "
+            + R1_FILLER * 3
+            + " closing remarks."
+        )
+        _write(
+            root / "tools" / "drafts" / f"probe_{i:02d}.py",
+            f'"""{doc.strip()}"""\nprint("probe {i}")\n',
+        )
+
+
+def _r1_archived(root: Path, rel: str, row: str, index_entries: dict | None) -> None:
+    """Archive fixture + optional runtime-index entries (P4 lookup paths)."""
+    (root / "archive" / "experience").mkdir(parents=True, exist_ok=True)
+    _write(root / rel, R1_SOLUTIONS_HDR6 + row)
+    if index_entries is not None:
+        _write(
+            root / ".attic" / "runtime" / "experience_ids.json",
+            json.dumps({"schema": 1, "entries": index_entries}) + "\n",
+        )
+
+
+def _r1_eval_workspace(root: Path) -> None:
+    """Evaluation-protocol fixture: synthetic de-identified RU corpus + the
+    operator dictionary page (synthetic synonyms only)."""
+    for rel, text in R1_EVAL_CORPUS.items():
+        _write(root / rel, text)
+    _write(root / "personalization" / "synonyms.md", R1_SYNONYM_PAGE)
+
+
+class TestR1Reservation(unittest.TestCase):
+    """Family (a): G2 best-first round-robin reservation — the auditor's test
+    seed + the accounting/tiny-budget guards + the deterministic total
+    tie-break order (status rank, last_verified — today's signals only)."""
+
+    def test_drafts_do_not_crowd_out_the_only_previous_solution(self):
+        """The test seed named by the auditor: under the Fact-1 crowd the
+        reservation pass packs each non-empty section's BEST entry before
+        today's greedy — the only solution SURVIVES; the accounting identity
+        (sum ≤ budget ∧ dropped = total − emitted) survives the reservation."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            payload = recall_workspace(root, "resolver", budget=4000)
+            sections = payload["sections"]
+            self.assertEqual(list(sections.keys()), SECTION_KEYS)  # section ORDER untouched
+            self.assertEqual(
+                [e["id"] for e in sections["PREVIOUS SOLUTIONS"]], ["SOL-0001"]
+            )
+            emitted = sum(len(s) for s in sections.values())
+            self.assertGreater(emitted, 1)
+            total_snips = sum(len(e["snippet"]) for s in sections.values() for e in s)
+            self.assertLessEqual(total_snips, 4000)
+            self.assertEqual(payload["dropped_by_budget"], R1_CROWD_TOTAL - emitted)
+            self.assertIn(
+                "tools/drafts/probe_01.py",
+                [e["path"] for e in sections["RELEVANT TOOLS"]],
+            )
+
+    def test_accounting_identity_holds_under_tighter_budget(self):
+        """L367 guard re-asserted on the crowd fixture at a tighter budget:
+        composition changes, accounting doesn't."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            payload = recall_workspace(root, "resolver", budget=1000)
+            emitted = sum(len(s) for s in payload["sections"].values())
+            total_snips = sum(len(e["snippet"]) for s in payload["sections"].values() for e in s)
+            self.assertLessEqual(total_snips, 1000)
+            self.assertGreaterEqual(emitted, 1)
+            self.assertEqual(payload["dropped_by_budget"], R1_CROWD_TOTAL - emitted)
+
+    def test_reservation_rank_status_tiebreak_verified_outranks_draft(self):
+        """G2 total tie-break: equal scores → the card effective_status rank
+        decides the section's best (verified > unregistered/draft). Today's
+        path-lex order packs the DRAFT first (aaa_draft < zzz_verified)."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = '"""Zephyrwidget probe."""\n'
+            _write(root / "tools" / "drafts" / "aaa_draft.py", body)
+            _write(root / "tools" / "scripts" / "zzz_verified.py", body)
+            _write(
+                root / "tools" / "scripts" / "zzz_verified.meta.json",
+                json.dumps(
+                    {"name": "zg-verified", "status": "verified", "sha256": _canon_hash(body.encode("utf-8"))}
+                )
+                + "\n",
+            )
+            # Equal scores by construction (identical texts; the card carries no
+            # purpose/tags so the merged body keeps exactly one match hit).
+            huge = recall_workspace(root, "zephyrwidget", budget=10**6)
+            tools = {e["path"]: e for e in huge["sections"]["RELEVANT TOOLS"]}
+            self.assertEqual(
+                set(tools), {"tools/drafts/aaa_draft.py", "tools/scripts/zzz_verified.py"}
+            )
+            self.assertEqual(tools["tools/drafts/aaa_draft.py"]["score"],
+                             tools["tools/scripts/zzz_verified.py"]["score"])
+            L = len(tools["tools/scripts/zzz_verified.py"]["snippet"])
+            payload = recall_workspace(root, "zephyrwidget", budget=L)
+            self.assertEqual(
+                [e["path"] for e in payload["sections"]["RELEVANT TOOLS"]],
+                ["tools/scripts/zzz_verified.py"],
+            )
+
+    def test_reservation_rank_last_verified_tiebreak_newer_wins(self):
+        """G2 total tie-break: knowledge last_verified ↓ (where parseable)
+        decides the section's best. Today's path-lex packs the OLDER page
+        (aaa_old); R1 packs the NEWER one (zzz_new) under budget == one
+        identical snippet."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "knowledge" / "aaa_old.md",
+                "---\nkind: note\nlast_verified: 2026-01-01\n---\n# Registry\n\nRegistry sync alpha.\n",
+            )
+            _write(
+                root / "knowledge" / "zzz_new.md",
+                "---\nkind: note\nlast_verified: 2026-12-01\n---\n# Registry\n\nRegistry sync beta note.\n",
+            )
+            huge = recall_workspace(root, "registry", budget=10**6)
+            entries = huge["sections"]["RELEVANT KNOWLEDGE"]
+            self.assertEqual(
+                sorted(e["path"] for e in entries),
+                ["knowledge/aaa_old.md", "knowledge/zzz_new.md"],
+            )
+            by_path = {e["path"]: e for e in entries}
+            L_old = len(by_path["knowledge/aaa_old.md"]["snippet"])
+            L_new = len(by_path["knowledge/zzz_new.md"]["snippet"])
+            self.assertEqual(L_old, L_new)  # fixture contract: identical snippets
+            # Budget == ONE snippet: today's path-lex packs the OLDER page;
+            # R1's last_verified rank (newer first) packs the NEWER one.
+            payload = recall_workspace(root, "registry", budget=L_new)
+            self.assertEqual(
+                [e["path"] for e in payload["sections"]["RELEVANT KNOWLEDGE"]],
+                ["knowledge/zzz_new.md"],
+            )
+
+    def test_reservation_determinism_crowded_fixture(self):
+        """L564 guard extended: repeated runs byte-identical with the
+        reservation tie-breaks active (CLI JSON)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            rc1, out1, _ = _run_main(["--query", "resolver", "--root", str(root), "--json"])
+            rc2, out2, _ = _run_main(["--query", "resolver", "--root", str(root), "--json"])
+            self.assertEqual((rc1, out1), (rc2, out2))
+            self.assertEqual(rc1, 0)
+
+
+class TestR1IdFirst(unittest.TestCase):
+    """Family (b): exact-ID-first structural guarantee — P4 archive-ID hits
+    PRE-SEED the pack (never reservation-competed); the C2 composite key path
+    and the INFO-2 bounded scan stay untouched."""
+
+    def test_exact_id_lookup_survives_crowd_and_tiny_budget(self):
+        """At budget == one fragment snippet (221), today packs the fragment;
+        the pre-seeded archived ID entry (158) survives FIRST. At the full
+        budget the crowd no longer hides any section."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            _r1_archived(
+                root, R1_ARCH_REL, R1_ARCH_ROW, {"SOL-0004": R1_ARCH_REL}
+            )
+            big = recall_workspace(root, "SOL-0004 resolver", budget=10**6)
+            big_ids = {e["id"] for s in big["sections"].values() for e in s}
+            self.assertIn("SOL-0004", big_ids)
+            self.assertIn("SOL-0001", big_ids)
+            L_frag = len(big["sections"]["RELEVANT TOOLS"][0]["snippet"])
+            self.assertEqual(L_frag, 221)  # fixture contract (capture-verified)
+
+            payload = recall_workspace(root, "SOL-0004 resolver", budget=L_frag)
+            emitted = [e["id"] for s in payload["sections"].values() for e in s]
+            self.assertEqual(emitted, ["SOL-0004"])  # pre-seed wins the first slot
+            self.assertEqual(payload["dropped_by_budget"], 26)  # 27 total − 1 emitted
+
+    def test_composite_id_preseed_via_untouched_bounded_scan(self):
+        """C2 composite keys + INFO-2 DEFER: a composite archived ID with NO
+        index entry resolves via the bounded scan (today's path, unchanged) and
+        pre-seeds under the crowd — the scan path is load-bearing, not rewritten."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            _r1_archived(root, R1_COMP_REL, R1_COMP_ROW, None)  # NO index at all
+            big = recall_workspace(root, "A4F0-SOL-0008 resolver", budget=10**6)
+            sols = {e["id"]: e for e in big["sections"]["PREVIOUS SOLUTIONS"]}
+            self.assertIn("A4F0-SOL-0008", sols)
+            self.assertEqual(sols["A4F0-SOL-0008"]["id_source"], "column")
+            L_frag = len(big["sections"]["RELEVANT TOOLS"][0]["snippet"])
+            payload = recall_workspace(root, "A4F0-SOL-0008 resolver", budget=L_frag)
+            emitted = [e["id"] for s in payload["sections"].values() for e in s]
+            self.assertEqual(emitted, ["A4F0-SOL-0008"])
+
+    def test_c2_guards_green_under_reservation(self):
+        """Family (g): the C2 recall contract holds with reservation active —
+        composite ID identity + authorship isolation on the stamped crowd row."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "experience" / "solutions.md",
+                C2_SOLUTIONS_HEADER9
+                + f"| {C2_CODE}-SOL-0001 | 2026-12-01 | [net] | ws-01 | Resolver timeout "
+                + f"on the IPv6 path | Pin the resolver to IPv4 fallback | {C2_CODE}:agent "
+                + "| resolver-timeout | SOL-0001 |\n",
+            )
+            for i in range(1, 26):
+                doc = (
+                    f"Draft probe {i:02d} — resolver cache sync working notes. "
+                    + R1_FILLER * 3
+                    + " closing remarks."
+                )
+                _write(root / "tools" / "drafts" / f"probe_{i:02d}.py",
+                       f'"""{doc.strip()}"""\nprint("probe {i}")\n')
+            payload = recall_workspace(root, "resolver", budget=4000)
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols], [f"{C2_CODE}-SOL-0001"])
+            self.assertEqual(sols[0]["id_source"], "column")
+            snippet = sols[0]["snippet"]
+            self.assertNotIn(f"{C2_CODE}:agent", snippet)
+            self.assertNotIn("resolver-timeout", snippet)
+            self.assertNotIn("SOL-0001", snippet)  # derived_from column isolated too
+
+
+class TestR1Morphology(unittest.TestCase):
+    """Family (c): G3-D — re-query-on-empty (zero precision loss on non-empty,
+    honest payload logging, deterministic prefixes ≥4) + the workspace synonym
+    dictionary (graceful absent/corrupt, never product-shipped)."""
+
+    def _ru_root(self, tmp: str) -> Path:
+        root = Path(tmp)
+        _write(root / "knowledge" / "org-notes.md", R1_ORG_NOTES)
+        return root
+
+    def test_ru_inflected_triple_resolves_via_logged_requery(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._ru_root(tmp)
+            p1 = recall_workspace(root, "структура подразделений", budget=4000)
+            self.assertTrue(sum(len(s) for s in p1["sections"].values()))
+            self.assertNotIn("requery", p1)  # non-empty NEVER re-queries
+
+            p2 = recall_workspace(root, "покажи структуру подразделения", budget=4000)
+            self.assertTrue(
+                sum(len(s) for s in p2["sections"].values()),
+                "the inflected triple must resolve via the empty-result re-query",
+            )
+            rq = p2["requery"]
+            self.assertEqual(p2["query"], "покажи структуру подразделения")  # honest
+            self.assertIsInstance(rq["variant_tokens"], list)
+            self.assertTrue(rq["variant_tokens"])
+            self.assertGreaterEqual(rq["matches_after"], 1)
+            # the bounded prefix floor: every variant is 4+ characters
+            self.assertTrue(all(len(t) >= 4 for t in rq["variant_tokens"]))
+
+            p3 = recall_workspace(root, "подраздел", budget=4000)
+            self.assertTrue(sum(len(s) for s in p3["sections"].values()))
+            self.assertNotIn("requery", p3)
+
+    def test_requery_fires_only_on_empty_and_logs_zero_honestly(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._ru_root(tmp)
+            payload = recall_workspace(root, "квантовый паровоз", budget=4000)
+            for entries in payload["sections"].values():
+                self.assertEqual(entries, [])
+            self.assertIn("requery", payload)
+            self.assertEqual(payload["requery"]["matches_after"], 0)
+
+            # tokens too short to shorten (2-4 chars): no variants exist →
+            # the retry is pointless → no re-query log (nothing to expand).
+            short = recall_workspace(root, "жук", budget=4000)
+            self.assertNotIn("requery", short)
+
+    def test_requery_determinism(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._ru_root(tmp)
+            rc1, out1, _ = _run_main(
+                ["--query", "покажи структуру подразделения", "--root", str(root), "--json"]
+            )
+            rc2, out2, _ = _run_main(
+                ["--query", "покажи структуру подразделения", "--root", str(root), "--json"]
+            )
+            self.assertEqual((rc1, out1), (rc2, out2))
+            self.assertEqual(rc1, 0)
+
+    def test_synonym_dictionary_expands_matches_and_logs(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root / "knowledge" / "notes.md", R1_CONSENT_NOTES)
+            _write(root / "personalization" / "synonyms.md", R1_SYNONYM_PAGE)
+            payload = recall_workspace(root, "утверждение", budget=4000)
+            knowledge = payload["sections"]["RELEVANT KNOWLEDGE"]
+            self.assertEqual([e["path"] for e in knowledge], ["knowledge/notes.md"])
+            self.assertEqual(
+                payload["dictionary"]["expansions"],
+                {"утверждение": ["согласование", "аппробация"]},
+            )
+            self.assertNotIn("requery", payload)  # dictionary made it non-empty
+
+    def test_dictionary_absent_or_corrupt_graceful(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # absent: zero behavior change (today's bytes) — no dictionary key.
+            root = self._ru_root(tmp)
+            payload = recall_workspace(root, "структура", budget=4000)
+            self.assertNotIn("dictionary", payload)
+            self.assertTrue(sum(len(s) for s in payload["sections"].values()))
+
+            # corrupt (undecodable): graceful skip, honest note, never a crash.
+            _write(root / "personalization" / "synonyms.md", R1_SYNONYM_PAGE)
+            (root / "personalization" / "synonyms.md").write_bytes(b"\xff\xfe\x00\x01 junk")
+            payload2 = recall_workspace(root, "структура", budget=4000)
+            self.assertEqual(payload2["status"], "OK")
+            self.assertEqual(payload2["dictionary"], {"page": "personalization/synonyms.md", "skipped": "unreadable"})
+            self.assertTrue(sum(len(s) for s in payload2["sections"].values()))
+
+            # malformed lines (no separator): ignored gracefully.
+            _write(root / "personalization" / "synonyms.md", "garbage line without separator\n=\n")
+            payload3 = recall_workspace(root, "структура", budget=4000)
+            self.assertEqual(payload3["status"], "OK")
+            self.assertEqual(payload3["dictionary"]["expansions"], {})
+
+
+class TestR1EvalProtocol(unittest.TestCase):
+    """Adjudicated G3 evaluation protocol: the 12 de-identified RU pairs must
+    all resolve post-R1; the 4 noise controls stay at zero (false-match + noise
+    measured BEFORE adoption); the rendered-size delta stays bounded."""
+
+    def test_eval_pairs_resolve_and_noise_stays_zero(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_eval_workspace(root)
+            unresolved = []
+            for canonical, variant in R1_EVAL_PAIRS:
+                for query in (canonical, variant):
+                    payload = recall_workspace(root, query, budget=4000)
+                    total = sum(len(s) for s in payload["sections"].values())
+                    if total == 0:
+                        unresolved.append(query)
+            self.assertEqual(unresolved, [], f"pairs must resolve post-R1: {unresolved}")
+
+            false_positives = []
+            for query in R1_EVAL_NOISE:
+                payload = recall_workspace(root, query, budget=4000)
+                total = sum(len(s) for s in payload["sections"].values())
+                if total != 0:
+                    false_positives.append(query)
+            self.assertEqual(false_positives, [], f"noise controls must stay zero: {false_positives}")
+
+    def test_eval_protocol_rendered_size_delta_bounded(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_eval_workspace(root)
+            base = recall_workspace(root, "структура", budget=4000)
+            variant = recall_workspace(root, "структуру", budget=4000)
+            delta = (
+                len(json.dumps(variant, ensure_ascii=False, indent=2))
+                - len(json.dumps(base, ensure_ascii=False, indent=2))
+            )
+            self.assertIn("requery", variant)  # the delta source: honest logging
+            self.assertLess(delta, 4000)
+
+
+class TestR1FormatKnobs(unittest.TestCase):
+    """Family (d): G4-C — both knobs default OFF (today's bytes identical:
+    text guard literal + entry-field guard), --max-answer-chars drops entries
+    WITH a count (never silent cuts), --compact one-line entries, measurement
+    fields truthful."""
+
+    def test_default_off_text_bytes_identical(self):
+        """G4 guard: both knobs OFF → the TEXT render is byte-identical to the
+        capture at HEAD 828075f."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            rc, out, _ = _run_main(["--query", "zephyrshelf", "--root", str(root)])
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, R1_GUARD_TEXT_ZEPHYRSHELF)
+
+    def test_default_off_entry_fields_identical(self):
+        """JSON guard: every today-key of a pinned entry keeps its today-value
+        (the additive R1 keys — provenance/measure/answer_dropped — are the
+        adjudicated additions; field-level pins stay safe)."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            payload = recall_workspace(root, "zephyrshelf", budget=4000)
+            tools = payload["sections"]["RELEVANT TOOLS"]
+            self.assertEqual(len(tools), 1)
+            entry = tools[0]
+            self.assertEqual(
+                {k: entry[k] for k in ("id", "path", "title", "score", "snippet", "kind", "status")},
+                {
+                    "id": "list-depts",
+                    "path": "tools/scripts/list_depts.py",
+                    "title": "List zephyrshelf units",
+                    "score": 5,
+                    "snippet": "List zephyrshelf units",
+                    "kind": "tool",
+                    "status": "verified",
+                },
+            )
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual(
+                {k: sols[0][k] for k in ("id", "path", "title", "score", "snippet", "kind", "id_source")},
+                {
+                    "id": "SOL-0001",
+                    "path": "experience/solutions.md",
+                    "title": "runtime",
+                    "score": 1,
+                    "snippet": "zephyrshelf timeout on large org charts \u2192 raise the timeout and retry once",
+                    "kind": "solution",
+                    "id_source": "column",
+                },
+            )
+
+    def test_max_answer_chars_drops_with_count_never_cuts(self):
+        from scripts.recall import recall_workspace
+        from scripts.recall import render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            huge = recall_workspace(root, "resolver", budget=4000)
+            whole_snippets = {
+                e["snippet"] for s in huge["sections"].values() for e in s
+            }
+            capped = recall_workspace(root, "resolver", budget=4000, max_answer_chars=600)
+            rendered = render_recall_text(capped)
+            self.assertLessEqual(len(rendered), 600)
+            self.assertGreater(capped["answer_dropped"], 0)
+            emitted = [e for s in capped["sections"].values() for e in s]
+            for e in emitted:
+                self.assertIn(e["snippet"], whole_snippets)  # whole or absent — never cut
+                self.assertLessEqual(len(e["snippet"]), 240)
+            # accounting survives the cap: packed + budget-dropped + cap-dropped
+            # == total matching candidates.
+            self.assertEqual(
+                capped["dropped_by_budget"]
+                + capped["answer_dropped"]
+                + len(emitted),
+                R1_CROWD_TOTAL,
+            )
+
+    def test_compact_renders_one_line_entries_with_id_and_path(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            rc, out, _ = _run_main(
+                ["--query", "zephyrshelf", "--root", str(root), "--compact"]
+            )
+            self.assertEqual(rc, 0)
+            self.assertNotIn("[RECALL]", out)  # minimal structural headers
+            self.assertNotIn("(none)", out)
+            payload = recall_workspace(root, "zephyrshelf", budget=4000)
+            expected = sum(len(s) for s in payload["sections"].values())
+            entry_lines = [ln for ln in out.split("\n") if ln.startswith("- [")]
+            self.assertEqual(len(entry_lines), expected)
+            for line in entry_lines:
+                self.assertIn("]", line)
+                self.assertIn("/", line)  # path retained
+            for header in SECTION_KEYS:
+                self.assertIn(f"== {header} ==", out)
+
+    def test_measurement_fields_truthful(self):
+        from scripts.recall import recall_workspace
+        from scripts.recall import render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            payload = recall_workspace(root, "zephyrshelf", budget=4000)
+            measure = payload["measure"]
+            self.assertEqual(measure["text_chars"], len(render_recall_text(payload)))
+            core = {k: v for k, v in payload.items() if k != "measure"}
+            self.assertEqual(
+                measure["json_chars"], len(json.dumps(core, ensure_ascii=False, indent=2))
+            )
+            expected_entries = [
+                {"id": e["id"], "path": e["path"], "title": e["title"]}
+                for section in payload["sections"].values()
+                for e in section
+            ]
+            self.assertEqual(measure["entries"], expected_entries)
+
+    def test_max_answer_chars_validation(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            with self.assertRaises(ValueError):
+                recall_workspace(root, "zephyrshelf", budget=4000, max_answer_chars=-1)
+            with self.assertRaises(ValueError):
+                recall_workspace(root, "zephyrshelf", budget=4000, max_answer_chars=True)
+            rc, _out, err = _run_main(
+                ["--query", "zephyrshelf", "--root", str(root), "--max-answer-chars", "-5"]
+            )
+            self.assertEqual(rc, 2)
+            self.assertIn("[RECALL-ERROR]", err)
+            with self.assertRaises(SystemExit) as ctx:
+                _run_main(["--query", "x", "--root", str(root), "--max-answer-chars", "abc"])
+            self.assertEqual(ctx.exception.code, 2)
+            # huge cap: nothing dropped.
+            payload = recall_workspace(root, "zephyrshelf", budget=4000, max_answer_chars=10**6)
+            self.assertEqual(payload["answer_dropped"], 0)
+
+
+class TestR1Provenance(unittest.TestCase):
+    """Family (e): G5-C — additive `provenance` keys on the JSON surface only,
+    projected from EXISTING fields; the text snippet stays untouched (C2
+    outcome isolation); provenance lines render ONLY in the opt-in compact."""
+
+    def test_experience_provenance_projected_json_only(self):
+        from scripts.recall import recall_workspace
+        from scripts.recall import render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            payload = recall_workspace(root, "resolver", budget=4000)
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols], ["SOL-0001"])
+            entry = sols[0]
+            self.assertEqual(
+                entry["provenance"],
+                {
+                    "source": "ws-01",
+                    "known_error": "Resolver timeout on the IPv6 path",
+                    "limits": "Pin the resolver to IPv4 via a hosts-file override; verified on ws-01",
+                },
+            )
+            self.assertNotIn("alternatives", entry["provenance"])  # never invented
+            # C2 outcome isolation verbatim: the snippet is untouched.
+            self.assertEqual(entry["snippet"], R1_SOLUTION_SNIPPET)
+            # provenance lines NEVER render in the default text mode.
+            self.assertNotIn("prov:", render_recall_text(payload))
+
+    def test_tool_and_knowledge_provenance(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body = '"""Zephyrwidget probe."""\n'
+            _write(root / "tools" / "scripts" / "zg_tool.py", body)
+            _write(
+                root / "tools" / "scripts" / "zg_tool.meta.json",
+                json.dumps(
+                    {
+                        "name": "zg-tool",
+                        "status": "verified",
+                        "purpose": "Report zephyrwidget stats",
+                        "tags": ["widgets"],
+                        "sha256": _canon_hash(body.encode("utf-8")),
+                    }
+                )
+                + "\n",
+            )
+            _write(
+                root / "knowledge" / "notes.md",
+                "---\nkind: note\nlast_verified: 2026-12-01\n---\n# Zephyrwidget\n\nZephyrwidget notes.\n",
+            )
+            payload = recall_workspace(root, "zephyrwidget", budget=4000)
+            tool = payload["sections"]["RELEVANT TOOLS"][0]
+            self.assertEqual(
+                tool["provenance"],
+                {
+                    "source": "tools/scripts/zg_tool.py",
+                    "purpose": "Report zephyrwidget stats",
+                    "status": "verified",
+                    "tags": "widgets",
+                },
+            )
+            knowledge = payload["sections"]["RELEVANT KNOWLEDGE"][0]
+            self.assertEqual(
+                knowledge["provenance"],
+                {
+                    "source": "knowledge/notes.md",
+                    "title": "Zephyrwidget",
+                    "last_verified": "2026-12-01",
+                },
+            )
+
+    def test_compact_renders_provenance_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            rc, out, _ = _run_main(
+                ["--query", "resolver", "--root", str(root), "--compact"]
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("prov: source=ws-01", out)
+            self.assertIn("known_error=Resolver timeout on the IPv6 path", out)
+            self.assertIn("limits=Pin the resolver", out)
+
+
+class TestR1Adversarial(unittest.TestCase):
+    """Family (f): adversarial pins — budget semantics unchanged (zero/huge/
+    negative), empty-query fail-closed is EMPTY INPUT (the re-query covers
+    empty RESULTS, not empty INPUT), all-dropped graceful, zero-cap floor,
+    determinism under dictionary + expansion combined."""
+
+    def test_zero_budget_suppresses_content_without_requery(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            payload = recall_workspace(root, "resolver", budget=0)
+            for entries in payload["sections"].values():
+                self.assertEqual(entries, [])
+            self.assertEqual(payload["dropped_by_budget"], R1_CROWD_TOTAL)
+            self.assertNotIn("requery", payload)  # matches EXISTED — budget suppressed them
+            self.assertEqual(payload["answer_dropped"], 0)
+
+    def test_empty_query_fail_closed_unchanged(self):
+        """The G3 re-query covers empty RESULTS, not empty INPUT — the
+        fail-closed ValueError/rc-2 contract is untouched."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                recall_workspace(root, "", budget=4000)
+            with self.assertRaises(ValueError):
+                recall_workspace(root, "   ", budget=4000)
+            rc, _out, err = _run_main(["--query", ""])
+            self.assertEqual(rc, 2)
+            self.assertIn("[RECALL-ERROR]", err)
+
+    def test_all_dropped_under_tiny_budget_graceful(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            payload = recall_workspace(root, "resolver", budget=10)
+            for entries in payload["sections"].values():
+                self.assertEqual(entries, [])
+            self.assertEqual(payload["dropped_by_budget"], R1_CROWD_TOTAL)
+            self.assertNotIn("requery", payload)  # matches existed — all budget-dropped
+
+    def test_zero_cap_drops_all_entries_header_only(self):
+        from scripts.recall import recall_workspace
+        from scripts.recall import render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_crowd(root)
+            base = recall_workspace(root, "resolver", budget=4000)
+            packed = sum(len(s) for s in base["sections"].values())
+            capped = recall_workspace(root, "resolver", budget=4000, max_answer_chars=0)
+            self.assertEqual(capped["answer_dropped"], packed)
+            for entries in capped["sections"].values():
+                self.assertEqual(entries, [])
+            rendered = render_recall_text(capped)
+            self.assertNotIn("- [", rendered)  # the structural floor is never cut
+            self.assertIn("[RECALL]", rendered)
+
+    def test_determinism_dictionary_plus_expansion_combined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _r1_eval_workspace(root)
+            argv = ["--query", "покажи структуру подразделения", "--root", str(root), "--json"]
+            rc1, out1, _ = _run_main(argv)
+            rc2, out2, _ = _run_main(argv)
+            self.assertEqual((rc1, out1), (rc2, out2))
+            self.assertEqual(rc1, 0)
+            payload = json.loads(out1)
+            self.assertIn("dictionary", payload)  # page exists → honest record
+            self.assertEqual(payload["dictionary"]["expansions"], {})
+
+
 if __name__ == "__main__":
     unittest.main()

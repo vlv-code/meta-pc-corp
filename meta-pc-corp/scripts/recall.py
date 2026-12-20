@@ -29,9 +29,50 @@ never crashing the recall (see ``scripts/_toolcards.py`` for the schema).
 
 The ``--budget`` unit is CHARACTERS: the maximum total length of recalled
 entry snippets summed across all sections (structural headers, entry
-metadata, and paths do not count against it). Entries are packed greedily
-in fixed section order; an entry that does not fit is dropped and counted
-in ``dropped_by_budget``.
+metadata, and paths do not count against it). Packing follows the
+adjudicated G2 reservation: exact-ID archive hits PRE-SEED the pack (never
+reservation-competed); each non-empty section then reserves its BEST-ranked
+entry — score, verified-status rank, knowledge ``last_verified`` (today's
+signals only; the ranking function is the R2 freshness plug-in interface) —
+before today's global relevance greedy packs the leftover. Fit stays greedy,
+so tiny budgets degrade to the first section. An entry that does not fit is
+dropped and counted in ``dropped_by_budget``; the accounting identity
+``sum(snippets) <= budget`` and ``dropped == total - emitted`` survives any
+reservation, and the section order is never reordered.
+
+Empty-result morphology (adjudicated G3): a query with ZERO matches (nothing
+scored AND nothing budget-dropped) retries once with deterministic bounded
+prefix variants — every token of 5+ characters contributes its prefixes of
+``PREFIX_FLOOR`` (4) or more characters, longest first — and the expansion is
+logged honestly in the payload ``requery`` key. Non-empty results NEVER
+re-query (zero precision loss); the re-query covers empty RESULTS, never
+empty INPUT (fail-closed). The workspace synonym dictionary — an
+operator-curated page ``personalization/synonyms.md`` (per-workspace,
+gitignored/local, never product-shipped) — holds one group per line:
+``canonical = variant, variant, ...`` (case-folded; ``#`` comments, blank
+lines and malformed lines ignored; an unreadable page is skipped gracefully,
+never a crash). A query token that is a group member expands with the
+group's other members before scoring; the applied map is recorded in the
+payload ``dictionary`` key.
+
+Response format (adjudicated G4; both knobs default OFF → today's bytes):
+``--max-answer-chars`` limits the real size of the rendered answer —
+entries are DROPPED (worst relevance first, counted in ``answer_dropped``),
+never silently cut; the structural render floor is never trimmed.
+``--compact`` renders one-line entries (id+path+snippet retained) with
+minimal structural headers and provenance lines; text mode only.
+Measurement is ungated: ``measure`` reports the final text+JSON sizes
+(self-excluding, disclosed) with entry paths/titles. Every entry carries
+id+path — full text on demand = read the file at the path (no new surface).
+
+Provenance (adjudicated G5): additive ``provenance`` keys on the JSON
+surface ONLY, projected from EXISTING fields — experience: Target = source,
+Problem = known_error, Verified Solution = applicability limits; tool cards:
+purpose/tags/status; knowledge: frontmatter+body. The text render snippet is
+UNTOUCHED (the C2 outcome-isolation discipline — authorship never enters
+snippets); provenance lines render only in the opt-in compact format. NO
+schema is invented: the alternatives seam has no dedicated field on any
+surface today — alternatives stay preserved via full-text-on-demand only.
 """
 from __future__ import annotations
 
@@ -81,6 +122,15 @@ PATH_WEIGHT = 4
 TITLE_WEIGHT = 3
 ID_WEIGHT = 10
 
+# D1/R1 (adjudicated G3): the workspace synonym dictionary page — the format
+# is documented in the module docstring (operator-curated, never shipped).
+SYNONYM_PAGE_RELPATH = "personalization/synonyms.md"
+# The bounded prefix floor for the empty-result re-query variants.
+PREFIX_FLOOR = 4
+# D1/R1 (adjudicated G2): verified-status rank for the reservation tie-break
+# (card effective_status); entries without a declared status rank last.
+_STATUS_RANK = {"verified": 0, "unverified_modified": 1, "unregistered": 2, "draft": 2}
+
 _EXPERIENCE_SOURCES = (
     ("experience/solutions.md", "SOL", "solution", "PREVIOUS SOLUTIONS"),
     ("experience/failures.md", "FAIL", "failure", "KNOWN PITFALLS"),
@@ -126,6 +176,75 @@ def _query_tokens(query: str) -> list[str]:
             seen.add(tok)
             tokens.append(tok)
     return tokens
+
+
+def _prefix_variant_tokens(tokens: list[str]) -> list[str]:
+    """Deterministic bounded prefix variants for the empty-result re-query
+    (adjudicated G3): every token longer than ``PREFIX_FLOOR`` contributes
+    ALL its prefixes of ``PREFIX_FLOOR``+ characters (longest first); shorter
+    tokens pass through unchanged. The result equals the input when nothing
+    can be shortened (no retry information gain → the caller skips)."""
+    variants: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if len(tok) > PREFIX_FLOOR:
+            for k in range(len(tok) - 1, PREFIX_FLOOR - 1, -1):
+                prefix = tok[:k]
+                if prefix not in seen:
+                    seen.add(prefix)
+                    variants.append(prefix)
+        elif tok not in seen:
+            seen.add(tok)
+            variants.append(tok)
+    return variants
+
+
+def _load_synonym_groups(root: Path) -> tuple[list[list[str]], str]:
+    """Load the operator-curated synonym dictionary (adjudicated G3).
+
+    Returns ``(groups, page_state)`` with ``page_state`` one of ``absent`` /
+    ``readable`` / ``unreadable`` and ``groups`` the case-folded member lists
+    in file order. Malformed lines (no ``=``, single member) are skipped
+    gracefully; an unreadable page NEVER crashes the recall."""
+    path = root.joinpath(*SYNONYM_PAGE_RELPATH.split("/"))
+    if not path.is_file():
+        return [], "absent"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [], "unreadable"
+    groups: list[list[str]] = []
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        canonical, sep, variants = line.partition("=")
+        if not sep:
+            continue
+        members: list[str] = []
+        for raw in [canonical, *variants.split(",")]:
+            tok = raw.strip().casefold()
+            if tok and tok not in members:
+                members.append(tok)
+        if len(members) >= 2:
+            groups.append(members)
+    return groups, "readable"
+
+
+def _apply_dictionary(tokens: list[str], groups: list[list[str]]) -> dict[str, list[str]]:
+    """Expand query tokens through the dictionary (adjudicated G3): a token
+    that is a member of a group adds the group's OTHER members (file order).
+    Deterministic; returns the applied map ``{token: [added, ...]}``."""
+    applied: dict[str, list[str]] = {}
+    for group in groups:
+        for tok in tokens:
+            if tok not in group:
+                continue
+            added = applied.setdefault(tok, [])
+            for member in group:
+                if member != tok and member not in added:
+                    added.append(member)
+    return applied
 
 
 def _truncate(text: str) -> str:
@@ -293,6 +412,9 @@ def _collect_tool_candidates(root: Path, skipped: list[str]) -> list[dict[str, A
         )
         card_body = " ".join(p for p in (card_name, card_purpose, tags_text, card_status) if p)
         _apply_card(target, card_name, card_purpose, card_status, card_body)
+        if tags_text:
+            # D1/R1 (adjudicated G5): card tags ride the provenance projection.
+            target["tags"] = tags_text
 
     return list(by_path.values())
 
@@ -325,6 +447,9 @@ def _collect_knowledge_candidates(root: Path, skipped: list[str]) -> list[dict[s
                 "match_title": title,
                 "match_body": body,
                 "snippet_src": None,
+                # D1/R1 (adjudicated G2 tie-break + G5 projection): the
+                # frontmatter verification date where parseable.
+                "last_verified": str(meta.get("last_verified") or "").strip(),
                 "prio": 0,
             }
         )
@@ -426,6 +551,11 @@ def _experience_entry(
         # C2 F5-iii key (internal — surfaced only as the subject_claims
         # annotation when a subject carries contradictory claims).
         "subject": subject,
+        # D1/R1 (adjudicated G5): the cell projections for the additive
+        # provenance surface — internal keys, projected JSON-surface-only.
+        "target": target,
+        "summary": summary,
+        "outcome": outcome,
         "prio": 0,
     }
 
@@ -653,6 +783,41 @@ def _entry_snippet(cand: dict[str, Any], tokens: list[str]) -> str:
     return _truncate(cand["title"] or cand["path"])
 
 
+def _provenance_projection(cand: dict[str, Any]) -> dict[str, str]:
+    """D1/R1 (adjudicated G5): project provenance from EXISTING fields only —
+    experience: Target = source/scope link, Problem = known error, Verified
+    Solution = applicability limits; tool cards: purpose/tags/status;
+    knowledge/workflows: frontmatter + body. NO schema is invented: the
+    alternatives seam has no dedicated field on any surface today —
+    alternatives are preserved via full-text-on-demand only (every entry
+    carries id+path; read the file for the full text)."""
+    kind = str(cand.get("kind", ""))
+    prov: dict[str, str] = {}
+    if kind in ("solution", "failure", "observation"):
+        if cand.get("target"):
+            prov["source"] = str(cand["target"])
+        if cand.get("summary"):
+            prov["known_error"] = str(cand["summary"])
+        if cand.get("outcome"):
+            prov["limits"] = str(cand["outcome"])
+        return prov
+    if kind == "tool":
+        prov["source"] = str(cand["path"])
+        if cand.get("title"):
+            prov["purpose"] = str(cand["title"])
+        if cand.get("status"):
+            prov["status"] = str(cand["status"])
+        if cand.get("tags"):
+            prov["tags"] = str(cand["tags"])
+        return prov
+    prov["source"] = str(cand["path"])
+    if cand.get("title"):
+        prov["title"] = str(cand["title"])
+    if cand.get("last_verified"):
+        prov["last_verified"] = str(cand["last_verified"])
+    return prov
+
+
 def _public_entry(cand: dict[str, Any], score: int, snippet: str) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "id": cand["id"],
@@ -672,6 +837,11 @@ def _public_entry(cand: dict[str, Any], score: int, snippet: str) -> dict[str, A
         # C2 F5-iii: contradictory-claim annotation — BOTH sources listed,
         # nothing auto-resolved («последняя правка ≠ истина»).
         entry["subject_claims"] = cand["subject_claims"]
+    prov = _provenance_projection(cand)
+    if prov:
+        # D1/R1 (adjudicated G5): additive JSON-surface-only provenance —
+        # the TEXT render snippet stays untouched (C2 outcome isolation).
+        entry["provenance"] = prov
     return entry
 
 
@@ -695,9 +865,60 @@ def _annotate_subject_claims(candidates: list[dict[str, Any]]) -> None:
                 entry["subject_claims"] = sources
 
 
+def _reservation_order(
+    pairs: list[tuple[int, dict[str, Any]]]
+) -> list[tuple[int, dict[str, Any]]]:
+    """G2 deterministic TOTAL tie-break (adjudicated): score ↓, then
+    verified-status rank ↑ (card effective_status: verified >
+    unverified_modified > unregistered/draft), then knowledge ``last_verified``
+    ↓ (where parseable), then path/id lexicographic. Stable multi-sort (least
+    significant key first) composes the comparator. Consumes ONLY today's
+    signals — this ranking function is R2's plug-in interface (freshness /
+    repeatability invention is R2's job per the Q4 bounds)."""
+    ordered = list(pairs)
+    ordered.sort(key=lambda p: p[1]["path"])
+    ordered.sort(key=lambda p: p[1]["id"])
+    ordered.sort(key=lambda p: str(p[1].get("last_verified", "") or ""), reverse=True)
+    ordered.sort(key=lambda p: _STATUS_RANK.get(str(p[1].get("status", "")), 3))
+    ordered.sort(key=lambda p: -p[0])
+    return ordered
+
+
+def _worst_entry(payload: dict[str, Any]) -> tuple[str, int] | None:
+    """Deterministic cap-drop order (adjudicated G4 ``--max-answer-chars``):
+    the lowest-scoring entry first; ties drop the LAST display position in
+    the LAST section (worst relevance first). Returns ``(section, position)``
+    or ``None`` when no entries remain."""
+    best_key: tuple[int, int, int] | None = None
+    worst: tuple[str, int] | None = None
+    for sec_idx, section in enumerate(SECTION_KEYS):
+        entries = payload.get("sections", {}).get(section, [])  # type: ignore[union-attr]
+        for pos, entry in enumerate(entries):
+            key = (int(entry.get("score", 0)), -sec_idx, -pos)
+            if best_key is None or key < best_key:
+                best_key = key
+                worst = (section, pos)
+    return worst
+
+
 def _rank_and_pack(
-    candidates: list[dict[str, Any]], tokens: list[str], budget: int, query_norm: str
+    candidates: list[dict[str, Any]],
+    tokens: list[str],
+    budget: int,
+    query_norm: str,
+    preseed_keys: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[dict[str, list[dict[str, Any]]], int]:
+    """Pack ranked matches under the budget (adjudicated G2 reservation):
+    (0) exact-ID pre-seed — P4 archive-ID hits pack FIRST, never
+    reservation-competed; (1) reservation pass — each non-empty section packs
+    its BEST entry (reservation order) against the shared leftover, in
+    SECTION_KEYS order (a best that does not fit flows through to pass 2);
+    (2) today's global relevance greedy over the leftover. Fit stays greedy —
+    tiny budgets degrade to today's pinned behavior. The accounting identity
+    survives any reservation: ``sum(snippets) <= budget`` and ``dropped ==
+    total - emitted``. Display order within sections is today's
+    ``(-score, path, id)`` regardless of packing priority; the section order
+    is never reordered."""
     ranked: list[tuple[int, dict[str, Any]]] = []
     for cand in candidates:
         score = _score_candidate(tokens, cand, query_norm)
@@ -713,23 +934,75 @@ def _rank_and_pack(
     packed: dict[str, list[dict[str, Any]]] = {k: [] for k in SECTION_KEYS}
     remaining = budget
     dropped = 0
+    consumed: set[tuple[str, str]] = set()
+
+    # (0) exact-ID-first: archive-ID hits pre-seed the pack (P4 path).
     for section in SECTION_KEYS:
         for score, cand in sections[section]:
+            key = (str(cand["path"]), str(cand["id"]))
+            if key not in preseed_keys or key in consumed:
+                continue
+            consumed.add(key)
             snippet = _entry_snippet(cand, tokens)
             if len(snippet) <= remaining:
                 remaining -= len(snippet)
                 packed[section].append(_public_entry(cand, score, snippet))
             else:
                 dropped += 1
+
+    # (1) reservation pass: each non-empty section's BEST entry against the
+    # shared leftover (greedy fit; a non-fitting best flows to pass 2).
+    for section in SECTION_KEYS:
+        reserve = _reservation_order(sections[section])
+        if not reserve:
+            continue
+        score, cand = reserve[0]
+        key = (str(cand["path"]), str(cand["id"]))
+        if key in consumed:
+            continue  # pre-seeded — the section reservation is already fulfilled
+        snippet = _entry_snippet(cand, tokens)
+        if len(snippet) <= remaining:
+            remaining -= len(snippet)
+            consumed.add(key)
+            packed[section].append(_public_entry(cand, score, snippet))
+
+    # (2) pass 2+: today's global relevance greedy over the leftover.
+    for section in SECTION_KEYS:
+        for score, cand in sections[section]:
+            key = (str(cand["path"]), str(cand["id"]))
+            if key in consumed:
+                continue
+            consumed.add(key)
+            snippet = _entry_snippet(cand, tokens)
+            if len(snippet) <= remaining:
+                remaining -= len(snippet)
+                packed[section].append(_public_entry(cand, score, snippet))
+            else:
+                dropped += 1
+
+    for section in SECTION_KEYS:
+        packed[section].sort(key=lambda e: (-e["score"], e["path"], e["id"]))
     return packed, dropped
 
 
-def recall_workspace(root: Path, query: str, *, budget: int = DEFAULT_BUDGET) -> dict[str, Any]:
+def recall_workspace(
+    root: Path,
+    query: str,
+    *,
+    budget: int = DEFAULT_BUDGET,
+    max_answer_chars: int | None = None,
+) -> dict[str, Any]:
     """Deterministically recall prior art from an attic workspace root."""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("query must be a non-empty string")
     if isinstance(budget, bool) or not isinstance(budget, int) or budget < 0:
         raise ValueError("budget must be a non-negative integer")
+    if max_answer_chars is not None and (
+        isinstance(max_answer_chars, bool)
+        or not isinstance(max_answer_chars, int)
+        or max_answer_chars < 0
+    ):
+        raise ValueError("max_answer_chars must be a non-negative integer or None")
     root_res = Path(root).resolve()
     if not root_res.is_dir():
         raise ValueError(f"root directory does not exist: {root_res}")
@@ -737,6 +1010,26 @@ def recall_workspace(root: Path, query: str, *, budget: int = DEFAULT_BUDGET) ->
     tokens = _query_tokens(query)
     query_norm = query.casefold()
     skipped: list[str] = []
+
+    # D1/R1 (adjudicated G3): the workspace synonym dictionary — absent page =
+    # zero behavior change; unreadable page = graceful skip (honest note).
+    dictionary_info: dict[str, Any] | None = None
+    groups, page_state = _load_synonym_groups(root_res)
+    if page_state == "unreadable":
+        dictionary_info = {"page": SYNONYM_PAGE_RELPATH, "skipped": "unreadable"}
+    elif page_state == "readable":
+        applied = _apply_dictionary(tokens, groups)
+        if applied:
+            expanded: list[str] = []
+            seen = set(tokens)
+            for tok in tokens:
+                for member in applied.get(tok, []):
+                    if member not in seen:
+                        seen.add(member)
+                        expanded.append(member)
+            tokens = tokens + expanded
+        dictionary_info = {"page": SYNONYM_PAGE_RELPATH, "expansions": applied}
+
     candidates: list[dict[str, Any]] = []
     candidates.extend(_collect_tool_candidates(root_res, skipped))
     candidates.extend(_collect_knowledge_candidates(root_res, skipped))
@@ -751,15 +1044,37 @@ def recall_workspace(root: Path, query: str, *, budget: int = DEFAULT_BUDGET) ->
         if id_pair:
             _canonical, typ, serial = _id_pair_parts(id_pair)
             live_pairs.add((typ, serial))
-    candidates.extend(_collect_archived_id_candidates(root_res, query, live_pairs, skipped))
+    # D1/R1 (adjudicated G2): archive-ID hits PRE-SEED the pack — exact, never
+    # reservation-competed. The INFO-2 seam stays DEFERRED: the bounded-scan
+    # path is untouched (no suffix-probe, no dual-key writes in R1).
+    id_candidates = _collect_archived_id_candidates(root_res, query, live_pairs, skipped)
+    candidates.extend(id_candidates)
+    preseed_keys = frozenset((str(c["path"]), str(c["id"])) for c in id_candidates)
 
     # C2 F5-iii detection pass (R7: no new CLI family — the annotation rides
     # the existing recall report): contradictory claims on one subject are
     # REPORTED with both sources, never auto-resolved.
     _annotate_subject_claims(candidates)
 
-    sections, dropped = _rank_and_pack(candidates, tokens, budget, query_norm)
-    return {
+    sections, dropped = _rank_and_pack(candidates, tokens, budget, query_norm, preseed_keys)
+
+    # D1/R1 (adjudicated G3): re-query-on-empty — ZERO matches (nothing
+    # scored AND nothing budget-dropped) retries once with the deterministic
+    # bounded prefix variants, logged honestly. Empty-ONLY trigger: non-empty
+    # results never re-query; empty INPUT stays fail-closed above.
+    requery_info: dict[str, Any] | None = None
+    if tokens and dropped == 0 and sum(len(v) for v in sections.values()) == 0:
+        variant_tokens = _prefix_variant_tokens(tokens)
+        if variant_tokens != tokens:
+            sections, dropped = _rank_and_pack(
+                candidates, variant_tokens, budget, query_norm, preseed_keys
+            )
+            requery_info = {
+                "variant_tokens": variant_tokens,
+                "matches_after": sum(len(v) for v in sections.values()),
+            }
+
+    payload: dict[str, Any] = {
         "status": "OK",
         "query": query,
         "budget": budget,
@@ -768,12 +1083,66 @@ def recall_workspace(root: Path, query: str, *, budget: int = DEFAULT_BUDGET) ->
         "dropped_by_budget": dropped,
         "skipped_files": sorted(set(skipped)),
     }
+    if dictionary_info is not None:
+        payload["dictionary"] = dictionary_info
+    if requery_info is not None:
+        payload["requery"] = requery_info
+
+    # D1/R1 (adjudicated G4): the real-size knob — entries are DROPPED (worst
+    # relevance first, counted), never silently cut; the structural render
+    # floor (status line + section headers) is never trimmed.
+    answer_dropped = 0
+    if max_answer_chars is not None:
+        while len(render_recall_text(payload)) > max_answer_chars:
+            worst = _worst_entry(payload)
+            if worst is None:
+                break
+            del payload["sections"][worst[0]][worst[1]]
+            answer_dropped += 1
+    payload["answer_dropped"] = answer_dropped
+
+    # Measurement (adjudicated G4, UNGATED per Q3): final text+JSON sizes with
+    # entry paths/titles. The sizes are computed on the payload WITHOUT the
+    # measure field itself (self-exclusion, disclosed); entries are listed in
+    # display order.
+    core = {k: v for k, v in payload.items() if k != "measure"}
+    payload["measure"] = {
+        "text_chars": len(render_recall_text(core)),
+        "json_chars": len(json.dumps(core, ensure_ascii=False, indent=2)),
+        "entries": [
+            {"id": e["id"], "path": e["path"], "title": e["title"]}
+            for entries in core["sections"].values()
+            for e in entries
+        ],
+    }
+    return payload
 
 
-def render_recall_text(payload: dict[str, Any]) -> str:
-    """Render a recall payload as deterministic plain text."""
-    query = " ".join(str(payload.get("query", "")).split())
+def render_recall_text(payload: dict[str, Any], *, compact: bool = False) -> str:
+    """Render a recall payload as deterministic plain text.
+
+    The default render is the pinned surface (byte-identical with and without
+    the R1 knobs). The opt-in compact render (adjudicated G4/G5) keeps
+    id+path+snippet per entry on ONE line, drops the preamble/(none)/empty
+    sections, and adds the provenance line when present."""
     sections = payload.get("sections", {})  # type: ignore[union-attr]
+    if compact:
+        compact_lines: list[str] = []
+        for section in SECTION_KEYS:
+            entries = sections.get(section, [])  # type: ignore[union-attr]
+            if not entries:
+                continue
+            compact_lines.append(f"== {section} ==")
+            for entry in entries:
+                compact_lines.append(
+                    f"- [{entry['id']}] {entry['path']} — {entry['snippet']}"
+                )
+                prov = entry.get("provenance") or {}
+                if prov:
+                    rendered_prov = "; ".join(f"{k}={v}" for k, v in prov.items())
+                    compact_lines.append(f"  prov: {rendered_prov}")
+        return "\n".join(compact_lines) + ("\n" if compact_lines else "")
+    query = " ".join(str(payload.get("query", "")).split())
     total = sum(len(entries) for entries in sections.values())  # type: ignore[union-attr]
     lines = [
         f'[RECALL] status=OK query="{query}" budget={payload.get("budget")} '
@@ -828,6 +1197,21 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Attic workspace root directory (default: nearest attic upward from cwd, else cwd)",
     )
+    parser.add_argument(
+        "--max-answer-chars",
+        type=int,
+        default=None,
+        help="Real-size limit on the rendered answer (adjudicated G4): entries are "
+        "DROPPED — worst relevance first, counted in answer_dropped — until the text "
+        "fits; snippets are never silently cut and the structural render floor is "
+        "never trimmed. Negative is rejected with rc 2. Default: off",
+    )
+    parser.add_argument(
+        "--compact",
+        action="store_true",
+        help="Render one-line entries with minimal structural headers (id+path+"
+        "snippet retained; provenance lines added); text mode only. Default: off",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -846,7 +1230,9 @@ def main(argv: list[str] | None = None) -> int:
         return _emit_error(f"root directory does not exist: {root}", as_json=args.json, rc=2)
 
     try:
-        payload = recall_workspace(root, args.query, budget=args.budget)
+        payload = recall_workspace(
+            root, args.query, budget=args.budget, max_answer_chars=args.max_answer_chars
+        )
     except ValueError as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)
     except (OSError, UnicodeDecodeError) as exc:
@@ -855,7 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         print(json.dumps({**payload, "rc": 0}, indent=2, ensure_ascii=False))
     else:
-        sys.stdout.write(render_recall_text(payload))
+        sys.stdout.write(render_recall_text(payload, compact=args.compact))
     return 0
 
 
