@@ -25,7 +25,7 @@ A-phase — Agent A (persona ``claude-code``), task: "inventory the workstation 
   3. A leaves a script + source-recipe  → draft script persisted; recipe page with
                                           ``kind: source-recipe`` frontmatter in knowledge/.
   4. A leaves observations/failures     → record_entry failure + observation rows, stable
-                                          positional IDs FAIL-001 / OBS-001.
+                                          IDs FAIL-0001 / OBS-0001.
   5. A promotes + tests the tool        → promote_draft PROMOTED; lifecycle card exists
                                           (Step 16 surface) with sha256 == canonical hash
                                           of the promoted bytes; promoted tool runs rc 0.
@@ -41,13 +41,13 @@ B-phase — Agent B (persona ``codex``), differently worded task:
                                         → RELEVANT TOOLS: exactly the promoted tool,
                                           status ``verified`` (card chain), id from the card;
                                           RELEVANT KNOWLEDGE: the recipe with its H1 title;
-                                          KNOWN PITFALLS: FAIL-001 + OBS-001 (stable-ID regex);
+                                          KNOWN PITFALLS: FAIL-0001 + OBS-0001 (stable-ID regex);
                                           PREVIOUS SOLUTIONS: honestly EMPTY (A left none).
   9. B reuses them                      → B seeds its OWN record set and runs the
                                           discovered tool over it: rc 0, output contains
                                           B's records and NOT A's records.
   10. B records the new outcome         → record_entry solution OK; re-recall surfaces
-                                          SOL-001 (stable ID) carrying the new outcome.
+                                          SOL-0001 (stable ID) carrying the new outcome.
 
 Adversarial negatives (same phase, per the TDD obligation):
   N1 zero-overlap query → all sections honestly empty (nothing fabricated);
@@ -91,7 +91,7 @@ _FORBIDDEN_IN_B_QUERY = (
 
 _RECIPE_REL = "knowledge/infrastructure/hardware_recipe.md"
 _TOOL_REL = "tools/scripts/list_assets.py"
-_STABLE_ID_RE = re.compile(r"^(SOL|FAIL|OBS)-\d{3}$")
+_STABLE_ID_RE = re.compile(r"^(SOL|FAIL|OBS)-\d{4}$")
 
 _TOOL_SOURCE = (
     "# status: draft\n"
@@ -261,7 +261,7 @@ def _agent_b_phase(root: Path) -> dict[str, object]:
     assert tools[0]["id"] == "list_assets", tools[0]
     assert [entry["path"] for entry in knowledge] == [_RECIPE_REL], knowledge
     pitfall_ids = sorted(entry["id"] for entry in pitfalls)
-    assert pitfall_ids == ["FAIL-001", "OBS-001"], pitfall_ids
+    assert pitfall_ids == ["FAIL-0001", "OBS-0001"], pitfall_ids
     assert all(_STABLE_ID_RE.match(pid) for pid in pitfall_ids)
     assert solutions == [], solutions
 
@@ -291,7 +291,7 @@ def _agent_b_phase(root: Path) -> dict[str, object]:
     after = recall_workspace(root, _B_TASK, budget=4000)
     sols = after["sections"]["PREVIOUS SOLUTIONS"]
     sol_ids = [entry["id"] for entry in sols]
-    assert sol_ids == ["SOL-001"], sol_ids
+    assert sol_ids == ["SOL-0001"], sol_ids
     assert all(_STABLE_ID_RE.match(sid) for sid in sol_ids)
     assert "endpoint hardware" in sols[0]["snippet"].lower(), sols[0]
 
@@ -329,7 +329,7 @@ class TestAcceptanceScenarioE2E(unittest.TestCase):
                          "Hardware Inventory Recipe")
         self.assertEqual(
             sorted(entry["id"] for entry in discovery["sections"]["KNOWN PITFALLS"]),
-            ["FAIL-001", "OBS-001"],
+            ["FAIL-0001", "OBS-0001"],
         )
         self.assertEqual(discovery["sections"]["PREVIOUS SOLUTIONS"], [])
         # Step 9 evidence: B's run lists B's records only.
@@ -338,7 +338,7 @@ class TestAcceptanceScenarioE2E(unittest.TestCase):
         # Step 10 evidence: the new outcome is prior art with a stable ID.
         self.assertEqual(result["recorded"]["status"], "OK")
         self.assertEqual(
-            [entry["id"] for entry in result["solutions_after"]], ["SOL-001"]
+            [entry["id"] for entry in result["solutions_after"]], ["SOL-0001"]
         )
 
     def test_step7_b_query_carries_no_identifier_leakage(self) -> None:

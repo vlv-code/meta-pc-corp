@@ -39,14 +39,41 @@ def _run_main(argv):
     return rc, out.getvalue(), err.getvalue()
 
 
+# B1/M1 phase-2 (adjudicated P2): canonical books carry a dedicated LEADING
+# ID column; identity comes from that column ONLY (separation rule).
 _SOLUTIONS_HEADER = (
+    "# Verified Solutions\n\n"
+    "Record repeatable, verified fixes via `.attic/scripts/record_exp.py --kind solution`.\n\n"
+    "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+
+_FAILURES_HEADER = (
+    "# Failed Approaches & Lessons\n\n"
+    "Record dead ends and rejected fixes via `.attic/scripts/record_exp.py --kind failure` "
+    "so they are not repeated.\n\n"
+    "| ID | Date | Category | Target | Attempted Approach | Why It Failed / Lesson |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+
+_OBSERVATIONS_HEADER = (
+    "# Observations & Quirks\n\n"
+    "Record runtime quirks, undocumented behaviors, and workarounds via "
+    "`.attic/scripts/record_exp.py --kind observation`.\n\n"
+    "| ID | Date | Category | Path / Component | Issue / Quirk | Workaround / Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+
+# Legacy 5-column headers (pre-B1 format) — pinned for the backward-compat
+# path: unmigrated books keep derived IDs, flagged as legacy (adjudicated P4).
+_LEGACY_SOLUTIONS_HEADER = (
     "# Verified Solutions\n\n"
     "Record repeatable, verified fixes via `.attic/scripts/record_exp.py --kind solution`.\n\n"
     "| Date | Category | Target | Problem | Verified Solution |\n"
     "| --- | --- | --- | --- | --- |\n"
 )
 
-_FAILURES_HEADER = (
+_LEGACY_FAILURES_HEADER = (
     "# Failed Approaches & Lessons\n\n"
     "Record dead ends and rejected fixes via `.attic/scripts/record_exp.py --kind failure` "
     "so they are not repeated.\n\n"
@@ -54,7 +81,7 @@ _FAILURES_HEADER = (
     "| --- | --- | --- | --- | --- |\n"
 )
 
-_OBSERVATIONS_HEADER = (
+_LEGACY_OBSERVATIONS_HEADER = (
     "# Observations & Quirks\n\n"
     "Record runtime quirks, undocumented behaviors, and workarounds via "
     "`.attic/scripts/record_exp.py --kind observation`.\n\n"
@@ -106,21 +133,23 @@ def _workspace_a(root: Path) -> None:
         "# Onboard Workstation\n\nProvision the quarknet endpoint and register the asset in zephyrshelf.\n",
     )
 
+    # ID-column books; the SOL-042 mention in the target cell is preserved
+    # deliberately — under the separation rule it is searchable TEXT only.
     _write(
         root / "experience" / "solutions.md",
         _SOLUTIONS_HEADER
-        + "| 2026-12-10 | [runtime] | tools/scripts/list_depts.py | zephyrshelf timeout on large org charts | raise the timeout and retry once |\n"
-        + "| 2026-12-11 | [network] | SOL-042 quarknet segment | quarknet broadcast loop | split the subnet in two |\n",
+        + "| SOL-0001 | 2026-12-10 | [runtime] | tools/scripts/list_depts.py | zephyrshelf timeout on large org charts | raise the timeout and retry once |\n"
+        + "| SOL-0002 | 2026-12-11 | [network] | SOL-042 quarknet segment | quarknet broadcast loop | split the subnet in two |\n",
     )
     _write(
         root / "experience" / "failures.md",
         _FAILURES_HEADER
-        + "| 2026-12-12 | [network] | tools/scripts/audit_net.py | bulk quarknet scan | rate-limited and blocked |\n",
+        + "| FAIL-0001 | 2026-12-12 | [network] | tools/scripts/audit_net.py | bulk quarknet scan | rate-limited and blocked |\n",
     )
     _write(
         root / "experience" / "observations.md",
         _OBSERVATIONS_HEADER
-        + "| 2026-12-13 | [runtime] | directory service | zephyrshelf paging is case-sensitive | normalize the query before searching |\n",
+        + "| OBS-0001 | 2026-12-13 | [runtime] | directory service | zephyrshelf paging is case-sensitive | normalize the query before searching |\n",
     )
 
 
@@ -156,16 +185,20 @@ class TestRecallSectionsAndIds(unittest.TestCase):
             self.assertEqual(wf["kind"], "workflow")
 
             pitfalls = payload["sections"]["KNOWN PITFALLS"]
-            self.assertEqual([e["id"] for e in pitfalls], ["OBS-001"])
+            self.assertEqual([e["id"] for e in pitfalls], ["OBS-0001"])
             self.assertEqual(pitfalls[0]["path"], "experience/observations.md")
             self.assertEqual(pitfalls[0]["kind"], "observation")
 
             solutions = payload["sections"]["PREVIOUS SOLUTIONS"]
-            self.assertEqual([e["id"] for e in solutions], ["SOL-001"])
+            self.assertEqual([e["id"] for e in solutions], ["SOL-0001"])
             self.assertEqual(solutions[0]["kind"], "solution")
             self.assertIn("timeout", solutions[0]["snippet"])
 
-    def test_quarknet_query_keeps_explicit_id_and_finds_failure(self):
+    def test_quarknet_query_finds_failure_and_mention_keeps_own_identity(self):
+        """Adjudicated rewrite (was: test_quarknet_query_keeps_explicit_id_and_finds_failure,
+        which pinned the DEFECT — a "SOL-042" mention in the target cell conferred
+        the SOL-042 identity). Under the separation rule the row keeps its own
+        ID-column identity; the mention is searchable text only."""
         from scripts.recall import recall_workspace
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,21 +210,33 @@ class TestRecallSectionsAndIds(unittest.TestCase):
             self.assertEqual([e["id"] for e in tools], ["audit-net"])
 
             pitfalls = payload["sections"]["KNOWN PITFALLS"]
-            self.assertEqual([e["id"] for e in pitfalls], ["FAIL-001"])
+            self.assertEqual([e["id"] for e in pitfalls], ["FAIL-0001"])
 
             solutions = payload["sections"]["PREVIOUS SOLUTIONS"]
-            self.assertEqual([e["id"] for e in solutions], ["SOL-042"])
+            self.assertEqual([e["id"] for e in solutions], ["SOL-0002"])
+            self.assertEqual(solutions[0]["id_source"], "column")
+            for entry in solutions:
+                self.assertNotEqual(entry["id"], "SOL-042")
 
     def test_explicit_id_in_query_gets_boost(self):
+        """Adjudicated rewrite (was: query "sol-042" boosting the mention-derived
+        SOL-042 identity — the defect amplified by the query side). The boost now
+        keys the real ID-column identity; a bare mention query text-matches the
+        row but never confers its identity."""
         from scripts.recall import recall_workspace
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _workspace_a(root)
-            payload = recall_workspace(root, "sol-042", budget=10_000)
+            payload = recall_workspace(root, "sol-0002", budget=10_000)
             solutions = payload["sections"]["PREVIOUS SOLUTIONS"]
-            self.assertEqual([e["id"] for e in solutions], ["SOL-042"])
+            self.assertEqual([e["id"] for e in solutions], ["SOL-0002"])
             self.assertGreaterEqual(solutions[0]["score"], 10)
+
+            mention = recall_workspace(root, "sol-042", budget=10_000)
+            mention_sols = mention["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in mention_sols], ["SOL-0002"])
+            self.assertNotEqual(mention_sols[0]["id"], "SOL-042")
 
     def test_directory_readmes_fenced_rows_and_headers_are_never_recalled(self):
         from scripts.recall import recall_workspace
@@ -737,6 +782,150 @@ class TestToolCardIntegrity(unittest.TestCase):
             payload = recall_workspace(root, "zephyrwidget", budget=10_000)
             entry = payload["sections"]["RELEVANT TOOLS"][0]
             self.assertEqual(entry["status"], "verified")
+
+
+class TestStableRecordIds(unittest.TestCase):
+    """B1/M1 phase-2 adjudicated design (P1–P5, packets h-c39697782b00 +
+    h-29928897a83b): identity comes from the ID column ONLY; legacy books keep
+    flagged derived IDs until migrated; archived entries are resolvable by
+    explicit ID query via the regenerable runtime index (miss → bounded scan +
+    repair); legacy references resolve by INTEGER VALUE (SOL-5 ≡ SOL-0005)."""
+
+    def test_reference_in_failure_is_not_its_identity(self):
+        """Auditor seed port: a failure row whose text mentions SOL-0001 must
+        not BECOME SOL-0001 — it keeps its own ID-column identity while
+        remaining searchable by the mentioned token."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "experience" / "solutions.md",
+                _SOLUTIONS_HEADER
+                + "| SOL-0001 | 2026-12-10 | [runtime] | list_depts | zephyrshelf timeout | raise timeout and retry |\n",
+            )
+            _write(
+                root / "experience" / "failures.md",
+                _FAILURES_HEADER
+                + "| FAIL-0001 | 2026-12-11 | [runtime] | retry harness | retried after SOL-0001 fix | still rate-limited |\n",
+            )
+            payload = recall_workspace(root, "SOL-0001", budget=10_000)
+            entries = [e for sec in payload["sections"].values() for e in sec]
+            by_kind = {(e["kind"], e["id"]) for e in entries}
+            self.assertIn(("solution", "SOL-0001"), by_kind)
+            # The mentioning failure row is recalled (text match) but keeps
+            # its OWN identity — the mention never confers SOL-0001.
+            self.assertIn(("failure", "FAIL-0001"), by_kind)
+            self.assertNotIn(("failure", "SOL-0001"), by_kind)
+            failure_entries = [e for e in entries if e["kind"] == "failure"]
+            self.assertEqual(len(failure_entries), 1)
+            self.assertEqual(failure_entries[0]["id"], "FAIL-0001")
+            self.assertEqual(failure_entries[0]["id_source"], "column")
+
+    def test_id_source_flags_column_vs_legacy(self):
+        """ID-column rows are flagged `column`; unmigrated 5-column books keep
+        derived IDs flagged `legacy-mention` / `legacy-position` (adjudicated P4
+        legacy survival + flagging until migrate-ids runs)."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _workspace_a(root)
+            payload = recall_workspace(root, "zephyrshelf", budget=10_000)
+            for section in ("KNOWN PITFALLS", "PREVIOUS SOLUTIONS"):
+                experience_entries = payload["sections"][section]
+                self.assertTrue(experience_entries)
+                for entry in experience_entries:
+                    self.assertEqual(entry["id_source"], "column")
+
+            legacy = Path(tmp) / "legacy"
+            _write(
+                legacy / "experience" / "failures.md",
+                _LEGACY_FAILURES_HEADER
+                + "| 2026-12-11 | [network] | audit_net | bulk scan | blocked |\n",
+            )
+            _write(
+                legacy / "experience" / "solutions.md",
+                _LEGACY_SOLUTIONS_HEADER
+                + "| 2026-12-10 | [network] | SOL-042 quarknet segment | loop | split subnet |\n",
+            )
+            legacy_pitfalls = recall_workspace(legacy, "bulk", budget=10_000)[
+                "sections"
+            ]["KNOWN PITFALLS"]
+            self.assertEqual([e["id"] for e in legacy_pitfalls], ["FAIL-001"])
+            self.assertEqual(legacy_pitfalls[0]["id_source"], "legacy-position")
+            legacy_solutions = recall_workspace(legacy, "quarknet", budget=10_000)[
+                "sections"
+            ]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in legacy_solutions], ["SOL-042"])
+            self.assertEqual(legacy_solutions[0]["id_source"], "legacy-mention")
+
+    def test_archived_id_lookup_via_index_and_repair(self):
+        """P4: explicit ID query resolves across live AND archive through the
+        regenerable .attic/runtime index (no full-archive reads on hit); a lost
+        index falls back to a bounded scan and REPAIRS the cache."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic" / "runtime").mkdir(parents=True)
+            _write(
+                root / "experience" / "solutions.md",
+                _SOLUTIONS_HEADER
+                + "| SOL-0005 | 2026-12-10 | [runtime] | live row | zephyrshelf live | keep |\n",
+            )
+            archive_rel = "archive/experience/solutions_202611.md"
+            _write(
+                root / archive_rel,
+                _SOLUTIONS_HEADER
+                + "| SOL-0004 | 2026-11-09 | [network] | archived row | quarknet archive | rotated |\n",
+            )
+            index_path = root / ".attic" / "runtime" / "experience_ids.json"
+            index_path.write_text(
+                json.dumps(
+                    {"schema": 1, "entries": {"SOL-0004": archive_rel, "SOL-0005": "experience/solutions.md"}}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            payload = recall_workspace(root, "SOL-0004", budget=10_000)
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols], ["SOL-0004"])
+            self.assertEqual(sols[0]["path"], archive_rel)
+            self.assertEqual(sols[0]["id_source"], "column")
+
+            # Legacy-format reference resolves by integer value (SOL-4 ≡ SOL-0004).
+            legacy_query = recall_workspace(root, "sol-4", budget=10_000)
+            legacy_sols = legacy_query["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in legacy_sols], ["SOL-0004"])
+
+            # Repair: index lost (disposable cache) → bounded scan still finds
+            # the archived entry and rebuilds the index.
+            index_path.unlink()
+            repaired_payload = recall_workspace(root, "SOL-0004", budget=10_000)
+            repaired_sols = repaired_payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in repaired_sols], ["SOL-0004"])
+            self.assertTrue(index_path.is_file(), "recall must repair the disposable index on miss")
+            repaired = json.loads(index_path.read_text(encoding="utf-8"))
+            self.assertEqual(repaired["entries"].get("SOL-0004"), archive_rel)
+
+    def test_legacy_integer_equivalence_reference(self):
+        """Adjudicated P3(2): SOL-5 / sol-05 / SOL-0005 are ONE integer identity
+        — recall resolves all forms to the canonical 4-digit ID."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root / "experience" / "solutions.md",
+                _SOLUTIONS_HEADER
+                + "| SOL-0005 | 2026-12-10 | [runtime] | live row | zephyrshelf five | keep |\n",
+            )
+            for query in ("SOL-5", "sol-05", "SOL-0005"):
+                payload = recall_workspace(root, query, budget=10_000)
+                sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+                self.assertEqual([e["id"] for e in sols], ["SOL-0005"], f"query={query}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,11 @@ def _fake_private_key() -> str:
 
 def _fake_bearer_tail() -> str:
     return "abcdef1234567890" + "xyz9"
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
 class TestExperienceAndTriage(unittest.TestCase):
@@ -723,6 +729,460 @@ class TestExperienceAndTriage(unittest.TestCase):
         )
         self.assertEqual(proc_tri.returncode, 0, proc_tri.stderr)
         self.assertEqual(json.loads(proc_tri.stdout)["probe_id"], "DIAG-001")
+
+
+class TestStableIdsAndMigration(unittest.TestCase):
+    """B1/M1 phase-2 adjudicated design (P1–P5; packets h-c39697782b00 +
+    h-29928897a83b Option A): creation-time IDs under the existing lock,
+    leading ID-column storage, migrate-ids with deterministic backfill +
+    variant accounting + idempotent recovery, regenerable runtime lookup
+    index, write-once preservation invariants."""
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # ---- P1: issuance ----
+
+    def test_record_entry_issues_monotonic_ids_and_honors_archive_max(self) -> None:
+        from scripts.record_exp import record_entry
+
+        res1 = record_entry(
+            self.root, kind="solution", category="a", target="t",
+            summary="s", outcome="o", date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res1["status"], "OK")
+        self.assertEqual(res1.get("id"), "SOL-0001")
+
+        # The serial space spans live book AND ALL archive files (derived max+1).
+        _write_text(
+            self.root / "archive" / "experience" / "solutions_202611.md",
+            "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| SOL-0099 | 2026-11-30 | [old] | t | s | o |\n",
+        )
+        res2 = record_entry(
+            self.root, kind="solution", category="b", target="t",
+            summary="s", outcome="o", date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res2.get("id"), "SOL-0100")
+
+        # Per-book counters: failure and observation books are independent.
+        res3 = record_entry(
+            self.root, kind="failure", category="f", target="t",
+            summary="s", outcome="o", date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res3.get("id"), "FAIL-0001")
+        res4 = record_entry(
+            self.root, kind="observation", category="o", target="t",
+            summary="s", outcome="o", date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res4.get("id"), "OBS-0001")
+
+    def test_new_book_uses_six_column_canonical_header(self) -> None:
+        from scripts.record_exp import record_entry
+
+        bare = Path(self._tmp.name) / "bare"
+        bare.mkdir(parents=True, exist_ok=True)
+        res = record_entry(
+            bare, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        self.assertEqual(res.get("id"), "SOL-0001")
+        text = (bare / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn("| ID | Date | Category | Target | Problem | Verified Solution |", text)
+        self.assertIn(
+            "| SOL-0001 | 2026-12-18 | [dns] | resolver | Timeout on IPv6 | Prefer IPv4 |",
+            text,
+        )
+
+    def test_record_entry_legacy_book_appends_without_id_and_advises(self) -> None:
+        from scripts.record_exp import record_entry
+
+        sol = self.root / "experience" / "solutions.md"
+        _write_text(
+            sol,
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-01 | [x] | t | s | o |\n",
+        )
+        res = record_entry(
+            self.root, kind="solution", category="new", target="t2",
+            summary="s2", outcome="o2", date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        self.assertIsNone(res.get("id"))
+        self.assertTrue(res.get("migrate_recommended"))
+        text = sol.read_text(encoding="utf-8")
+        self.assertIn("| 2026-12-18 | [new] | t2 | s2 | o2 |\n", text)
+        self.assertNotIn("SOL-0002", text)
+
+    def test_parallel_writer_processes_get_distinct_serials(self) -> None:
+        """Adjudicated acceptance: N parallel recorders -> N distinct serials.
+        Subprocess-based on purpose: the attic lock is per-process reentrant
+        (threads would barge through each other), so real OS processes are
+        required — the same pattern as the test_attic_lock.py stress test."""
+        script = REPO_ROOT / "scripts" / "record_exp.py"
+        workers, per_worker = 4, 3
+        procs = []
+        try:
+            for w in range(workers):
+                for _j in range(per_worker):
+                    procs.append(
+                        subprocess.Popen(
+                            [
+                                sys.executable, str(script),
+                                "--root", str(self.root),
+                                "--kind", "solution",
+                                "--category", f"w{w}",
+                                "--target", f"t{w}",
+                                "--summary", f"parallel summary {w}",
+                                "--outcome", f"parallel outcome {w}",
+                                "--no-index", "--json",
+                            ],
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                        )
+                    )
+            ids = []
+            for proc in procs:
+                out, err = proc.communicate(timeout=120)
+                self.assertEqual(proc.returncode, 0, f"worker failed: {err}")
+                payload = json.loads(out)
+                self.assertEqual(payload["status"], "OK")
+                ids.append(payload.get("id"))
+            self.assertEqual(len(set(ids)), workers * per_worker, f"serial collision: {ids}")
+            self.assertEqual(
+                sorted(ids), [f"SOL-{n:04d}" for n in range(1, workers * per_worker + 1)]
+            )
+        finally:
+            for proc in procs:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate(timeout=30)
+
+    # ---- P5: preservation across rotation (auditor seed port) ----
+
+    def test_visible_ids_survive_default_compaction(self) -> None:
+        """Auditor seed port: 31 records at DEFAULTS 30/15 + two further
+        rotations with a pinned row — visible IDs ride their rows verbatim and
+        keep their meaning (ID <-> record binding survives every move)."""
+        from scripts.compact_memory import compact_experience
+        from scripts.record_exp import record_entry
+
+        pinned = record_entry(
+            self.root, kind="solution", category="pinhold", target="pin-target",
+            summary="pinned summary", outcome="pinned outcome", pin=True,
+            date_str="2026-12-01", refresh_index=False,
+        )
+        self.assertEqual(pinned.get("id"), "SOL-0001")
+        created = [pinned.get("id")]
+        for i in range(1, 32):  # 31 unpinned rows -> SOL-0002..SOL-0032
+            res = record_entry(
+                self.root, kind="solution", category=f"case{i:03d}",
+                target=f"tools/scripts/case{i:03d}.py",
+                summary=f"problem {i:03d}", outcome=f"fix {i:03d}",
+                date_str="2026-12-05", refresh_index=False,
+            )
+            created.append(res.get("id"))
+        self.assertEqual(created, [f"SOL-{n:04d}" for n in range(1, 33)])
+
+        dry = compact_experience(self.root)  # defaults: 30/15, dry-run
+        self.assertEqual(dry["status"], "DRY_RUN")
+        self.assertEqual(dry["total_rotated"], 16)
+        applied = compact_experience(self.root, dry_run=False, month_stamp="202612")
+        self.assertEqual(applied["status"], "COMPACTED")
+        self.assertEqual(applied["total_rotated"], 16)
+
+        def binding_map() -> dict[str, str]:
+            rows: dict[str, str] = {}
+            for rel in (
+                "experience/solutions.md",
+                "archive/experience/solutions_202612.md",
+            ):
+                path = self.root / rel
+                if not path.is_file():
+                    continue
+                for line in path.read_text(encoding="utf-8").splitlines():
+                    m = re.match(r"^\|\s*((?:SOL|FAIL|OBS)-\d{4})\s*\|", line)
+                    if m:
+                        self.assertNotIn(m.group(1), rows, f"duplicate ID {m.group(1)}")
+                        rows[m.group(1)] = line
+            return rows
+
+        rows = binding_map()
+        self.assertEqual(len(rows), 32)
+        self.assertEqual(rows["SOL-0001"], pinned["row"])  # write-once: verbatim
+        for n in range(1, 33):
+            if n == 1:
+                continue
+            marker = f"case{n - 1:03d}"
+            self.assertIn(marker, rows[f"SOL-{n:04d}"])
+
+        # Second rotation round: 16 more records -> another 16 rotate.
+        for i in range(32, 48):  # case032..case047 -> SOL-0033..SOL-0048
+            res = record_entry(
+                self.root, kind="solution", category=f"case{i:03d}",
+                target=f"tools/scripts/case{i:03d}.py",
+                summary=f"problem {i:03d}", outcome=f"fix {i:03d}",
+                date_str="2026-12-06", refresh_index=False,
+            )
+            self.assertEqual(res.get("id"), f"SOL-{i + 1:04d}")
+        second = compact_experience(self.root, dry_run=False, month_stamp="202701")
+        self.assertEqual(second["status"], "COMPACTED")
+        self.assertEqual(second["total_rotated"], 16)
+
+        rows2 = binding_map()
+        for rel in ("archive/experience/solutions_202701.md",):
+            text = (self.root / rel).read_text(encoding="utf-8")
+            for n in range(18, 34):
+                self.assertIn(f"SOL-{n:04d}", text)
+        live_text = (self.root / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn("SOL-0001", live_text)  # pinned survived both rounds
+        for n in range(34, 49):
+            self.assertIn(f"SOL-{n:04d}", live_text)
+        # ID <-> record binding holds across BOTH archive generations.
+        rows_all: dict[str, str] = {}
+        for rel in (
+            "experience/solutions.md",
+            "archive/experience/solutions_202612.md",
+            "archive/experience/solutions_202701.md",
+        ):
+            for line in (self.root / rel).read_text(encoding="utf-8").splitlines():
+                m = re.match(r"^\|\s*(SOL-\d{4})\s*\|", line)
+                if m:
+                    rows_all.setdefault(m.group(1), line)
+        self.assertEqual(len(rows_all), 48)
+        for n in range(1, 49):
+            if n == 1:
+                continue
+            self.assertIn(f"case{n - 1:03d}", rows_all[f"SOL-{n:04d}"])
+
+    # ---- P3: migration ----
+
+    def _legacy_solutions_fixture(self) -> None:
+        """Legacy 5-column live book (3 rows + prose) + one legacy archive month
+        (2 rows). Archive-first traversal assigns serials 1-2 (archive) and
+        3-5 (live) in deterministic order."""
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            "# Verified Solutions\n\nProse line preserved.\n\n"
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | o1 |\n"
+            "| 2026-12-06 | [c2] | t2 | s2 | o2 |\n"
+            "| 2026-12-07 | [c3] | t3 | s3 | o3 |\n",
+        )
+        _write_text(
+            self.root / "archive" / "experience" / "solutions_202611.md",
+            "# Verified Solutions\n\n"
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-11-01 | [old1] | ta | sa | oa |\n"
+            "| 2026-11-02 | [old2] | tb | sb | ob |\n",
+        )
+
+    def test_migrate_ids_backfills_positional_order_and_is_idempotent(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        self._legacy_solutions_fixture()
+        sol_path = self.root / "experience" / "solutions.md"
+        arch_path = self.root / "archive" / "experience" / "solutions_202611.md"
+        sol_before = sol_path.read_text(encoding="utf-8")
+        arch_before = arch_path.read_text(encoding="utf-8")
+
+        plan = migrate_ids(self.root, dry_run=True)
+        self.assertEqual(plan["status"], "DRY_RUN")
+        book = plan["books"]["experience/solutions.md"]
+        self.assertEqual(book["rows_assigned"], 5)
+        self.assertEqual(book["serial_range"], "SOL-0001..SOL-0005")
+        self.assertEqual(sol_path.read_text(encoding="utf-8"), sol_before)
+        self.assertEqual(arch_path.read_text(encoding="utf-8"), arch_before)
+
+        done = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(done["status"], "MIGRATED")
+        live_text = sol_path.read_text(encoding="utf-8")
+        arch_text = arch_path.read_text(encoding="utf-8")
+        self.assertIn("| ID | Date | Category | Target | Problem | Verified Solution |", live_text)
+        self.assertIn("| ID | Date | Category | Target | Problem | Verified Solution |", arch_text)
+        self.assertIn("Prose line preserved.", live_text)
+        # Archive-first chronological continuity: oldest rows hold lowest serials.
+        self.assertIn("| SOL-0001 | 2026-11-01 | [old1] | ta | sa | oa |", arch_text)
+        self.assertIn("| SOL-0002 | 2026-11-02 | [old2] | tb | sb | ob |", arch_text)
+        self.assertIn("| SOL-0003 | 2026-12-05 | [c1] | t1 | s1 | o1 |", live_text)
+        self.assertIn("| SOL-0004 | 2026-12-06 | [c2] | t2 | s2 | o2 |", live_text)
+        self.assertIn("| SOL-0005 | 2026-12-07 | [c3] | t3 | s3 | o3 |", live_text)
+
+        again = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(again["status"], "NO_CHANGES")
+        self.assertEqual(again["books"]["experience/solutions.md"]["rows_assigned"], 0)
+        self.assertEqual(sol_path.read_text(encoding="utf-8"), live_text)
+        self.assertEqual(arch_path.read_text(encoding="utf-8"), arch_text)
+
+    def test_migrate_ids_reference_accounting_variants_and_equivalence(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        self._legacy_solutions_fixture()
+        # Rotation history: archive month holds 2 rows -> possible position
+        # shifts {0, 2} when the reference was written. Prefix sums:
+        #   SOL-0003 -> {3, 5} ambiguous; SOL-4 -> {4} resolved (6 > N);
+        #   SOL-0005 -> {5} resolved; SOL-0099 -> unresolved.
+        _write_text(
+            self.root / "knowledge" / "refs.md",
+            "# Reference Accounting\n"
+            "\n"
+            "Line three mentions SOL-0003 here.\n"
+            "Line four mentions SOL-4 here.\n"
+            "Line five mentions SOL-0005 here.\n"
+            "Line ninety-nine mentions SOL-0099 here.\n",
+        )
+        _write_text(
+            self.root / "experience" / "observations.md",
+            (self.root / "experience" / "observations.md").read_text(encoding="utf-8")
+            + "\nCross-book note: see SOL-0005.\n",
+        )
+
+        res = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(res["status"], "MIGRATED")
+        refs = res["cross_references"]
+        by_file_token = {(r["file"], r["token"]): r for r in refs}
+
+        r3 = by_file_token[("knowledge/refs.md", "SOL-0003")]
+        self.assertEqual(r3["status"], "ambiguous")
+        self.assertEqual(r3["variants"], ["SOL-0003", "SOL-0005"])
+        r4 = by_file_token[("knowledge/refs.md", "SOL-4")]
+        self.assertEqual(r4["status"], "resolved")
+        self.assertEqual(r4["resolved_id"], "SOL-0004")  # integer equivalence
+        r5 = by_file_token[("knowledge/refs.md", "SOL-0005")]
+        self.assertEqual(r5["status"], "resolved")
+        self.assertEqual(r5["resolved_id"], "SOL-0005")
+        r99 = by_file_token[("knowledge/refs.md", "SOL-0099")]
+        self.assertEqual(r99["status"], "unresolved")
+        cross = by_file_token[("experience/observations.md", "SOL-0005")]
+        self.assertEqual(cross["status"], "resolved")
+        self.assertEqual(cross["resolved_id"], "SOL-0005")
+        # Never silent remap: references live in the report ONLY.
+        self.assertIn("SOL-0003", (self.root / "knowledge" / "refs.md").read_text(encoding="utf-8"))
+
+    def test_migrate_ids_privacy_refusal_recovery_and_book_independence(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        secret_tail = _fake_bearer_tail()
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | o1 |\n"
+            "| 2026-12-06 | [c2] | t2 | s2 | o2 |\n",
+        )
+        fail_path = self.root / "experience" / "failures.md"
+        _write_text(
+            fail_path,
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | token=abc" + secret_tail + " |\n",
+        )
+        fail_before = fail_path.read_text(encoding="utf-8")
+        sol_path = self.root / "experience" / "solutions.md"
+        sol_before = sol_path.read_text(encoding="utf-8")
+
+        res = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(res["status"], "REFUSED_VALIDATION")
+        self.assertEqual(res["books"]["experience/failures.md"]["status"], "REFUSED_PRIVACY")
+        # Per-book independence: the clean book migrates; the refused book has
+        # ZERO writes (validate-then-write atomicity per book).
+        self.assertEqual(res["books"]["experience/solutions.md"]["status"], "MIGRATED")
+        self.assertEqual(fail_path.read_text(encoding="utf-8"), fail_before)
+        self.assertIn("SOL-0001", sol_path.read_text(encoding="utf-8"))
+        # The secret is never echoed into the payload or the persisted report.
+        blob = json.dumps(res, ensure_ascii=False)
+        self.assertNotIn(secret_tail, blob)
+        reports = list((self.root / ".attic" / "reports").glob("migrate_ids_*.json"))
+        self.assertTrue(reports, "migration report file expected under .attic/reports/")
+        report_blob = "\n".join(p.read_text(encoding="utf-8") for p in reports)
+        self.assertNotIn(secret_tail, report_blob)
+
+        # Recovery path: fix the offending file -> re-run migrates it; the
+        # already-migrated book stays UP_TO_DATE (idempotence).
+        _write_text(
+            fail_path,
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | o1 |\n"
+            "| 2026-12-06 | [c2] | t2 | s2 | o2 |\n",
+        )
+        res2 = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(res2["status"], "MIGRATED")
+        self.assertEqual(res2["books"]["experience/failures.md"]["status"], "MIGRATED")
+        self.assertEqual(res2["books"]["experience/solutions.md"]["status"], "UP_TO_DATE")
+        self.assertIn("FAIL-0001", fail_path.read_text(encoding="utf-8"))
+
+    def test_migrate_ids_detects_duplicate_ids_without_renumbering(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        _write_text(
+            self.root / "archive" / "experience" / "solutions_202611.md",
+            "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| SOL-0005 | 2026-11-01 | [b] | tb | sb | ob |\n",
+        )
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| SOL-0005 | 2026-12-01 | [a] | ta | sa | oa |\n"
+            "| 2026-12-02 | [c] | tc | sc | oc |\n",
+        )
+        res = migrate_ids(self.root, dry_run=False)
+        book = res["books"]["experience/solutions.md"]
+        duplicates = book["duplicates"]
+        self.assertEqual([d["id"] for d in duplicates], ["SOL-0005"])
+        self.assertEqual(len(duplicates[0]["locations"]), 2)
+        # Detection only — never auto-remap (H2 boundary: flagged, not solved).
+        self.assertEqual(book["rows_assigned"], 1)  # only the ID-less row assigned
+        live_text = (self.root / "experience" / "solutions.md").read_text(encoding="utf-8")
+        arch_text = (self.root / "archive" / "experience" / "solutions_202611.md").read_text(encoding="utf-8")
+        self.assertIn("| SOL-0005 | 2026-12-01 | [a] | ta | sa | oa |", live_text)
+        self.assertIn("| SOL-0005 | 2026-11-01 | [b] | tb | sb | ob |", arch_text)
+        self.assertIn("| SOL-0006 | 2026-12-02 | [c] | tc | sc | oc |", live_text)
+
+    # ---- P4: runtime lookup index ----
+
+    def test_runtime_index_maintained_on_record_and_rotation(self) -> None:
+        from scripts.compact_memory import compact_experience
+        from scripts.record_exp import record_entry
+
+        index_path = self.root / ".attic" / "runtime" / "experience_ids.json"
+        for i in (1, 2, 3):
+            res = record_entry(
+                self.root, kind="solution", category=f"c{i}", target=f"t{i}",
+                summary=f"s{i}", outcome=f"o{i}", date_str=f"2026-12-0{i}",
+                refresh_index=False,
+            )
+            self.assertEqual(res.get("id"), f"SOL-000{i}")
+        entries = json.loads(index_path.read_text(encoding="utf-8"))["entries"]
+        for i in (1, 2, 3):
+            self.assertEqual(entries.get(f"SOL-000{i}"), "experience/solutions.md")
+
+        applied = compact_experience(
+            self.root, max_rows=2, keep_rows=1, dry_run=False, month_stamp="202612"
+        )
+        self.assertEqual(applied["status"], "COMPACTED")
+        entries2 = json.loads(index_path.read_text(encoding="utf-8"))["entries"]
+        self.assertEqual(entries2.get("SOL-0001"), "archive/experience/solutions_202612.md")
+        self.assertEqual(entries2.get("SOL-0002"), "archive/experience/solutions_202612.md")
+        self.assertEqual(entries2.get("SOL-0003"), "experience/solutions.md")
 
 
 if __name__ == "__main__":

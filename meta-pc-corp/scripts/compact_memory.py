@@ -28,6 +28,39 @@ EXPERIENCE_FILES: tuple[str, ...] = (
 
 _SEP_CELL_RE = re.compile(r"^:?-{3,}:?$")
 _MONTH_STAMP_RE = re.compile(r"^\d{4}(0[1-9]|1[0-2])$")
+_ROTATED_ID_RE = re.compile(r"^\|\s*(SOL|FAIL|OBS)-(\d+)\s*\|", re.IGNORECASE)
+
+
+def _sync_index_after_rotation(root_res: Path, pending_writes: list) -> None:
+    """Adjudicated P4: rotated rows moved live -> archive; keep the regenerable
+    ID lookup index in sync so explicit-ID queries stay O(1) across archive.
+
+    The index is a disposable cache (`.attic/runtime/`, gitignored Green): a
+    missing or unreadable index is a NO-OP here — recall repairs it on miss,
+    and the books remain the single source of truth. Entries not present in
+    the index are never fabricated.
+    """
+    if not (root_res / ATTIC_DIR).is_dir():
+        return
+    try:
+        from scripts.record_exp import INDEX_RELPATH, _load_index, _save_index
+    except ImportError:
+        return
+    if not (root_res / INDEX_RELPATH).is_file():
+        return
+    try:
+        entries = _load_index(root_res)
+        updated = 0
+        for archive_path, _arch_new, _src_path, _src_new, moved_ids in pending_writes:
+            arch_rel = archive_path.relative_to(root_res).as_posix()
+            for id_canonical in moved_ids:
+                if entries.get(id_canonical):
+                    entries[id_canonical] = arch_rel
+                    updated += 1
+        if updated:
+            _save_index(root_res, entries)
+    except (OSError, ValueError):
+        pass  # disposable cache — never fail the rotation over it
 
 
 def _split_row_cells(line: str) -> list[str]:
@@ -130,7 +163,7 @@ def _compact_pass(
     dry_run: bool,
 ) -> dict[str, object]:
     files_report: dict[str, dict[str, object]] = {}
-    pending_writes: list[tuple[Path, str, Path, str]] = []
+    pending_writes: list[tuple[Path, str, Path, str, list[str]]] = []
     total_rotated = 0
 
     for relpath in EXPERIENCE_FILES:
@@ -184,7 +217,15 @@ def _compact_pass(
 
                 sanitize_or_refuse(arch_new, profile="corp-attic")
                 sanitize_or_refuse(src_new, profile="corp-attic")
-                pending_writes.append((archive_path, arch_new, src_path, src_new))
+                # P5 write-once invariant: rows move VERBATIM (whole-line
+                # units — no renumbering); the ID cells travel with them.
+                # Collect the moved IDs for the disposable lookup index.
+                moved_ids: list[str] = []
+                for row in rotated_rows:
+                    m_id = _ROTATED_ID_RE.match(row)
+                    if m_id:
+                        moved_ids.append(f"{m_id.group(1).upper()}-{int(m_id.group(2)):04d}")
+                pending_writes.append((archive_path, arch_new, src_path, src_new, moved_ids))
 
         files_report[relpath] = {
             "total_rows": len(data_rows),
@@ -195,9 +236,10 @@ def _compact_pass(
         }
 
     if not dry_run and pending_writes:
-        for archive_path, arch_new, src_path, src_new in pending_writes:
+        for archive_path, arch_new, src_path, src_new, _moved_ids in pending_writes:
             atomic_write_text(archive_path, arch_new)
             atomic_write_text(src_path, src_new)
+        _sync_index_after_rotation(root_res, pending_writes)
 
     needs_compaction = total_rotated > 0
     if not needs_compaction:

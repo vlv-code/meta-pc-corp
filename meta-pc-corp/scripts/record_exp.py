@@ -11,13 +11,29 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts._common import ATTIC_DIR, atomic_write_text, find_attic_root, today_iso, workspace_lock
+    from scripts._common import (
+        ATTIC_DIR,
+        attic_lock,
+        atomic_write_text,
+        find_attic_root,
+        today_iso,
+        utc_now_iso,
+        workspace_lock,
+    )
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from scripts._common import ATTIC_DIR, atomic_write_text, find_attic_root, today_iso, workspace_lock
+    from scripts._common import (
+        ATTIC_DIR,
+        attic_lock,
+        atomic_write_text,
+        find_attic_root,
+        today_iso,
+        utc_now_iso,
+        workspace_lock,
+    )
     from scripts._privacy import Finding, PrivacyRefusal, sanitize_or_refuse
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
@@ -28,31 +44,54 @@ KIND_TO_FILE: dict[str, str] = {
     "observation": "experience/observations.md",
 }
 
+# B1/M1 (adjudicated P1, packet h-c39697782b00): permanent per-book serials,
+# 4-digit zero-padded, issued at creation under the record path's existing
+# @workspace_lock. The H2 slot is RESERVED, NOT materialized: the bare serial
+# is exactly the serial segment of the instance composite — an instance prefix
+# prepends in C2 without renumbering.
+KIND_TO_PREFIX: dict[str, str] = {
+    "solution": "SOL",
+    "failure": "FAIL",
+    "observation": "OBS",
+}
+
+_ID_LINE_RE = re.compile(r"^\|\s*(SOL|FAIL|OBS)-(\d+)\s*\|", re.IGNORECASE)
+_ID_PAIR_RE = re.compile(r"^(SOL|FAIL|OBS)-(\d+)$", re.IGNORECASE)
+_REF_TOKEN_RE = re.compile(r"\b(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE)
+
+# Adjudicated P4: the derivable serial->file index is a DISPOSABLE cache under
+# .attic/runtime/ (gitignored Green transient); the books remain the single
+# source of truth and drift is impossible by construction (miss -> bounded
+# scan -> repair).
+INDEX_RELPATH = f"{ATTIC_DIR}/runtime/experience_ids.json"
+INDEX_SCHEMA = 1
+
 _CANONICAL_HEADERS: dict[str, str] = {
     "solution": (
         "# Verified Solutions\n\n"
         "Record repeatable, verified fixes via `.attic/scripts/record_exp.py --kind solution`.\n\n"
-        "| Date | Category | Target | Problem | Verified Solution |\n"
-        "| --- | --- | --- | --- | --- |\n"
+        "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
     ),
     "failure": (
         "# Failed Approaches & Lessons\n\n"
         "Record dead ends and rejected fixes via `.attic/scripts/record_exp.py --kind failure` "
         "so they are not repeated.\n\n"
-        "| Date | Category | Target | Attempted Approach | Why It Failed / Lesson |\n"
-        "| --- | --- | --- | --- | --- |\n"
+        "| ID | Date | Category | Target | Attempted Approach | Why It Failed / Lesson |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
     ),
     "observation": (
         "# Observations & Quirks\n\n"
         "Record runtime quirks, undocumented behaviors, and workarounds via "
         "`.attic/scripts/record_exp.py --kind observation`.\n\n"
-        "| Date | Category | Path / Component | Issue / Quirk | Workaround / Solution |\n"
-        "| --- | --- | --- | --- | --- |\n"
+        "| ID | Date | Category | Path / Component | Issue / Quirk | Workaround / Solution |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
     ),
 }
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _NEWLINES_RE = re.compile(r"[\r\n]+")
+_SEP_CELL_RE = re.compile(r"^:?-{3,}:?$")
 
 
 def _validate_date(date_str: str | None) -> str:
@@ -90,6 +129,179 @@ def _serialize_findings(findings: list[Finding]) -> list[dict[str, object]]:
     ]
 
 
+# ---------------------------------------------------------------------------
+# Table / ID helpers (B1/M1). The splitter and separator checks mirror the
+# compact_memory.py pattern (escape-aware pipe split); kept local so the
+# record path stays self-contained.
+# ---------------------------------------------------------------------------
+
+
+def _split_row_cells(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|") and not stripped.endswith(r"\|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
+def _is_separator_line(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped.startswith("|"):
+        return False
+    cells = _split_row_cells(stripped)
+    return bool(cells) and all(_SEP_CELL_RE.match(cell) for cell in cells)
+
+
+def _normalize_lines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _parse_experience_table(text: str) -> tuple[list[str], list[str], list[str]]:
+    """Split markdown text into (header_lines, data_rows, trailing_lines)."""
+    lines = _normalize_lines(text).split("\n")
+    sep_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx - 1].strip().startswith("|") and _is_separator_line(lines[idx]):
+            sep_idx = idx
+            break
+    if sep_idx is None:
+        return lines, [], []
+    header_lines = lines[: sep_idx + 1]
+    data_rows: list[str] = []
+    trailing_lines: list[str] = []
+    in_table = True
+    for line in lines[sep_idx + 1 :]:
+        stripped = line.strip()
+        if in_table and stripped.startswith("|"):
+            data_rows.append(line.rstrip())
+        elif not stripped:
+            continue
+        else:
+            in_table = False
+            trailing_lines.append(line.rstrip())
+    return header_lines, data_rows, trailing_lines
+
+
+def _book_has_id_column(text: str) -> bool:
+    """True when the book's header row carries the leading ID column (P2)."""
+    lines = _normalize_lines(text).split("\n")
+    for idx in range(len(lines) - 1):
+        if lines[idx].strip().startswith("|") and _is_separator_line(lines[idx + 1]):
+            cells = _split_row_cells(lines[idx])
+            return bool(cells) and cells[0].upper() == "ID"
+    return False
+
+
+def _scan_id_cells(text: str) -> list[tuple[str, int]]:
+    """Return [(canonical ID, serial)] for every ID-column row, in file order."""
+    found: list[tuple[str, int]] = []
+    for line in _normalize_lines(text).split("\n"):
+        m = _ID_LINE_RE.match(line)
+        if m:
+            serial = int(m.group(2))
+            found.append((f"{m.group(1).upper()}-{serial:04d}", serial))
+    return found
+
+
+def _book_files(root_res: Path, relpath: str) -> tuple[Path | None, list[Path]]:
+    """(live book path or None, archive files in stamp order — oldest first)."""
+    stem = Path(relpath).stem
+    live = root_res / relpath
+    archive_dir = root_res / "archive" / "experience"
+    archives = (
+        sorted(archive_dir.glob(f"{stem}_*.md")) if archive_dir.is_dir() else []
+    )
+    return (live if live.is_file() else None), archives
+
+
+def _max_serial(root_res: Path, relpath: str, live_text: str | None) -> int:
+    """Derive (never persist) the serial space: max over live book + ALL
+    archive files (adjudicated P1). Self-healing and re-import-convergent."""
+    max_serial = 0
+    if live_text:
+        for _, serial in _scan_id_cells(live_text):
+            max_serial = max(max_serial, serial)
+    _live, archives = _book_files(root_res, relpath)
+    for path in archives:
+        try:
+            text = _normalize_lines(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        for _, serial in _scan_id_cells(text):
+            max_serial = max(max_serial, serial)
+    return max_serial
+
+
+# ---------------------------------------------------------------------------
+# Runtime lookup index (adjudicated P4): derivable serial->file map under
+# .attic/runtime/ — a disposable cache; recall falls back to a bounded scan
+# and repairs it on miss. Best-effort everywhere: cache problems never fail
+# a record, migration, or recall.
+# ---------------------------------------------------------------------------
+
+
+def _index_path(root_res: Path) -> Path:
+    return root_res / INDEX_RELPATH
+
+
+def _load_index(root_res: Path) -> dict[str, str]:
+    path = _index_path(root_res)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    entries = data.get("entries") if isinstance(data, dict) else None
+    return entries if isinstance(entries, dict) else {}
+
+
+def _save_index(root_res: Path, entries: dict[str, str]) -> None:
+    payload = {
+        "schema": INDEX_SCHEMA,
+        "generated_utc": utc_now_iso(),
+        "entries": entries,
+    }
+    atomic_write_text(
+        _index_path(root_res),
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+    )
+
+
+def _index_update(root_res: Path, updates: dict[str, str]) -> None:
+    if not updates or not (root_res / ATTIC_DIR).is_dir():
+        return
+    try:
+        entries = _load_index(root_res)
+        entries.update(updates)
+        _save_index(root_res, entries)
+    except (OSError, ValueError):
+        pass  # disposable cache — never fail the mutation it describes
+
+
+def _rebuild_index(root_res: Path) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    for relpath in KIND_TO_FILE.values():
+        live, archives = _book_files(root_res, relpath)
+        for path in ([live] if live is not None else []) + archives:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            rel = path.relative_to(root_res).as_posix()
+            for id_upper, _serial in _scan_id_cells(text):
+                entries[id_upper] = rel
+    return entries
+
+
+def _index_rebuild(root_res: Path) -> None:
+    if not (root_res / ATTIC_DIR).is_dir():
+        return
+    try:
+        _save_index(root_res, _rebuild_index(root_res))
+    except (OSError, ValueError):
+        pass
+
+
 @workspace_lock
 def record_entry(
     root: Path,
@@ -103,7 +315,16 @@ def record_entry(
     date_str: str | None = None,
     refresh_index: bool = True,
 ) -> dict[str, object]:
-    """Validate, privacy-check, and atomically append a row to an experience table."""
+    """Validate, privacy-check, and atomically append a row to an experience table.
+
+    B1/M1 (adjudicated P1/P2): on books carrying the leading ID column (new
+    canonical books and migrated books), a permanent 4-digit serial is issued
+    here — derived as max(book + ALL archive files) + 1 INSIDE this function's
+    existing @workspace_lock (never persisted separately, so it is
+    self-healing and re-import-convergent). Legacy 5-column books keep the
+    5-cell append shape and receive a ``migrate_recommended`` advisory; the
+    schema upgrade happens ONLY via the explicit ``migrate-ids`` operation.
+    """
     if kind not in KIND_TO_FILE:
         raise ValueError(
             f"invalid kind {kind!r}; expected one of {tuple(KIND_TO_FILE.keys())}"
@@ -125,16 +346,34 @@ def record_entry(
     if not (cat_clean and tgt_clean and sum_clean and out_clean):
         raise ValueError("experience fields must remain non-empty after whitespace normalization")
 
-    category_cell = f"[{cat_clean}][pin]" if pin else f"[{cat_clean}]"
-    row_str = f"| {eff_date} | {category_cell} | {tgt_clean} | {sum_clean} | {out_clean} |"
-    _, findings = sanitize_or_refuse(row_str, profile="corp-attic")
-
     root_res = Path(root).resolve()
     relpath = KIND_TO_FILE[kind]
     target_path = root_res / relpath
 
+    existing = ""
     if target_path.is_file():
-        existing = target_path.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        existing = _normalize_lines(target_path.read_text(encoding="utf-8"))
+
+    # New/empty files get the canonical 6-column header; existing books keep
+    # their arity (legacy books stay valid until `migrate-ids` runs).
+    use_id_column = (not existing.strip()) or _book_has_id_column(existing)
+
+    category_cell = f"[{cat_clean}][pin]" if pin else f"[{cat_clean}]"
+    entry_id: str | None = None
+    migrate_recommended = False
+    if use_id_column:
+        next_serial = _max_serial(root_res, relpath, existing or None) + 1
+        entry_id = f"{KIND_TO_PREFIX[kind]}-{next_serial:04d}"
+        row_str = (
+            f"| {entry_id} | {eff_date} | {category_cell} | {tgt_clean} "
+            f"| {sum_clean} | {out_clean} |"
+        )
+    else:
+        migrate_recommended = True
+        row_str = f"| {eff_date} | {category_cell} | {tgt_clean} | {sum_clean} | {out_clean} |"
+    _, findings = sanitize_or_refuse(row_str, profile="corp-attic")
+
+    if existing:
         base = existing.rstrip("\n")
         new_text = f"{base}\n{row_str}\n" if base.strip() else f"{_CANONICAL_HEADERS[kind]}{row_str}\n"
     else:
@@ -142,15 +381,391 @@ def record_entry(
 
     atomic_write_text(target_path, new_text)
 
+    if entry_id is not None:
+        _index_update(root_res, {entry_id: relpath})
+
     if refresh_index and (root_res / ATTIC_DIR).is_dir():
         build_index(root_res, write=True)
 
     return {
         "status": "OK",
         "file": relpath,
+        "id": entry_id,
+        "migrate_recommended": migrate_recommended,
         "row": row_str,
         "review_findings": _serialize_findings(findings),
     }
+
+
+def _iter_reference_files(root_res: Path, own_rel: str):
+    """Yield (relpath, text) for REPORT-ONLY cross-document accounting:
+    knowledge/**, workflows/**, tools/**, and the OTHER books' live files.
+    Archive directories and the migrated book's own files are excluded."""
+    for base in ("knowledge", "workflows", "tools"):
+        directory = root_res / base
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.md")):
+            rel = path.relative_to(root_res).as_posix()
+            if rel == own_rel:
+                continue
+            try:
+                yield rel, _normalize_lines(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                continue
+    for relpath in KIND_TO_FILE.values():
+        if relpath == own_rel:
+            continue
+        path = root_res / relpath
+        if not path.is_file():
+            continue
+        try:
+            yield relpath, _normalize_lines(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+
+
+def _account_cross_references(
+    root_res: Path,
+    own_rel: str,
+    prefix: str,
+    serial_map: dict[int, str],
+    archive_row_counts: list[int],
+    total_rows: int,
+) -> list[dict[str, object]]:
+    """REPORT-ONLY legacy reference accounting (adjudicated P3(3)/(4)).
+
+    Every ID-like token in other documents resolves by INTEGER VALUE
+    (``SOL-4`` ≡ ``SOL-0004`` — no alias file). A reference predating a
+    rotation is retroactively ambiguous: the possible position shifts are the
+    cumulative archive row counts, so the report lists VARIANTS — never a
+    silent remap (document rewriting is a separate operator decision).
+    """
+    shifts = [0]
+    running = 0
+    for count in archive_row_counts:
+        running += count
+        shifts.append(running)
+    hits: list[dict[str, object]] = []
+    seen: set[tuple[str, int, str]] = set()
+    for rel, text in _iter_reference_files(root_res, own_rel):
+        for lineno, line in enumerate(text.split("\n"), 1):
+            for m in _REF_TOKEN_RE.finditer(line):
+                if m.group(1).upper() != prefix:
+                    continue
+                token = m.group(0).upper()
+                key = (rel, lineno, token)
+                if key in seen:
+                    continue
+                seen.add(key)
+                integer = int(m.group(2))
+                candidates: set[str] = set()
+                for shift in shifts:
+                    serial = integer + shift
+                    if 1 <= serial <= total_rows and serial in serial_map:
+                        candidates.add(serial_map[serial])
+                ordered = sorted(candidates)
+                hit: dict[str, object] = {
+                    "file": rel,
+                    "line": lineno,
+                    "token": token,
+                    "integer": integer,
+                }
+                if not ordered:
+                    hit["status"] = "unresolved"
+                elif len(ordered) == 1:
+                    hit["status"] = "resolved"
+                    hit["resolved_id"] = ordered[0]
+                else:
+                    hit["status"] = "ambiguous"
+                    hit["variants"] = ordered
+                hits.append(hit)
+    return hits
+
+
+def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
+    """Backfill permanent stable IDs into legacy experience books (P3).
+
+    Per book: deterministic traversal — archive files first in stamp order
+    (oldest month first), then live rows in file-position order; ID-less rows
+    receive the next 4-digit serials (continuing past any existing ID space).
+    ID-bearing rows pass through BYTE-VERBATIM (write-once invariant P5), so
+    the operation is idempotent — a re-run after a failure IS the recovery
+    path. Per-book atomic validate-then-write (a privacy refusal on one book
+    performs ZERO writes for that book and never blocks the others). Legacy
+    references are accounted REPORT-ONLY with ambiguity variants. Under
+    ``Write Policy: deny`` only the CLI ``--apply`` path is gated; the library
+    dry-run is a read-only surface.
+    """
+    root_res = Path(root).resolve()
+    if not root_res.is_dir():
+        raise ValueError(f"root directory does not exist: {root_res}")
+
+    books: dict[str, dict[str, object]] = {}
+    planned_writes: list[tuple[Path, str]] = []
+    cross_references: list[dict[str, object]] = []
+    any_planned = False
+    any_written = False
+    refused_privacy = False
+    refused_read = False
+
+    for kind, relpath in KIND_TO_FILE.items():
+        prefix = KIND_TO_PREFIX[kind]
+        live, archives = _book_files(root_res, relpath)
+        if live is None and not archives:
+            continue
+        traversal = list(archives)
+        if live is not None:
+            traversal.append(live)
+
+        texts: list[str] = []
+        read_error: str | None = None
+        for path in traversal:
+            try:
+                texts.append(_normalize_lines(path.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError) as exc:
+                read_error = str(exc)
+                break
+        if read_error is not None:
+            books[relpath] = {
+                "status": "REFUSED_READ",
+                "rows_assigned": 0,
+                "serial_range": None,
+                "duplicates": [],
+                "refusal_findings": [],
+                "error": read_error,
+            }
+            refused_read = True
+            continue
+
+        # Existing ID inventory: duplicate detection (post-merge equal serials
+        # across instances — DETECTION ONLY, never auto-remap: the H2
+        # boundary) + the derived serial space.
+        id_locations: dict[str, list[str]] = {}
+        max_serial = 0
+        for path, text in zip(traversal, texts):
+            rel = path.relative_to(root_res).as_posix()
+            for lineno, line in enumerate(text.split("\n"), 1):
+                m = _ID_LINE_RE.match(line)
+                if m:
+                    serial = int(m.group(2))
+                    max_serial = max(max_serial, serial)
+                    canonical = f"{m.group(1).upper()}-{serial:04d}"
+                    id_locations.setdefault(canonical, []).append(f"{rel}:{lineno}")
+        duplicates = [
+            {"id": canonical, "locations": locs}
+            for canonical, locs in sorted(id_locations.items())
+            if len(locs) > 1
+        ]
+
+        next_serial = max_serial
+        rows_assigned = 0
+        serial_first: int | None = None
+        serial_last: int | None = None
+        serial_map: dict[int, str] = {}
+        for canonical in id_locations:
+            m = _ID_PAIR_RE.match(canonical)
+            if m:
+                serial_map.setdefault(int(m.group(2)), canonical)
+        header_upgraded = False
+        changed_files: list[tuple[Path, str]] = []
+        refusal_findings: list[dict[str, object]] = []
+        archive_row_counts: list[int] = []
+        live_row_count = 0
+        book_ok = True
+
+        for path, original in zip(traversal, texts):
+            header_lines, data_rows, trailing = _parse_experience_table(original)
+            if len(header_lines) >= 2:
+                hdr = header_lines[-2]
+                hdr_cells = _split_row_cells(hdr)
+                if (
+                    hdr.strip().startswith("|")
+                    and hdr_cells
+                    and hdr_cells[0].upper() != "ID"
+                ):
+                    header_lines[-2] = "| ID " + hdr.strip()
+                    header_lines[-1] = "| --- " + header_lines[-1].strip()
+                    header_upgraded = True
+            transformed: list[str] = []
+            for row in data_rows:
+                m_row = _ID_LINE_RE.match(row)
+                if m_row:
+                    serial_existing = int(m_row.group(2))
+                    serial_map.setdefault(
+                        serial_existing,
+                        f"{m_row.group(1).upper()}-{serial_existing:04d}",
+                    )
+                    transformed.append(row)  # write-once: verbatim pass-through
+                    continue
+                next_serial += 1
+                rows_assigned += 1
+                if serial_first is None:
+                    serial_first = next_serial
+                serial_last = next_serial
+                serial_map[next_serial] = f"{prefix}-{next_serial:04d}"
+                transformed.append(f"| {prefix}-{next_serial:04d} " + row.strip())
+            new_lines = header_lines + transformed
+            if trailing:
+                new_lines.extend(["", *trailing])
+            new_text = "\n".join(new_lines).rstrip("\n") + "\n"
+            try:
+                sanitize_or_refuse(new_text, profile="corp-attic")
+            except PrivacyRefusal as exc:
+                book_ok = False
+                refusal_findings = _serialize_findings(exc.findings)
+                break
+            if new_text != original:
+                changed_files.append((path, new_text))
+            if path in archives:
+                archive_row_counts.append(len(data_rows))
+            else:
+                live_row_count = len(data_rows)
+
+        if not book_ok:
+            books[relpath] = {
+                "status": "REFUSED_PRIVACY",
+                "rows_assigned": 0,
+                "serial_range": None,
+                "duplicates": duplicates,
+                "refusal_findings": refusal_findings,
+            }
+            refused_privacy = True
+            continue
+
+        any_planned = any_planned or bool(changed_files)
+        if changed_files:
+            planned_writes.extend(changed_files)
+        total_rows = live_row_count + sum(archive_row_counts)
+        cross_references.extend(
+            _account_cross_references(
+                root_res, relpath, prefix, serial_map, archive_row_counts, total_rows
+            )
+        )
+        if not changed_files:
+            status = "UP_TO_DATE"
+        elif dry_run:
+            status = "PLANNED"
+        else:
+            status = "MIGRATED"
+        books[relpath] = {
+            "status": status,
+            "rows_assigned": rows_assigned,
+            "serial_range": (
+                f"{prefix}-{serial_first:04d}..{prefix}-{serial_last:04d}"
+                if serial_first is not None and serial_last is not None
+                else None
+            ),
+            "duplicates": duplicates,
+            "refusal_findings": [],
+        }
+
+    if planned_writes and not dry_run:
+        # Apply phase: atomic per-file writes under the attic lock for
+        # initialized attics (bare roots pass through — the same convention
+        # as the record path). Index rebuild keeps the P4 cache consistent.
+        if (root_res / ATTIC_DIR).is_dir():
+            with attic_lock(root_res):
+                for path, text in planned_writes:
+                    atomic_write_text(path, text)
+        else:
+            for path, text in planned_writes:
+                atomic_write_text(path, text)
+        any_written = True
+        _index_rebuild(root_res)
+
+    if refused_privacy:
+        top_status = "REFUSED_VALIDATION"
+    elif refused_read:
+        top_status = "REFUSED_READ"
+    elif dry_run:
+        top_status = "DRY_RUN" if any_planned else "NO_CHANGES"
+    else:
+        top_status = "MIGRATED" if any_written else "NO_CHANGES"
+
+    report: dict[str, object] = {
+        "report_version": 1,
+        "status": top_status,
+        "dry_run": dry_run,
+        "books": books,
+        "cross_references": cross_references,
+    }
+    report_path: str | None = None
+    if (root_res / ATTIC_DIR).is_dir():
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target = root_res / ATTIC_DIR / "reports" / f"migrate_ids_{stamp}.json"
+        try:
+            atomic_write_text(
+                target, json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+            )
+            report_path = target.relative_to(root_res).as_posix()
+        except OSError:
+            report_path = None
+    report["report_path"] = report_path
+    return report
+
+
+def _migrate_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="record_exp migrate-ids",
+        description="Backfill permanent stable IDs into legacy experience "
+        "books (B1/M1 adjudicated P3). Default: dry-run report; --apply writes.",
+    )
+    parser.add_argument("--root", default=None, help="Attic workspace root directory")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write the migration (default: dry-run report only)",
+    )
+    parser.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for the --apply migration under `Write Policy: deny`; logged in the result.",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    args = parser.parse_args(argv)
+
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+    root = Path(args.root).resolve() if args.root else (find_attic_root() or Path.cwd().resolve())
+    if not root.is_dir():
+        return _emit_error("ERROR", f"root directory does not exist: {root}", as_json=args.json, rc=2)
+
+    # Write-Policy gate: only the MUTATING call (--apply) is gated; the
+    # dry-run report is a read-only surface and stays open under deny
+    # (the compact_memory.py convention).
+    write_log: dict[str, object] = {}
+    if args.apply:
+        auth = authorize_write(root, confirm=bool(args.confirm_write))
+        if not auth["allowed"]:
+            refusal = auth["refusal"]
+            if args.json:
+                print(json.dumps({**refusal, "rc": 1}, indent=2, ensure_ascii=False))
+            else:
+                sys.stderr.write(f"[REFUSED_WRITE_POLICY] {refusal['reason']}\n")
+            return 1
+        write_log = write_log_fragment(auth)
+
+    try:
+        result = migrate_ids(root, dry_run=not args.apply)
+    except (ValueError, OSError, UnicodeDecodeError) as exc:
+        return _emit_error("ERROR", str(exc), as_json=args.json, rc=2)
+
+    result.update(write_log)
+
+    if args.json:
+        print(json.dumps({**result, "rc": 0}, indent=2, ensure_ascii=False))
+    else:
+        print(
+            f"[MIGRATE-IDS] status={result['status']} dry_run={result['dry_run']} "
+            f"books={len(result['books'])} references={len(result['cross_references'])}"
+        )
+    return 0
 
 
 def _emit_error(status: str, message: str, *, as_json: bool, rc: int) -> int:
@@ -168,6 +783,11 @@ def _emit_error(status: str, message: str, *, as_json: bool, rc: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "migrate-ids":
+        # B1/M1 (adjudicated P3): subcommand dispatch ahead of the record
+        # parser — the flag-based record surface stays byte-compatible.
+        return _migrate_main(raw_argv[1:])
     parser = argparse.ArgumentParser(
         prog="record_exp",
         description="Record a privacy-checked row into experience/*.md.",

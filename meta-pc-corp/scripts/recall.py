@@ -9,9 +9,16 @@ the ranked matches into four fixed sections: ``RELEVANT TOOLS``,
 ``RELEVANT KNOWLEDGE``, ``KNOWN PITFALLS``, ``PREVIOUS SOLUTIONS``.
 
 Matching is case-folded substring scoring over query tokens of 2+
-characters (deterministic; no randomness, no clock). Stable experience IDs:
-an explicit ``SOL-/FAIL-/OBS-NNN`` token inside a table row wins; otherwise
-the row gets a positional ID derived from its order in the file.
+characters (deterministic; no randomness, no clock). Stable experience IDs
+(B1/M1 adjudicated design): books carry a dedicated leading ID column and
+identity comes from that column ONLY — the separation rule: an ID-like
+token in any other cell is searchable text, never identity. Unmigrated
+legacy 5-column books keep derived IDs (explicit mention first, else
+positional), flagged ``id_source=legacy-mention``/``legacy-position`` until
+``record_exp.py migrate-ids`` backfills them. Explicit ID queries resolve
+across live books AND archive through the regenerable runtime index
+(``.attic/runtime/experience_ids.json``; miss → bounded scan → repair) with
+legacy integer equivalence (``SOL-5`` ≡ ``SOL-0005``).
 
 Tool cards (``*.meta.json``) are the authoritative lifecycle record for a
 tool (backlog §6): a valid card's effective status replaces the declared or
@@ -36,8 +43,9 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts._common import find_attic_root, parse_frontmatter
+    from scripts._common import ATTIC_DIR, find_attic_root, parse_frontmatter
     from scripts._toolcards import effective_status, load_valid_card
+    from scripts.record_exp import INDEX_RELPATH, _load_index, _save_index
     from scripts.build_index import (
         _SEP_CELL_RE,
         _collect_verified_tools,
@@ -48,8 +56,9 @@ try:
     )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from scripts._common import find_attic_root, parse_frontmatter
+    from scripts._common import ATTIC_DIR, find_attic_root, parse_frontmatter
     from scripts._toolcards import effective_status, load_valid_card
+    from scripts.record_exp import INDEX_RELPATH, _load_index, _save_index
     from scripts.build_index import (
         _SEP_CELL_RE,
         _collect_verified_tools,
@@ -80,8 +89,14 @@ _EXPERIENCE_SOURCES = (
 
 _TOKEN_RE = re.compile(r"[^\W_]{2,}", re.UNICODE)
 _EXP_ID_RE = re.compile(r"\b(?:SOL|FAIL|OBS)-\d+\b", re.IGNORECASE)
+# Capturing form of the query-side token pattern (prefix + serial groups).
+_QUERY_ID_RE = re.compile(r"\b(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE)
+_ID_PAIR_RE = re.compile(r"^(SOL|FAIL|OBS)-(\d+)$", re.IGNORECASE)
 _CATEGORY_RE = re.compile(r"^\[([^\]]+)\]")
 _H1_LOCAL_RE = re.compile(r"^\s*#\s+(.+?)\s*$")
+
+# prefix -> (live book relpath, kind, section) for the archived-ID lookup.
+_BOOK_BY_PREFIX = {row[1]: (row[0], row[2], row[3]) for row in _EXPERIENCE_SOURCES}
 
 
 def _query_tokens(query: str) -> list[str]:
@@ -340,18 +355,34 @@ def _experience_entry(
 ) -> dict[str, Any] | None:
     if len(cells) < 2 or not any(c.strip() for c in cells[1:]):
         return None
-    explicit_id: str | None = None
-    for cell in cells:
-        m = _EXP_ID_RE.search(cell)
-        if m:
-            explicit_id = m.group(0).upper()
-            break
-    entry_id = explicit_id or f"{prefix}-{position:03d}"
-    cat_match = _CATEGORY_RE.match(cells[1].strip())
-    category = cat_match.group(1).strip() if cat_match else cells[1].strip()
-    target = cells[2].strip() if len(cells) > 2 else ""
-    summary = cells[3].strip() if len(cells) > 3 else ""
-    outcome = " ".join(c.strip() for c in cells[4:] if c.strip()) if len(cells) > 4 else ""
+    # Arity detection (adjudicated P2/P4): a dedicated LEADING ID cell carries
+    # identity from itself ONLY — the separation rule: ID-like tokens in any
+    # other cell are searchable text, never identity. Legacy 5-column rows
+    # keep the derived-ID behavior (mention first, else positional), flagged
+    # as legacy until `record_exp.py migrate-ids` backfills them.
+    id_pair = _ID_PAIR_RE.match(cells[0].strip()) if len(cells) >= 6 else None
+    if id_pair is not None:
+        entry_id = f"{id_pair.group(1).upper()}-{int(id_pair.group(2)):04d}"
+        id_source = "column"
+        category_cell = cells[2] if len(cells) > 2 else ""
+        target = cells[3].strip() if len(cells) > 3 else ""
+        summary = cells[4].strip() if len(cells) > 4 else ""
+        outcome = " ".join(c.strip() for c in cells[5:] if c.strip()) if len(cells) > 5 else ""
+    else:
+        explicit_id: str | None = None
+        for cell in cells:
+            m = _EXP_ID_RE.search(cell)
+            if m:
+                explicit_id = m.group(0).upper()
+                break
+        entry_id = explicit_id or f"{prefix}-{position:03d}"
+        id_source = "legacy-mention" if explicit_id else "legacy-position"
+        category_cell = cells[1]
+        target = cells[2].strip() if len(cells) > 2 else ""
+        summary = cells[3].strip() if len(cells) > 3 else ""
+        outcome = " ".join(c.strip() for c in cells[4:] if c.strip()) if len(cells) > 4 else ""
+    cat_match = _CATEGORY_RE.match(category_cell.strip())
+    category = cat_match.group(1).strip() if cat_match else category_cell.strip()
     title = category or entry_id
     match_body = " ".join(p for p in (target, summary, outcome) if p)
     snippet_parts = [p for p in (summary, outcome) if p]
@@ -367,6 +398,7 @@ def _experience_entry(
         "match_title": title,
         "match_body": match_body,
         "snippet_src": snippet_src,
+        "id_source": id_source,
         "prio": 0,
     }
 
@@ -412,6 +444,140 @@ def _collect_experience_candidates(root: Path, skipped: list[str]) -> list[dict[
     return out
 
 
+def _query_id_pairs(query_norm: str) -> set[tuple[str, int]]:
+    """Distinct (prefix, serial-integer) pairs mentioned in a query — the
+    integer form is what legacy equivalence (SOL-5 ≡ SOL-0005) keys on."""
+    pairs: set[tuple[str, int]] = set()
+    for m in _QUERY_ID_RE.finditer(query_norm):
+        pairs.add((m.group(1).upper(), int(m.group(2))))
+    return pairs
+
+
+def _scan_book_file(
+    root_res: Path,
+    rel: str,
+    prefix: str,
+    kind: str,
+    section: str,
+    wanted_pairs: set[tuple[str, int]],
+    skipped: list[str],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Scan ONE book file for wanted ID pairs (bounded — one file per call).
+
+    Returns (candidates whose ID cell matches a wanted pair, discovered
+    canonical-id -> rel map used to repair the disposable lookup index).
+    """
+    path = root_res / rel
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        skipped.append(rel)
+        return [], {}
+    candidates: list[dict[str, Any]] = []
+    discovered: dict[str, str] = {}
+    lines = _iter_unfenced_lines(text)
+    position = 0
+    i = 0
+    while i < len(lines):
+        if not lines[i].strip().startswith("|"):
+            i += 1
+            continue
+        block: list[str] = []
+        while i < len(lines) and lines[i].strip().startswith("|"):
+            block.append(lines[i])
+            i += 1
+        j = 0
+        while j < len(block):
+            cells = _split_markdown_row(block[j].strip())
+            if cells and all(_SEP_CELL_RE.match(c) for c in cells):
+                j += 1  # separator row
+                continue
+            if j + 1 < len(block):
+                next_cells = _split_markdown_row(block[j + 1].strip())
+                if next_cells and all(_SEP_CELL_RE.match(c) for c in next_cells):
+                    j += 2  # header row followed by separator
+                    continue
+            position += 1
+            id_pair = _ID_PAIR_RE.match(cells[0].strip()) if cells else None
+            if id_pair:
+                pair = (id_pair.group(1).upper(), int(id_pair.group(2)))
+                discovered[f"{pair[0]}-{pair[1]:04d}"] = rel
+                if pair in wanted_pairs:
+                    entry = _experience_entry(cells, rel, prefix, kind, section, position)
+                    if entry is not None:
+                        candidates.append(entry)
+            j += 1
+    return candidates, discovered
+
+
+def _collect_archived_id_candidates(
+    root_res: Path,
+    query: str,
+    live_pairs: set[tuple[str, int]],
+    skipped: list[str],
+) -> list[dict[str, Any]]:
+    """Adjudicated P4: explicit-ID lookup across live AND archive WITHOUT
+    full-archive reads. The regenerable runtime index (`.attic/runtime/`)
+    resolves canonical IDs to files in O(1); unresolved IDs fall back to a
+    bounded scan of that book's own files, and the cache is REPAIRED
+    best-effort — the books remain the single source of truth, so drift is
+    impossible by construction. Queries without ID tokens never touch the
+    archive (deterministic, zero extra reads)."""
+    wanted = {
+        pair for pair in _query_id_pairs(query.casefold()) if pair not in live_pairs
+    }
+    if not wanted:
+        return []
+    candidates: list[dict[str, Any]] = []
+    discovered: dict[str, str] = {}
+    resolved: set[tuple[str, int]] = set()
+    index = _load_index(root_res)
+
+    def _try_rel(rel: str, pair: tuple[str, int]) -> bool:
+        book_prefix, kind, section = _BOOK_BY_PREFIX[pair[0]]
+        before = len(candidates)
+        file_candidates, file_discovered = _scan_book_file(
+            root_res, rel, book_prefix, kind, section, {pair}, skipped
+        )
+        candidates.extend(file_candidates)
+        discovered.update(file_discovered)
+        return len(candidates) > before
+
+    # Fast path: the index maps canonical IDs to their file (live or archive).
+    for pair in sorted(wanted):
+        rel = index.get(f"{pair[0]}-{pair[1]:04d}")
+        if rel and _try_rel(rel, pair):
+            resolved.add(pair)
+
+    # Bounded scan for unresolved IDs: the book's live file (survives a stale
+    # index entry) then its archive files in stamp order.
+    unresolved = {pair for pair in wanted if pair not in resolved}
+    if unresolved:
+        for pair in sorted(unresolved):
+            rel_live = _BOOK_BY_PREFIX[pair[0]][0]
+            stem = Path(rel_live).stem
+            scan_rels = [rel_live]
+            archive_dir = root_res / "archive" / "experience"
+            if archive_dir.is_dir():
+                scan_rels.extend(
+                    p.relative_to(root_res).as_posix()
+                    for p in sorted(archive_dir.glob(f"{stem}_*.md"))
+                )
+            for rel in scan_rels:
+                if _try_rel(rel, pair):
+                    resolved.add(pair)
+                    break
+        # Repair the disposable cache (never fail the recall over it).
+        if discovered and (root_res / ATTIC_DIR).is_dir():
+            try:
+                merged = dict(index)
+                merged.update(discovered)
+                _save_index(root_res, merged)
+            except OSError:
+                pass
+    return candidates
+
+
 def _score_candidate(tokens: list[str], cand: dict[str, Any], query_norm: str) -> int:
     score = 0
     path_norm = cand["match_path"].casefold()
@@ -426,6 +592,14 @@ def _score_candidate(tokens: list[str], cand: dict[str, Any], query_norm: str) -
     entry_id = cand["id"].casefold()
     if entry_id and entry_id in query_norm:
         score += ID_WEIGHT
+    else:
+        # Legacy integer equivalence (adjudicated P3(2)): SOL-5 / sol-05 boost
+        # the canonical SOL-0005 entry exactly as the literal string does.
+        id_pair = _ID_PAIR_RE.match(cand["id"])
+        if id_pair and _query_id_pairs(query_norm) & {
+            (id_pair.group(1).upper(), int(id_pair.group(2)))
+        }:
+            score += ID_WEIGHT
     return score
 
 
@@ -461,6 +635,10 @@ def _public_entry(cand: dict[str, Any], score: int, snippet: str) -> dict[str, A
     }
     if cand["section"] == "RELEVANT TOOLS":
         entry["status"] = cand["status"]
+    if "id_source" in cand:
+        # Adjudicated P4: identity provenance — "column" (ID-column book) or
+        # "legacy-mention"/"legacy-position" (unmigrated book, flagged).
+        entry["id_source"] = cand["id_source"]
     return entry
 
 
@@ -510,7 +688,16 @@ def recall_workspace(root: Path, query: str, *, budget: int = DEFAULT_BUDGET) ->
     candidates.extend(_collect_tool_candidates(root_res, skipped))
     candidates.extend(_collect_knowledge_candidates(root_res, skipped))
     candidates.extend(_collect_workflow_candidates(root_res, skipped))
-    candidates.extend(_collect_experience_candidates(root_res, skipped))
+    experience = _collect_experience_candidates(root_res, skipped)
+    candidates.extend(experience)
+    # P4: explicit ID queries also resolve against the archive (index first,
+    # bounded scan + repair on miss); plain text queries never read archives.
+    live_pairs: set[tuple[str, int]] = set()
+    for cand in experience:
+        id_pair = _ID_PAIR_RE.match(str(cand["id"]))
+        if id_pair:
+            live_pairs.add((id_pair.group(1).upper(), int(id_pair.group(2))))
+    candidates.extend(_collect_archived_id_candidates(root_res, query, live_pairs, skipped))
 
     sections, dropped = _rank_and_pack(candidates, tokens, budget, query_norm)
     return {

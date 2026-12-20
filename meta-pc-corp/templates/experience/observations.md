@@ -2,5 +2,5 @@
 
 Record runtime quirks, undocumented behaviors, and workarounds via `.attic/scripts/record_exp.py --kind observation`.
 
-| Date | Category | Path / Component | Issue / Quirk | Workaround / Solution |
-| --- | --- | --- | --- | --- |
+| ID | Date | Category | Path / Component | Issue / Quirk | Workaround / Solution |
+| --- | --- | --- | --- | --- | --- |
