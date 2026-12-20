@@ -20,6 +20,7 @@ try:
         normalize_relpath,
         today_iso,
         utc_now_iso,
+        workspace_lock,
     )
     from scripts.build_index import build_index
     from scripts.check_access import (
@@ -38,6 +39,7 @@ except ImportError:
         normalize_relpath,
         today_iso,
         utc_now_iso,
+        workspace_lock,
     )
     from scripts.build_index import build_index
     from scripts.check_access import (
@@ -266,116 +268,52 @@ def _sync_text_or_bytes(
         created_files.append(dest_rel)
 
 
-def init_workspace(
-    target: Path,
+@workspace_lock
+def _init_write_phase(
+    target_path: Path,
     *,
-    harness: str = "generic",
-    probe_host: bool = False,
-    dry_run: bool = False,
-    force_foreign: bool = False,
-    source_repo: Path | None = None,
-    access_profile: str = DEFAULT_ACCESS_PROFILE,
-    write_log: dict[str, object] | None = None,
+    harness_name: str,
+    templates_dir: Path,
+    scripts_src_dir: Path,
+    skills_src_dir: Path,
+    access_content_override: str | None,
+    state_before: str,
+    dry_run: bool,
+    probe_host: bool,
+    write_log: dict[str, object] | None,
+    write_confirm: bool | None,
 ) -> dict[str, object]:
-    """Initialize or idempotently update a meta-pc-corp attic workspace.
+    """Mutation phase of init/re-init (v1.3 U2 JC3, packet h-fe9300062ed3).
 
-    ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
-    fragment merged into the init report for honest visibility. The Write-Policy
-    GATE lives on the CLI surface with the activation rule (re-init of an
-    initialized workspace is subject to the policy; an UNinitialized target is
-    exempt — init scaffolds the policy itself); bare library calls keep the
-    backward-compatible contract and produce byte-identical reports.
+    Serialized under the workspace lock for an initialized attic (the
+    decorator passes bare roots through unlocked — first init scaffolds
+    without locking). ``write_confirm`` carries the CLI surface's per-call
+    consent fragment: when not None AND the CLI activation rule holds
+    (re-init of a HEALTHY workspace, not dry-run), the Write-Policy gate is
+    RE-CHECKED here — inside the lock, before any mutation — closing the
+    gate-TOCTOU race (policy flipped between the CLI gate and the first
+    write), the concurrent-mutator race and the concurrent-init race. Bare
+    library calls (``write_confirm=None``) keep the backward-compatible
+    contract (the gate stays CLI-side). Dry-run performs no mutation and
+    stays open. Re-entrant by construction: ``build_index(write=True)``
+    re-acquires the same lock through the per-process depth registry.
     """
-    target_path = Path(target).resolve()
-    harness_name = harness.strip() if isinstance(harness, str) and harness.strip() else "generic"
-
-    # Fail closed on unknown access profiles BEFORE any workspace write.
-    try:
-        get_access_profile(access_profile)
-    except ValueError as exc:
-        return {
-            "status": "ERROR",
-            "target": target_path.as_posix(),
-            "harness": harness_name,
-            "error": str(exc),
-            "rc": 2,
-        }
-
-    if target_path.exists() and not target_path.is_dir():
-        return {
-            "status": "ERROR",
-            "target": target_path.as_posix(),
-            "harness": harness_name,
-            "error": f"target exists and is not a directory: {target_path.as_posix()}",
-            "rc": 2,
-        }
-
-    before = inspect_workspace(target_path, harness=harness_name)
-    state_before = str(before["state"])
-
-    if state_before == "INCOMPATIBLE_SCHEMA":
-        return {
-            "status": "REFUSED_INCOMPATIBLE_SCHEMA",
-            "target": target_path.as_posix(),
-            "harness": harness_name,
-            "state_before": state_before,
-            "issues": before["issues"],
-            "reason": "workspace has incompatible attic schema_version",
-            "rc": 2,
-        }
-
-    if state_before == "FOREIGN_WORKSPACE" and not force_foreign:
-        return {
-            "status": "REFUSED_FOREIGN_WORKSPACE",
-            "target": target_path.as_posix(),
-            "harness": harness_name,
-            "state_before": state_before,
-            "issues": before["issues"],
-            "reason": "foreign workspace markers detected; pass force_foreign=True / --force-foreign to proceed",
-            "rc": 1,
-        }
-
-    repo_root = (
-        Path(source_repo).resolve()
-        if source_repo is not None
-        else Path(__file__).resolve().parents[1]
-    )
-    templates_dir = repo_root / "templates"
-    scripts_src_dir = repo_root / "scripts"
-    skills_src_dir = repo_root / "skills"
-
-    allow_self_refresh = (
-        source_repo is None
+    if (
+        write_confirm is not None
+        and not dry_run
         and state_before in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS")
-        and repo_root == (target_path / ATTIC_DIR).resolve()
-    )
-    if not templates_dir.is_dir() and not allow_self_refresh:
-        return {
-            "status": "ERROR",
-            "target": target_path.as_posix(),
-            "harness": harness_name,
-            "state_before": state_before,
-            "error": f"templates directory not found in source_repo: {templates_dir.as_posix()}",
-            "rc": 2,
-        }
-
-    # Render the selected access profile over the policy template (fail closed:
-    # an unrenderable profile or frontmatter-less template aborts before writes).
-    access_content_override: str | None = None
-    access_src = templates_dir / "policies" / "access.md"
-    if templates_dir.is_dir() and access_src.is_file():
-        try:
-            access_content_override = _render_access_policy(
-                access_src.read_text(encoding="utf-8").replace("\r\n", "\n"),
-                access_profile,
-            )
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
+    ):
+        auth = authorize_write(target_path, confirm=bool(write_confirm))
+        if not auth["allowed"]:
+            refusal = auth["refusal"] or {}
             return {
-                "status": "ERROR",
+                "status": "REFUSED_WRITE_POLICY",
                 "target": target_path.as_posix(),
                 "harness": harness_name,
-                "error": f"cannot render access profile {access_profile!r}: {exc}",
-                "rc": 2,
+                "state_before": state_before,
+                "reason": refusal.get("reason", "write policy denial"),
+                "write_policy": refusal.get("write_policy"),
+                "rc": 1,
             }
 
     planned_actions: list[str] = []
@@ -592,6 +530,148 @@ def init_workspace(
     }
 
 
+def init_workspace(
+    target: Path,
+    *,
+    harness: str = "generic",
+    probe_host: bool = False,
+    dry_run: bool = False,
+    force_foreign: bool = False,
+    source_repo: Path | None = None,
+    access_profile: str = DEFAULT_ACCESS_PROFILE,
+    write_log: dict[str, object] | None = None,
+    write_confirm: bool | None = None,
+) -> dict[str, object]:
+    """Initialize or idempotently update a meta-pc-corp attic workspace.
+
+    ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
+    fragment merged into the init report for honest visibility. The Write-Policy
+    GATE lives on the CLI surface with the activation rule (re-init of an
+    initialized workspace is subject to the policy; an UNinitialized target is
+    exempt — init scaffolds the policy itself); bare library calls keep the
+    backward-compatible contract and produce byte-identical reports.
+
+    ``write_confirm`` (v1.3 U2 JC3, optional keyword): the CLI surface's
+    per-call consent fragment. When not None, the mutation phase re-checks
+    the Write-Policy gate INSIDE the workspace lock before the first write
+    (TOCTOU closure, activation rule mirrored); ``None`` keeps the
+    historical library contract (gate stays CLI-side).
+    """
+    target_path = Path(target).resolve()
+    harness_name = harness.strip() if isinstance(harness, str) and harness.strip() else "generic"
+
+    # Fail closed on unknown access profiles BEFORE any workspace write.
+    try:
+        get_access_profile(access_profile)
+    except ValueError as exc:
+        return {
+            "status": "ERROR",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "error": str(exc),
+            "rc": 2,
+        }
+
+    if target_path.exists() and not target_path.is_dir():
+        return {
+            "status": "ERROR",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "error": f"target exists and is not a directory: {target_path.as_posix()}",
+            "rc": 2,
+        }
+
+    before = inspect_workspace(target_path, harness=harness_name)
+    state_before = str(before["state"])
+
+    if state_before == "INCOMPATIBLE_SCHEMA":
+        return {
+            "status": "REFUSED_INCOMPATIBLE_SCHEMA",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "issues": before["issues"],
+            "reason": "workspace has incompatible attic schema_version",
+            "rc": 2,
+        }
+
+    if state_before == "FOREIGN_WORKSPACE" and not force_foreign:
+        return {
+            "status": "REFUSED_FOREIGN_WORKSPACE",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "issues": before["issues"],
+            "reason": "foreign workspace markers detected; pass force_foreign=True / --force-foreign to proceed",
+            "rc": 1,
+        }
+
+    repo_root = (
+        Path(source_repo).resolve()
+        if source_repo is not None
+        else Path(__file__).resolve().parents[1]
+    )
+    templates_dir = repo_root / "templates"
+    scripts_src_dir = repo_root / "scripts"
+    skills_src_dir = repo_root / "skills"
+
+    allow_self_refresh = (
+        source_repo is None
+        and state_before in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS")
+        and repo_root == (target_path / ATTIC_DIR).resolve()
+    )
+    if not templates_dir.is_dir() and not allow_self_refresh:
+        return {
+            "status": "ERROR",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "error": f"templates directory not found in source_repo: {templates_dir.as_posix()}",
+            "rc": 2,
+        }
+
+    # Render the selected access profile over the policy template (fail closed:
+    # an unrenderable profile or frontmatter-less template aborts before writes).
+    access_content_override: str | None = None
+    access_src = templates_dir / "policies" / "access.md"
+    if templates_dir.is_dir() and access_src.is_file():
+        try:
+            access_content_override = _render_access_policy(
+                access_src.read_text(encoding="utf-8").replace("\r\n", "\n"),
+                access_profile,
+            )
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return {
+                "status": "ERROR",
+                "target": target_path.as_posix(),
+                "harness": harness_name,
+                "error": f"cannot render access profile {access_profile!r}: {exc}",
+                "rc": 2,
+            }
+
+    # v1.3 U2 JC3 (packet h-fe9300062ed3): the mutation phase runs inside
+    # `_init_write_phase`, serialized under the workspace lock for re-init of
+    # an initialized attic (bare-root first-init passes through unlocked —
+    # the decorator's documented contract). The Write-Policy gate re-check
+    # runs INSIDE the lock (closing the CLI gate-TOCTOU, concurrent-mutator
+    # and concurrent-init races); the CLI surface passes `write_confirm`,
+    # bare library calls keep the backward-compatible contract (None = no
+    # re-check, gate stays CLI-side).
+    return _init_write_phase(
+        target_path,
+        harness_name=harness_name,
+        templates_dir=templates_dir,
+        scripts_src_dir=scripts_src_dir,
+        skills_src_dir=skills_src_dir,
+        access_content_override=access_content_override,
+        state_before=state_before,
+        dry_run=dry_run,
+        probe_host=probe_host,
+        write_log=write_log,
+        write_confirm=write_confirm,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="init_attic",
@@ -670,6 +750,9 @@ def main(argv: list[str] | None = None) -> int:
             force_foreign=bool(args.force_foreign),
             access_profile=args.access_profile,
             write_log=write_log or None,
+            # v1.3 U2 JC3: CLI-surface consent fragment — the mutation phase
+            # re-checks the Write-Policy gate INSIDE the workspace lock.
+            write_confirm=bool(args.confirm_write),
         )
         if str(result.get("status")) == "OK":
             result.update(write_log)

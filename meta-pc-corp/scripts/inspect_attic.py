@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Read-only workspace inspector for meta-pc-corp."""
+"""Read-only workspace inspector for meta-pc-corp.
+
+v1.3 U2 (packet h-fe9300062ed3): carries the ``structural_drift`` inventory
+(read-only, lock-free, best-effort — never raises on corrupt state) and the
+canonical structural-component / .gitignore-exclusion constants shared with
+the ``update_attic`` migration surface.
+"""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -10,12 +17,22 @@ from typing import Any
 
 try:
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION
+    from scripts._workpolicy import (
+        WORK_POLICY_RELPATH,
+        parse_work_policy,
+        resolve_work_policy,
+    )
     from scripts.build_index import collect_book_state
     from scripts.check_access import parse_access_policy
     from scripts.check_boundaries import parse_boundaries
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION
+    from scripts._workpolicy import (
+        WORK_POLICY_RELPATH,
+        parse_work_policy,
+        resolve_work_policy,
+    )
     from scripts.build_index import collect_book_state
     from scripts.check_access import parse_access_policy
     from scripts.check_boundaries import parse_boundaries
@@ -45,6 +62,37 @@ _EXIT_CODES = {
     "PARTIAL_CORRUPTED": 1,
     "INCOMPATIBLE_SCHEMA": 2,
 }
+
+# v1.3 U2 (packet h-fe9300062ed3): the canonical structural component set and
+# the .gitignore exclusion mirror shared by this inventory and the migration
+# surface (update_attic migrate-*). MIGRATION_GITIGNORE_LINES mirrors the
+# non-comment exclusion lines of templates/gitignore.tmpl (READ-only source of
+# truth — if the template evolves, update the mirror in the same wave).
+STRUCTURAL_COMPONENTS = (
+    "policies/work.md",
+    "policies/privacy.md",
+    "tasks/agent.md",
+    "tasks/user.md",
+    "personalization/README.md",
+    "personalization/preferences.md",
+)
+
+MIGRATION_GITIGNORE_LINES = (
+    "workspace/",
+    ".attic/runtime/",
+    "tasks/",
+    "personalization/",
+    ".env",
+    ".env.*",
+    "*.key",
+    "*.pem",
+    "*.pfx",
+    "*.p12",
+    "__pycache__/",
+    "*.pyc",
+)
+
+MIGRATION_INTENT_RELPATH = "policies/migration-intent.json"
 
 
 def _empty_metrics() -> dict[str, object]:
@@ -113,6 +161,177 @@ def _has_attic_scripts(target: Path) -> bool:
         return any(p.is_file() and p.suffix == ".py" for p in scripts_dir.iterdir())
     except OSError:
         return False
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _compare_deployed_code(
+    target_res: Path, source_res: Path, issues: list[str]
+) -> dict[str, object]:
+    """Best-effort deployed ``.attic/scripts`` vs source ``scripts`` comparison."""
+    deployed_dir = target_res / ATTIC_DIR / "scripts"
+    source_dir = source_res / "scripts"
+    if not deployed_dir.is_dir() or not source_dir.is_dir():
+        issues.append("code-vs-source comparison skipped: deployed or source scripts dir missing")
+        return {"compared": False, "drifted": [], "reason": "deployed or source scripts directory missing"}
+    drifted: list[str] = []
+    try:
+        for src in sorted(source_dir.glob("*.py")):
+            dep = deployed_dir / src.name
+            if not dep.is_file():
+                drifted.append(src.name)
+                continue
+            if _sha256_file(dep) != _sha256_file(src):
+                drifted.append(src.name)
+    except OSError as exc:
+        issues.append(f"code-vs-source comparison degraded: {exc}")
+        return {"compared": False, "drifted": sorted(drifted), "reason": f"probe failed: {exc}"}
+    return {"compared": True, "drifted": sorted(drifted), "reason": None}
+
+
+def structural_drift_inventory(
+    target: Path,
+    *,
+    source_repo: Path | None = None,
+) -> dict[str, object]:
+    """Read-only structural drift inventory (v1.3 U2 F6, packet h-fe9300062ed3).
+
+    Surfaces what the code-only update surface never sees: missing structural
+    files (policies + books), missing ``.gitignore`` exclusion lines, the
+    write-policy gate state (including the inactive reason), the
+    ump-ordering exposure (bare wildcard in access.md — DATA only; verdicts
+    stay in ``update_attic check``), and best-effort deployed-code vs source
+    comparison when ``source_repo`` is provided.
+
+    R5 contract: lock-free and best-effort — NEVER raises on corrupt or
+    missing state; every degraded probe lands as an honest entry in
+    ``issues``.
+    """
+    target_res = Path(target)
+    issues: list[str] = []
+
+    missing_components: list[str] = []
+    for rel in STRUCTURAL_COMPONENTS:
+        try:
+            if not (target_res / rel).is_file():
+                missing_components.append(rel)
+        except OSError as exc:
+            issues.append(f"component probe failed for {rel}: {exc}")
+
+    intent_declared: list[str] = []
+    try:
+        intent_path = target_res / MIGRATION_INTENT_RELPATH
+        if intent_path.is_file():
+            raw = json.loads(intent_path.read_text(encoding="utf-8"))
+            comps = raw.get("components") if isinstance(raw, dict) else None
+            if isinstance(comps, dict):
+                intent_declared = sorted(
+                    key for key, value in comps.items()
+                    if value == "intentionally-absent" and key in STRUCTURAL_COMPONENTS
+                )
+            else:
+                issues.append(f"{MIGRATION_INTENT_RELPATH}: 'components' missing or not an object")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        issues.append(f"{MIGRATION_INTENT_RELPATH} unreadable: {exc}")
+
+    gitignore_missing: list[str] = []
+    try:
+        gitignore_path = target_res / ".gitignore"
+        if gitignore_path.is_file():
+            text = gitignore_path.read_text(encoding="utf-8")
+        else:
+            text = ""
+            if target_res.is_dir():
+                issues.append(".gitignore absent — all exclusion lines reported missing")
+        present = {line.strip() for line in text.replace("\r\n", "\n").split("\n")}
+        gitignore_missing = [ln for ln in MIGRATION_GITIGNORE_LINES if ln not in present]
+    except (OSError, UnicodeDecodeError) as exc:
+        issues.append(f".gitignore unreadable: {exc}")
+
+    write_policy_info: dict[str, object]
+    try:
+        work_path = target_res / WORK_POLICY_RELPATH
+        if not work_path.is_file():
+            write_policy_info = {
+                "state": "inactive",
+                "reason": "policies/work.md absent — gate inactive",
+            }
+        else:
+            spec = parse_work_policy(work_path)
+            resolved = resolve_work_policy(spec)
+            if resolved is None:
+                write_policy_info = {
+                    "state": "inactive",
+                    "reason": "policies/work.md absent — gate inactive",
+                }
+            elif resolved == "deny" and spec.policy_error is not None:
+                write_policy_info = {
+                    "state": "invalid",
+                    "reason": f"invalid work policy (fails closed to deny): {spec.policy_error}",
+                }
+            else:
+                write_policy_info = {
+                    "state": str(resolved),
+                    "reason": f"deployed Write Policy: {resolved}",
+                }
+    except (OSError, ValueError) as exc:
+        write_policy_info = {"state": "invalid", "reason": f"work policy probe failed: {exc}"}
+        issues.append(f"work policy probe degraded: {exc}")
+
+    ump_exposure: dict[str, object]
+    try:
+        access_policy = parse_access_policy(target_res / "policies" / "access.md")
+        if access_policy.parse_error is not None:
+            ump_exposure = {
+                "wildcard_present": False,
+                "unknown_model_policy": None,
+                "note": (
+                    f"access policy invalid/unreadable ({access_policy.parse_error}) "
+                    "— exposure unknown"
+                ),
+            }
+        else:
+            wildcard = "*" in (access_policy.allowed_models or [])
+            ump_exposure = {
+                "wildcard_present": wildcard,
+                "unknown_model_policy": access_policy.unknown_model_policy,
+                "note": (
+                    "bare wildcard in allowed_models: unknown/absent models take the "
+                    "unknown_model_policy verdict (v1.3 U2 F3 — the wildcard is not "
+                    "a policy bypass)"
+                    if wildcard
+                    else "explicit model allowlist — no wildcard exposure"
+                ),
+            }
+    except (OSError, ValueError) as exc:
+        ump_exposure = {
+            "wildcard_present": False,
+            "unknown_model_policy": None,
+            "note": f"access policy probe failed: {exc}",
+        }
+        issues.append("ump exposure probe degraded (never raises)")
+
+    if source_repo is None:
+        code_vs_source: dict[str, object] = {
+            "compared": False,
+            "drifted": [],
+            "reason": "no source_repo provided",
+        }
+    else:
+        code_vs_source = _compare_deployed_code(target_res, Path(source_repo), issues)
+
+    return {
+        "schema_version": 1,
+        "missing_components": missing_components,
+        "intent_declared": intent_declared,
+        "gitignore_missing_lines": gitignore_missing,
+        "write_policy": write_policy_info,
+        "ump_exposure": ump_exposure,
+        "code_vs_source": code_vs_source,
+        "issues": issues,
+    }
 
 
 def inspect_workspace(target: Path, *, harness: str | None = None) -> dict[str, object]:
@@ -234,6 +453,9 @@ def inspect_workspace(target: Path, *, harness: str | None = None) -> dict[str, 
         "readiness": readiness,
         "metrics": metrics,
         "issues": issues,
+        # v1.3 U2 F6: read-only structural drift inventory (best-effort,
+        # lock-free, never raises — orthogonal to the state verdict).
+        "structural_drift": structural_drift_inventory(target_res),
     }
 
 

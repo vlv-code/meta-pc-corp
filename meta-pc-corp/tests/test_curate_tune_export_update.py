@@ -1783,6 +1783,425 @@ class TestUpdateSourceIdentity(unittest.TestCase):
         self.assertEqual(user_page.read_text(encoding="utf-8"), "# Acceptance\nuser page\n")
 
 
+class TestUpdateMigrationSurface(unittest.TestCase):
+    """v1.3 Wave B / B2-U2 (packet h-fe9300062ed3): update-drift migration surface.
+
+    Ports auditor update-drift facts (1)(2)(3)(5) into regression pins and
+    pins the adjudicated migration contract:
+
+    - F1 lifecycle: plan-hash binding (tampered plan -> REFUSED_PLAN_HASH,
+      zero mutations); manifest state machine IN_PROGRESS -> APPLIED /
+      ROLLED_BACK under ``.attic/reports/update-snapshots/migration-<stamp>/``;
+      idempotent re-run (UP_TO_DATE after migration); stale plan refuses
+      naming re-plan; a crash-left IN_PROGRESS manifest refuses re-apply
+      honestly (pointing at migrate-restore); restore marks ROLLED_BACK.
+    - F2 intent: ``policies/migration-intent.json`` per-component
+      ``"intentionally-absent"`` declarations = skip + note in plan/manifest;
+      apply requires the intent file OR ``--accept-old-install``; neither ->
+      REFUSE naming BOTH interpretations per component; the authorization
+      decision is recorded in the manifest (auditable). R9: a declaration
+      NEVER reactivates a write-policy gate by itself.
+    - R3: whole-missing-files only — existing files (AGENTS.md,
+      policies/access.md) are never edited in place by migration.
+    - F4: the plan carries a .gitignore unified-diff preview; apply appends
+      ONLY missing exclusion lines (operator lines never reordered/removed;
+      the merge is idempotent).
+    - F6 verdict side: ``check_update`` surfaces the structural drift
+      (``migration_drift``) while the code journal stays code-only (C19).
+    """
+
+    MIGRATION_COMPONENTS = (
+        "policies/work.md",
+        "policies/privacy.md",
+        "tasks/agent.md",
+        "tasks/user.md",
+        "personalization/README.md",
+        "personalization/preferences.md",
+    )
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.src_repo = _build_temp_source_repo(self.base)
+        self.target = self.base / "attic"
+        init_workspace(self.target, harness="codex", source_repo=self.src_repo)
+        self._strip_to_old_install()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # -- old-install fixture (recon method: strip the v1.2-era surfaces) -----
+
+    def _strip_to_old_install(self) -> None:
+        """Simulate a pre-migration install: structural files missing, old
+        .gitignore without the local-state exclusions, Red-file markers that
+        prove R3 preservation (never edited in place)."""
+        for rel in self.MIGRATION_COMPONENTS:
+            (self.target / rel).unlink(missing_ok=True)
+        (self.target / ".gitignore").write_text(
+            "# old-version .gitignore (pre local-state exclusions)\n"
+            "OLD-INSTALL-GITIGNORE-MARKER\n"
+            ".env\n"
+            "__pycache__/\n",
+            encoding="utf-8",
+        )
+        agents = self.target / "AGENTS.md"
+        agents.write_text(
+            agents.read_text(encoding="utf-8") + "\nOLD-INSTALL-AGENTS-MARKER\n",
+            encoding="utf-8",
+        )
+        access = self.target / "policies" / "access.md"
+        access.write_text(
+            access.read_text(encoding="utf-8") + "\nOLD-INSTALL-ACCESS-MARKER\n",
+            encoding="utf-8",
+        )
+
+    def _strip_books_only(self) -> None:
+        """Variant: keep policies/work.md + privacy.md (gate stays ACTIVE),
+        strip the books and downgrade the .gitignore."""
+        for rel in ("tasks/agent.md", "tasks/user.md",
+                    "personalization/README.md", "personalization/preferences.md"):
+            (self.target / rel).unlink(missing_ok=True)
+        # The full strip removed the policies too — redeploy them so the
+        # Write-Policy gate is ACTIVE for the CLI-gate pin.
+        for rel in ("policies/work.md", "policies/privacy.md"):
+            tmpl = self.src_repo / "templates" / rel
+            (self.target / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.target / rel).write_bytes(tmpl.read_bytes())
+        (self.target / ".gitignore").write_text(
+            "# old-version .gitignore\nOLD-INSTALL-GITIGNORE-MARKER\n",
+            encoding="utf-8",
+        )
+
+    def _plan(self, **kwargs) -> dict:
+        from scripts.update_attic import migrate_plan
+
+        return migrate_plan(self.target, self.src_repo, **kwargs)
+
+    def _write_plan_file(self, res: dict, name: str = "plan.json") -> Path:
+        plan_path = self.base / name
+        plan_path.write_text(json.dumps(res), encoding="utf-8")
+        return plan_path
+
+    def _write_intent(self, components: dict[str, str] | None = None) -> None:
+        payload = {"components": components or {}}
+        (self.target / "policies" / "migration-intent.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+    def _snapshot(self) -> dict:
+        """Auditor-style byte snapshot (content, not mtimes)."""
+        snap: dict[str, object] = {}
+        for p in sorted(self.target.rglob("*")):
+            rel = p.relative_to(self.target).as_posix()
+            snap[rel] = p.read_bytes() if p.is_file() else ("dir",)
+        return snap
+
+    # -- F2: refusal without intent or accept flag ---------------------------
+
+    def test_plan_refuses_naming_both_interpretations(self) -> None:
+        before = self._snapshot()
+        res = self._plan()
+        self.assertEqual(res["status"], "REFUSED_UNDECLARED")
+        undecided = {entry["path"] for entry in res["undecided"]}
+        self.assertEqual(undecided, set(self.MIGRATION_COMPONENTS))
+        text = json.dumps(res)
+        # BOTH interpretations named per component — never auto-create
+        self.assertIn("intentionally-absent", text)
+        self.assertIn("--accept-old-install", text)
+        self.assertIn("policies/migration-intent.json", text)
+        self.assertEqual(self._snapshot(), before)  # zero mutations
+
+    # -- F2: intent declarations skip + note; batch semantics ----------------
+
+    def test_intent_declared_components_skipped_with_note(self) -> None:
+        self._write_intent({"tasks/user.md": "intentionally-absent"})
+        res = self._plan(accept_old_install=True)
+        self.assertEqual(res["status"], "PLANNED")
+        skipped = {entry["path"]: entry for entry in res["skipped"]}
+        self.assertIn("tasks/user.md", skipped)
+        self.assertEqual(skipped["tasks/user.md"]["note"], "intentionally-absent")
+        created = {action["path"] for action in res["actions"]}
+        self.assertIn("policies/work.md", created)
+        self.assertNotIn("tasks/user.md", created)
+        self.assertEqual(res["decision"]["intent_present"], True)
+
+    def test_intent_alone_authorizes_batch_for_undeclared(self) -> None:
+        # Intent file present (partial declarations) => the batch is
+        # authorized; undeclared missing components become create actions.
+        self._write_intent({"personalization/preferences.md": "intentionally-absent"})
+        res = self._plan()  # NO accept flag — intent file alone authorizes
+        self.assertEqual(res["status"], "PLANNED")
+        created = {
+            action["path"] for action in res["actions"] if action["action"] == "create"
+        }
+        self.assertEqual(
+            created,
+            set(self.MIGRATION_COMPONENTS) - {"personalization/preferences.md"},
+        )
+        self.assertEqual(res["decision"]["accept_old_install"], False)
+        self.assertEqual(res["decision"]["intent_present"], True)
+
+    def test_r9_intent_never_reactivates_gate(self) -> None:
+        # R9: the declaration is inert data — it NEVER reactivates (or
+        # deactivates) the write-policy gate by itself.
+        from scripts._workpolicy import parse_work_policy, resolve_work_policy
+
+        work_md = self.target / "policies" / "work.md"
+        self.assertFalse(work_md.exists())
+        self._write_intent({"policies/work.md": "intentionally-absent"})
+        # gate still inactive with the declaration present
+        self.assertIsNone(resolve_work_policy(parse_work_policy(work_md)))
+        # and a DENY policy stays deny regardless of any declaration
+        (work_md.parent / "migration-intent.json").write_text(
+            json.dumps({"components": {"policies/work.md": "intentionally-absent"}}),
+            encoding="utf-8",
+        )
+        template_work = self.src_repo / "templates" / "policies" / "work.md"
+        work_md.write_text(template_work.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(resolve_work_policy(parse_work_policy(work_md)), "deny")
+
+    # -- F1: apply lifecycle --------------------------------------------------
+
+    def test_apply_with_accept_flag_records_decision_and_migrates(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        res = self._plan(accept_old_install=True)
+        self.assertEqual(res["status"], "PLANNED")
+        plan_path = self._write_plan_file(res)
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "MIGRATED")
+        for rel in self.MIGRATION_COMPONENTS:
+            self.assertTrue((self.target / rel).is_file(), rel)
+        manifest = json.loads(
+            (self.target / str(out["manifest_path"])).read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["state"], "APPLIED")
+        # the authorization decision is recorded (auditable)
+        self.assertTrue(manifest["decision"]["accept_old_install"])
+        self.assertFalse(manifest["decision"]["intent_present"])
+
+    def test_plan_hash_binds_apply(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        res = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(res)
+        tampered = json.loads(json.dumps(res))
+        tampered["actions"][0]["path"] = "policies/work.md"
+        tampered["actions"][0]["source_sha256"] = "0" * 64
+        plan_path.write_text(json.dumps(tampered), encoding="utf-8")
+        before = self._snapshot()
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "REFUSED_PLAN_HASH")
+        self.assertEqual(self._snapshot(), before)  # zero mutations
+
+    def test_stale_plan_refuses_naming_replan(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        res = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(res)
+        # Operator materializes one component between plan and apply
+        (self.target / "tasks").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(
+            self.src_repo / "templates" / "tasks" / "agent.md",
+            self.target / "tasks" / "agent.md",
+        )
+        before = self._snapshot()
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "REFUSED_STALE_PLAN")
+        self.assertIn("migrate-plan", json.dumps(out))
+        self.assertEqual(self._snapshot(), before)  # zero mutations
+
+    def test_apply_idempotent_and_restore_rolls_back(self) -> None:
+        from scripts.update_attic import migrate_apply, migrate_restore
+
+        res = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(res)
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "MIGRATED")
+        manifest_rel = str(out["manifest_path"])
+
+        # Idempotent re-run: the recomputed plan sees no drift
+        again = self._plan(accept_old_install=True)
+        self.assertEqual(again["status"], "UP_TO_DATE")
+
+        # Restore: removes created files, reverts .gitignore, marks ROLLED_BACK
+        rest = migrate_restore(self.target, self.target / manifest_rel)
+        self.assertEqual(rest["status"], "RESTORED")
+        manifest = json.loads(
+            (self.target / manifest_rel).read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["state"], "ROLLED_BACK")
+        for rel in self.MIGRATION_COMPONENTS:
+            self.assertFalse((self.target / rel).exists(), rel)
+        gitignore = (self.target / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("OLD-INSTALL-GITIGNORE-MARKER", gitignore)
+        lines = gitignore.splitlines()
+        self.assertNotIn("tasks/", lines)  # append reverted, operator lines kept
+
+    def test_in_progress_manifest_refuses_reapply_pointing_at_restore(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        stamp_dir = (
+            self.target / ".attic" / "reports" / "update-snapshots"
+            / "migration-20261220T000000Z-crash"
+        )
+        stamp_dir.mkdir(parents=True)
+        (stamp_dir / "manifest.json").write_text(
+            json.dumps({"state": "IN_PROGRESS", "created_at": "2026-12-20T00:00:00Z",
+                        "entries": []}),
+            encoding="utf-8",
+        )
+        res = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(res)
+        before = self._snapshot()
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "REFUSED_EXISTS")
+        self.assertEqual(out.get("manifest_state"), "IN_PROGRESS")
+        self.assertIn("migrate-restore", json.dumps(out))
+        self.assertEqual(self._snapshot(), before)  # zero mutations
+
+    def test_apply_write_policy_gate_refuses_without_confirm(self) -> None:
+        # CLI apply surface: an ACTIVE deny gate (work.md kept) refuses the
+        # migration apply without --confirm-write (zero mutations), mirroring
+        # the code-update apply gate discipline.
+        self._strip_books_only()
+        res = self._plan(accept_old_install=True)
+        self.assertEqual(res["status"], "PLANNED")
+        plan_path = self._write_plan_file(res)
+        env = {k: v for k, v in os.environ.items() if k != "ATTIC_ALLOW_WRITE"}
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "scripts" / "update_attic.py"),
+             "migrate-apply", "--source", str(self.src_repo),
+             "--target", str(self.target), "--plan", str(plan_path), "--json"],
+            capture_output=True, text=True, encoding="utf-8", env=env,
+            cwd=str(self.base), timeout=120,
+        )
+        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        self.assertEqual(proc.returncode, 1, payload)
+        self.assertEqual(payload.get("status"), "REFUSED_WRITE_POLICY")
+        self.assertFalse((self.target / "tasks" / "agent.md").exists())
+        self.assertIn("OLD-INSTALL-GITIGNORE-MARKER",
+                      (self.target / ".gitignore").read_text(encoding="utf-8"))
+
+    # -- F4: gitignore diff preview + append-only merge -----------------------
+
+    def test_plan_carries_gitignore_diff_preview(self) -> None:
+        res = self._plan(accept_old_install=True)
+        gi = res["gitignore"]
+        self.assertTrue(gi["existed"])
+        self.assertIn("tasks/", gi["missing_lines"])
+        self.assertIn("personalization/", gi["missing_lines"])
+        self.assertIn("workspace/", gi["missing_lines"])
+        self.assertIn(".attic/runtime/", gi["missing_lines"])
+        # preview BEFORE apply — a unified diff, workspace untouched at plan time
+        diff_text = "\n".join(gi["diff_preview"])
+        self.assertIn("+tasks/", diff_text)
+        self.assertIn("+personalization/", diff_text)
+        gitignore = (self.target / ".gitignore").read_text(encoding="utf-8")
+        self.assertNotIn("tasks/", gitignore.splitlines())
+
+    def test_apply_appends_only_missing_lines_idempotently(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        res = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(res)
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "MIGRATED")
+        lines = (self.target / ".gitignore").read_text(encoding="utf-8").splitlines()
+        # operator lines preserved verbatim, in order, first
+        self.assertEqual(lines[0], "# old-version .gitignore (pre local-state exclusions)")
+        self.assertEqual(lines[1], "OLD-INSTALL-GITIGNORE-MARKER")
+        self.assertEqual(lines[2], ".env")
+        self.assertEqual(lines[3], "__pycache__/")
+        for want in ("workspace/", ".attic/runtime/", "tasks/", "personalization/"):
+            self.assertIn(want, lines[4:])
+            self.assertEqual(lines.count(want), 1)  # append-only, no duplicates
+
+        # Adversarial idempotence: operator deletes ONE exclusion line;
+        # re-plan + apply re-appends exactly that line, nothing else moves.
+        text = (self.target / ".gitignore").read_text(encoding="utf-8").replace(
+            "tasks/\n", "", 1
+        )
+        (self.target / ".gitignore").write_text(text, encoding="utf-8")
+        res2 = self._plan(accept_old_install=True)
+        self.assertEqual(res2["status"], "PLANNED")  # gitignore drift persists
+        plan2 = self._write_plan_file(res2, "plan2.json")
+        out2 = migrate_apply(self.target, self.src_repo, plan2)
+        self.assertEqual(out2["status"], "MIGRATED")
+        lines2 = (self.target / ".gitignore").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines2.count("tasks/"), 1)
+        self.assertEqual(
+            lines2[:4],
+            ["# old-version .gitignore (pre local-state exclusions)",
+             "OLD-INSTALL-GITIGNORE-MARKER", ".env", "__pycache__/"],
+        )
+
+    # -- auditor fact regression pins (1)(2)(3)(5) ----------------------------
+
+    def test_post_migration_facts_restored_and_gate_reengages(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        res = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(res)
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "MIGRATED")
+        # Fact (1)(2): policies + books present again
+        for rel in self.MIGRATION_COMPONENTS:
+            self.assertTrue((self.target / rel).is_file(), rel)
+        # Fact (5): gitignore exclusions present
+        gi_lines = (self.target / ".gitignore").read_text(encoding="utf-8").splitlines()
+        for want in ("tasks/", "personalization/", "workspace/", ".attic/runtime/"):
+            self.assertIn(want, gi_lines)
+        # Fact (3): record_exp gated again (work.md deny-default re-created)
+        env = {k: v for k, v in os.environ.items() if k != "ATTIC_ALLOW_WRITE"}
+        proc = subprocess.run(
+            [sys.executable, "-B",
+             str(self.target / ".attic" / "scripts" / "record_exp.py"),
+             "--root", str(self.target), "--kind", "observation",
+             "--category", "migration-pin", "--target", "t",
+             "--summary", "s", "--outcome", "o", "--json"],
+            capture_output=True, text=True, encoding="utf-8", env=env,
+            cwd=str(self.target), timeout=120,
+        )
+        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        self.assertEqual(payload.get("status"), "REFUSED_WRITE_POLICY")
+        self.assertEqual(proc.returncode, 1)
+        # R3: existing Red files never edited in place
+        self.assertIn("OLD-INSTALL-AGENTS-MARKER",
+                      (self.target / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("OLD-INSTALL-ACCESS-MARKER",
+                      (self.target / "policies" / "access.md").read_text(encoding="utf-8"))
+
+    def test_check_update_surfaces_migration_drift_code_journal_stays_code_only(self) -> None:
+        from scripts.update_attic import check_update, migrate_apply
+
+        res = check_update(self.target, self.src_repo)
+        self.assertEqual(res["status"], "UP_TO_DATE")  # code surface matches
+        self.assertEqual(res["changed_files"], [])
+        self.assertEqual(res["added_files"], [])
+        drift = res.get("migration_drift")
+        self.assertIsInstance(drift, dict)
+        self.assertEqual(set(drift.get("missing_components", [])),
+                         set(self.MIGRATION_COMPONENTS))
+        self.assertIn("tasks/", drift.get("gitignore_missing_lines", []))
+        # C19 discipline: the code journal surface stays code-only
+        for path in res["changed_files"] + res["added_files"]:
+            self.assertFalse(path.startswith(("policies/", "tasks/", "personalization/")), path)
+
+        # After migration the drift inventory clears (idempotent visibility)
+        plan = self._plan(accept_old_install=True)
+        plan_path = self._write_plan_file(plan)
+        out = migrate_apply(self.target, self.src_repo, plan_path)
+        self.assertEqual(out["status"], "MIGRATED")
+        res2 = check_update(self.target, self.src_repo)
+        self.assertEqual(res2["status"], "UP_TO_DATE")
+        self.assertEqual(res2["migration_drift"]["missing_components"], [])
+        self.assertEqual(res2["migration_drift"]["gitignore_missing_lines"], [])
+
+
 def _canon_hash(data: bytes) -> str:
     """Independent contract hash: canonical line endings (CRLF/CR -> LF), then SHA-256."""
     import hashlib

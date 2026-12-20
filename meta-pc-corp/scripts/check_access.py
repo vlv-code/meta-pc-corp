@@ -325,17 +325,40 @@ def evaluate_session_access(
         }
 
     m = model.strip() if isinstance(model, str) else ""
+    # v1.3 U2 F3 (packet h-fe9300062ed3, operator ruling «default-deny
+    # binding», ratified by dispatcher h-847133a0c65f): the explicit
+    # unknown_model_policy is evaluated BEFORE the bare-wildcard allow — `*`
+    # is NO LONGER a policy bypass. Absent model -> ump verdict
+    # unconditionally; present model -> the explicit (non-`*`) entries
+    # decide; no explicit match + wildcard present -> ump verdict;
+    # explicit-list mismatch without wildcard -> deny (the pre-existing
+    # stricter leg, unchanged).
+    ump_raw = (
+        policy.unknown_model_policy.strip().lower()
+        if isinstance(policy.unknown_model_policy, str)
+        else "deny"
+    )
+    ump_decision = "warn" if ump_raw == "warn" else "deny"
+    explicit_patterns = [p for p in policy.allowed_models if p != "*"]
     if not m:
-        if "*" not in policy.allowed_models:
-            ump = policy.unknown_model_policy.strip().lower() if isinstance(policy.unknown_model_policy, str) else "deny"
-            decision = "warn" if ump == "warn" else "deny"
+        return {
+            "decision": ump_decision,
+            "reason": f"model is unknown; unknown_model_policy={ump_decision}",
+            "harness": harness,
+            "model": model,
+        }
+    if not _matches_any_glob(m, explicit_patterns):
+        if "*" in policy.allowed_models:
             return {
-                "decision": decision,
-                "reason": f"model is unknown; unknown_model_policy={decision}",
+                "decision": ump_decision,
+                "reason": (
+                    f"model '{m}' is not explicitly allowed; "
+                    f"unknown_model_policy={ump_decision} (the bare wildcard is "
+                    "not a policy bypass — v1.3 U2 F3)"
+                ),
                 "harness": harness,
                 "model": model,
             }
-    elif not _matches_any_glob(m, policy.allowed_models):
         return {
             "decision": "deny",
             "reason": f"model '{m}' is not allowed by allowed_models",

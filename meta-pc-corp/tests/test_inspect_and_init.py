@@ -1313,5 +1313,369 @@ class TestPersonalizationPushExclusion(unittest.TestCase):
         self.assertIn("personalization", payload["push_exclusions"])
 
 
+class TestStructuralDriftInventory(unittest.TestCase):
+    """v1.3 Wave B / B2-U2 F6 (packet h-fe9300062ed3): read-only structural
+    drift inventory in ``inspect_attic``.
+
+    The inventory surfaces what the code-only update surface never sees:
+    missing structural files (policies + books), missing .gitignore
+    exclusion lines, the write-policy gate state (including the inactive
+    reason), the ump-ordering exposure (bare wildcard in access.md), and —
+    best-effort — the deployed code vs source package comparison.
+    Contract: lock-free, best-effort, NEVER raises on corrupt state (R5);
+    ``inspect_workspace`` carries it as ``structural_drift``; verdicts stay
+    in ``update_attic check`` (``migration_drift``).
+    """
+
+    MIGRATION_COMPONENTS = (
+        "policies/work.md",
+        "policies/privacy.md",
+        "tasks/agent.md",
+        "tasks/user.md",
+        "personalization/README.md",
+        "personalization/preferences.md",
+    )
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.target = self.base / "attic"
+        res = init_workspace(self.target, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        # old-install simulation (recon method): structural files missing,
+        # .gitignore without the local-state exclusions
+        for rel in self.MIGRATION_COMPONENTS:
+            (self.target / rel).unlink(missing_ok=True)
+        (self.target / ".gitignore").write_text(
+            "# old-version .gitignore (pre local-state exclusions)\n"
+            "OLD-INSTALL-GITIGNORE-MARKER\n"
+            ".env\n"
+            "__pycache__/\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _inventory(self, **kwargs):
+        from scripts.inspect_attic import structural_drift_inventory
+
+        return structural_drift_inventory(self.target, **kwargs)
+
+    def test_inventory_reports_missing_components_and_gitignore_lines(self) -> None:
+        inv = self._inventory()
+        self.assertEqual(set(inv["missing_components"]), set(self.MIGRATION_COMPONENTS))
+        self.assertEqual(inv["intent_declared"], [])
+        for want in ("tasks/", "personalization/", "workspace/", ".attic/runtime/"):
+            self.assertIn(want, inv["gitignore_missing_lines"])
+        # the already-present exclusion lines are NOT reported missing
+        self.assertNotIn(".env", inv["gitignore_missing_lines"])
+        self.assertNotIn("__pycache__/", inv["gitignore_missing_lines"])
+
+    def test_inventory_reflects_intent_declarations(self) -> None:
+        (self.target / "policies" / "migration-intent.json").write_text(
+            json.dumps({"components": {"tasks/user.md": "intentionally-absent"}}),
+            encoding="utf-8",
+        )
+        inv = self._inventory()
+        self.assertEqual(inv["intent_declared"], ["tasks/user.md"])
+        # intent does not materialize files — the component stays missing
+        self.assertIn("tasks/user.md", inv["missing_components"])
+
+    def test_inventory_write_policy_gate_states(self) -> None:
+        inv = self._inventory()
+        self.assertEqual(inv["write_policy"]["state"], "inactive")
+        self.assertIn("work.md", inv["write_policy"]["reason"])
+        # deny via the deployed template default (deny-default)
+        work_md = self.target / "policies" / "work.md"
+        work_md.write_text(
+            (REPO_ROOT / "templates" / "policies" / "work.md").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        inv2 = self._inventory()
+        self.assertEqual(inv2["write_policy"]["state"], "deny")
+        # directive-less / malformed file fails closed to a legible state
+        work_md.write_text("# {{{ no directive block here\n", encoding="utf-8")
+        inv3 = self._inventory()
+        self.assertEqual(inv3["write_policy"]["state"], "invalid")
+
+    def test_inventory_ump_exposure_is_data_only(self) -> None:
+        inv = self._inventory()
+        # deployed corp-strict default: explicit models, no wildcard
+        self.assertFalse(inv["ump_exposure"]["wildcard_present"])
+        # legacy wildcard fixture: exposure surfaced (data only, no verdict)
+        (self.target / "policies" / "access.md").write_text(
+            '---\n'
+            'allowed_harnesses: ["*"]\n'
+            'allowed_models: ["*"]\n'
+            'unknown_model_policy: warn\n'
+            'git_remote_policy: forbid\n'
+            'allowed_git_remotes: []\n'
+            '---\n',
+            encoding="utf-8",
+        )
+        inv2 = self._inventory()
+        self.assertTrue(inv2["ump_exposure"]["wildcard_present"])
+        self.assertIn("unknown_model_policy", inv2["ump_exposure"]["note"])
+
+    def test_inventory_code_vs_source_is_optional_and_best_effort(self) -> None:
+        inv = self._inventory()
+        self.assertFalse(inv["code_vs_source"]["compared"])
+        inv2 = self._inventory(source_repo=REPO_ROOT)
+        self.assertTrue(inv2["code_vs_source"]["compared"])
+        # the fixture workspace was initialized from this very repo: no drift
+        self.assertEqual(inv2["code_vs_source"]["drifted"], [])
+
+    def test_inventory_is_read_only_and_lock_free(self) -> None:
+        lock = self.target / ".attic" / "runtime" / "attic.lock"
+        if lock.exists():
+            lock.unlink()
+        before = _snapshot_tree(self.target)
+        self._inventory()
+        self._inventory(source_repo=REPO_ROOT)
+        self.assertEqual(_snapshot_tree(self.target), before)
+        self.assertFalse(lock.exists())  # inventory NEVER acquires the lock
+
+    def test_inventory_never_raises_on_corrupt_state(self) -> None:
+        # corrupt everything the inventory touches (R5: best-effort, no raise)
+        (self.target / "policies" / "access.md").write_text("not a policy {{{\n", encoding="utf-8")
+        (self.target / "policies" / "boundaries.md").write_text("---\n: : :\n---\n", encoding="utf-8")
+        (self.target / ".attic" / "attic.json").write_text("{garbage", encoding="utf-8")
+        (self.target / "policies" / "work.md").write_text("# {{{\n", encoding="utf-8")
+        try:
+            inv = self._inventory(source_repo=self.base / "no-such-source")
+        except Exception as exc:  # noqa: BLE001 — the pin IS "no raise"
+            self.fail(f"structural_drift_inventory raised on corrupt state: {exc!r}")
+        self.assertIsInstance(inv, dict)
+        self.assertIn("missing_components", inv)
+        # missing root directory: still no raise
+        try:
+            from scripts.inspect_attic import structural_drift_inventory
+
+            inv2 = structural_drift_inventory(self.base / "nowhere")
+        except Exception as exc:  # noqa: BLE001
+            self.fail(f"structural_drift_inventory raised on missing root: {exc!r}")
+        self.assertIsInstance(inv2, dict)
+
+    def test_inspect_workspace_and_cli_carry_structural_drift(self) -> None:
+        from scripts.inspect_attic import inspect_workspace
+
+        res = inspect_workspace(self.target)
+        self.assertIn("structural_drift", res)
+        self.assertEqual(
+            set(res["structural_drift"]["missing_components"]),
+            set(self.MIGRATION_COMPONENTS),
+        )
+        proc = subprocess.run(
+            [sys.executable, "-B", str(REPO_ROOT / "scripts" / "inspect_attic.py"),
+             "--target", str(self.target), "--read-only", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertIn("structural_drift", payload)
+        self.assertIn("policies/work.md", payload["structural_drift"]["missing_components"])
+
+
+class TestInitPreservationAndConcurrency(unittest.TestCase):
+    """v1.3 Wave B / B2-U2 F5 + JC3 (packet h-fe9300062ed3).
+
+    F5: re-init semantics stay CORRECT as documented — preserve-old (existing
+    files, including Red files, are never edited in place) and reseed missing
+    pages. The drift fix is visibility (inventory) + repair (migration), NOT
+    a changed init contract; re-init is NOT an overwrite surface.
+
+    JC3: the re-init mutation phase is serialized under the workspace lock
+    (bare-root first-init passes through when ``.attic`` is absent — the
+    decorator's documented contract) and the Write-Policy gate re-check runs
+    INSIDE the lock (closes the gate-TOCTOU, concurrent-mutators and
+    concurrent-inits races). Library callers without ``write_confirm`` keep
+    the backward-compatible contract (gate stays CLI-side).
+    """
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.target = self.base / "attic"
+        res = init_workspace(self.target, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _deploy_deny_work_policy(self) -> None:
+        work_md = self.target / "policies" / "work.md"
+        work_md.write_text(
+            (REPO_ROOT / "templates" / "policies" / "work.md").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    def _content_snapshot(self) -> dict[str, object]:
+        """Content-hash snapshot (zero-mutation pins).
+
+        Content-based, NOT mtime-based: the JC3 lock file is created and
+        unlinked inside ``.attic/runtime/`` during a locked phase, which
+        churns directory mtimes without any content mutation — the mtime
+        snapshot helper would flag that churn as a change.
+        """
+        snap: dict[str, object] = {}
+        for p in sorted(self.target.rglob("*")):
+            rel = p.relative_to(self.target).as_posix()
+            if p.is_file():
+                snap[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+            else:
+                snap[rel + "/"] = "dir"
+        return snap
+
+    # -- F5: preserve-old re-init contract (regression pins) -----------------
+
+    def test_reinit_preserves_existing_files_and_reseeds_missing(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        agents_before = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        access_before = (self.target / "policies" / "access.md").read_text(encoding="utf-8")
+        gitignore_text = "# old-version .gitignore\nOLD-INSTALL-GITIGNORE-MARKER\n"
+        (self.target / ".gitignore").write_text(gitignore_text, encoding="utf-8")
+        stripped = (
+            "tasks/agent.md", "personalization/preferences.md", "policies/work.md",
+        )
+        for rel in stripped:
+            (self.target / rel).unlink(missing_ok=True)
+        res = init_workspace(self.target, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        # preserve-old: existing files byte-identical (never edited in place)
+        self.assertEqual((self.target / "AGENTS.md").read_text(encoding="utf-8"), agents_before)
+        self.assertEqual(
+            (self.target / "policies" / "access.md").read_text(encoding="utf-8"), access_before
+        )
+        self.assertEqual((self.target / ".gitignore").read_text(encoding="utf-8"), gitignore_text)
+        # reseed: missing pages recreated (current init behavior — auditor fact 6)
+        for rel in stripped:
+            self.assertTrue((self.target / rel).is_file(), rel)
+
+    # -- JC3: gate re-check inside the lock ----------------------------------
+
+    def test_write_policy_recheck_runs_inside_lock(self) -> None:
+        from scripts import init_attic as init_mod
+        from scripts.init_attic import init_workspace
+
+        # Initialized workspace WITHOUT work.md (gate INACTIVE at entry): the
+        # re-check still runs — inside the locked mutation phase.
+        (self.target / "policies" / "work.md").unlink(missing_ok=True)
+        lock = self.target / ".attic" / "runtime" / "attic.lock"
+        if lock.exists():
+            lock.unlink()
+        calls: list[dict] = []
+        real_authorize = init_mod.authorize_write
+
+        def spy(root, **kwargs):
+            calls.append({"lock_existed": lock.exists(), "kwargs": kwargs})
+            return real_authorize(root, **kwargs)
+
+        with mock.patch.object(init_mod, "authorize_write", side_effect=spy):
+            res = init_workspace(self.target, harness="codex", write_confirm=False)
+        self.assertEqual(res["status"], "OK", res)
+        self.assertEqual(len(calls), 1)  # library call: only the internal re-check
+        self.assertTrue(
+            calls[0]["lock_existed"],
+            "the Write-Policy gate re-check must run INSIDE the workspace lock",
+        )
+
+    def test_toctou_gate_flip_caught_by_locked_recheck(self) -> None:
+        from scripts._workpolicy import authorize_write
+        from scripts.init_attic import init_workspace
+
+        self._deploy_deny_work_policy()
+        snap_before = self._content_snapshot()
+        # Gate-time verdict: an authorized session passes the CLI gate…
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            auth = authorize_write(self.target, confirm=False)
+            self.assertTrue(auth["allowed"])
+        # …then the session loses authorization before the mutation phase:
+        # the locked re-check must catch the flip (zero mutations).
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = init_workspace(self.target, harness="codex", write_confirm=False)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertEqual(self._content_snapshot(), snap_before)
+        # the lockfile is released (unlink at depth 0) — no residue
+        self.assertFalse((self.target / ".attic" / "runtime" / "attic.lock").exists())
+
+    def test_dry_run_stays_open_under_deny_without_confirm(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._deploy_deny_work_policy()
+        snap_before = self._content_snapshot()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = init_workspace(
+                self.target, harness="codex", dry_run=True, write_confirm=False
+            )
+        # dry-run performs no mutation — it stays open (CLI contract)
+        self.assertEqual(res["status"], "DRY_RUN", res)
+        self.assertEqual(self._content_snapshot(), snap_before)
+
+    def test_library_call_without_write_confirm_stays_backward_compatible(self) -> None:
+        # Bare library call (no write_confirm): the gate stays CLI-side —
+        # init proceeds under a deny policy without per-call consent
+        # (documented backward-compatible contract, unchanged by JC3).
+        from scripts.init_attic import init_workspace
+
+        self._deploy_deny_work_policy()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = init_workspace(self.target, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+
+    # -- JC3: concurrency (subprocess-based, B1 precedent) --------------------
+
+    def test_concurrent_reinits_and_mutator_serialize(self) -> None:
+        """Three concurrent CLI re-inits plus a record_exp mutator on the SAME
+        workspace must all complete consistently — the mutation phase is
+        serialized under the workspace lock (no torn state, no lock errors,
+        mutator row intact, final state HEALTHY)."""
+        env = dict(os.environ)  # module posture: ATTIC_ALLOW_WRITE=1
+        init_code = (
+            "import sys; sys.path.insert(0, {repo!r});"
+            "from scripts.init_attic import main;"
+            "sys.exit(main(['--target', {target!r}, '--harness', 'codex', '--json']))"
+        )
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-B", "-c",
+                 init_code.format(repo=str(REPO_ROOT), target=str(self.target))],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace", env=env,
+            )
+            for _ in range(3)
+        ]
+        mutator = subprocess.Popen(
+            [sys.executable, "-B",
+             str(self.target / ".attic" / "scripts" / "record_exp.py"),
+             "--root", str(self.target), "--kind", "observation",
+             "--category", "jc3", "--target", "concurrency",
+             "--summary", "jc3-probe", "--outcome", "serialized", "--json"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", env=env,
+            cwd=str(self.target),
+        )
+        init_results = [p.communicate(timeout=240) for p in procs]
+        mut_out, mut_err = mutator.communicate(timeout=240)
+        for i, (out, err) in enumerate(init_results):
+            self.assertNotIn("Traceback", err, f"init child {i}: {err}")
+            payload = json.loads(out) if out.strip() else {}
+            self.assertEqual(payload.get("status"), "OK", f"init child {i}: {payload} | {err}")
+        self.assertNotIn("Traceback", mut_err, mut_err)
+        mut_payload = json.loads(mut_out) if mut_out.strip() else {}
+        self.assertEqual(mut_payload.get("status"), "OK", f"mutator: {mut_payload}")
+        book = (self.target / "experience" / "observations.md").read_text(encoding="utf-8")
+        self.assertIn("jc3", book)
+        from scripts.inspect_attic import inspect_workspace
+
+        self.assertEqual(inspect_workspace(self.target)["state"], "HEALTHY_ACTIVE")
+
+
 if __name__ == "__main__":
     unittest.main()

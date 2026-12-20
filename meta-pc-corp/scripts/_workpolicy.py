@@ -149,12 +149,22 @@ def resolve_work_policy(spec: WorkPolicySpec) -> str | None:
     return spec.write_policy
 
 
+# v1.3 U2 INFO-1: scope-aware flag defaults for scoped refusal reasons.
+# Mirrors the dedicated per-call flags the book CLIs expose (task_ledger
+# ``--user-book``, pref_ledger ``--personalization``); general/agent-book
+# keep the historic ``--confirm-write`` wording.
+_SCOPED_FLAG_DEFAULTS = {
+    "user-book": "--user-book",
+    "personalization-book": "--personalization",
+}
+
+
 def authorize_write(
     root: Path,
     *,
     confirm: bool = False,
     scope: str = "general",
-    flag_name: str = WORK_WRITE_FLAG,
+    flag_name: str | None = None,
 ) -> dict[str, object]:
     """Gate decision for one mutation under the deployed Write Policy.
 
@@ -166,12 +176,21 @@ def authorize_write(
     ``user-book`` = explicit flag only (env deliberately insufficient);
     ``personalization-book`` (s5) = explicit flag only, same discipline.
 
-    ``flag_name`` (s3 addition, default ``--confirm-write``): the name of
-    the book's dedicated per-call flag as it should appear in the
-    user-book refusal reason (``task_ledger.py`` passes ``--user-book``).
+    ``flag_name`` (s3 addition; v1.3 U2 INFO-1: scope-aware default): the
+    name of the scope's dedicated per-call flag as it appears in the refusal
+    reason. ``None`` (the default) resolves per scope — ``user-book`` ->
+    ``--user-book``, ``personalization-book`` -> ``--personalization``
+    (mirroring the flags ``task_ledger``/``pref_ledger`` pass explicitly);
+    ``general``/``agent-book`` keep ``--confirm-write``. An explicit value
+    always wins.
     """
     if scope not in VALID_WRITE_SCOPES:
         raise ValueError(f"unknown write scope: {scope!r}")
+    if flag_name is None:
+        # v1.3 U2 INFO-1: a scoped refusal must name the flag that actually
+        # authorizes that scope (the bare --confirm-write default was a
+        # landmine for scoped callers).
+        flag_name = _SCOPED_FLAG_DEFAULTS.get(scope, WORK_WRITE_FLAG)
     spec = parse_work_policy(Path(root) / WORK_POLICY_RELPATH)
     effective = resolve_work_policy(spec)
     if effective is None:

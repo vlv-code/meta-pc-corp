@@ -402,6 +402,120 @@ class TestAccessPolicyParsingAndSession(unittest.TestCase):
                 "deny",
             )
 
+    def test_explicit_unknown_policy_with_legacy_wildcard(self):
+        """Fresh port of the auditor seed (external harness) + the ratified matrix.
+
+        v1.3 U2 F3 (packet h-fe9300062ed3, operator ruling «default-deny
+        binding», ratified by dispatcher h-847133a0c65f): an explicit
+        ``unknown_model_policy`` binds EVEN under a legacy wildcard
+        allowlist — bare ``*`` is no longer a policy bypass. Matrix:
+        {warn, deny} × {present-known, present-unknown, absent} ×
+        {wildcard, explicit}. Under a wildcard-only allowlist every present
+        model is unknown to the explicit set (present-known is representable
+        only via the mixed fixture — an explicit match still allows).
+        The explicit-list legs are UNCHANGED: present-known allows,
+        present-unknown keeps the pre-existing DENY (stricter than ump),
+        absent takes the ump verdict.
+        """
+        from scripts.check_access import evaluate_session_access, parse_access_policy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            def parse(name: str, models_line: str, ump_line: str):
+                af = Path(tmp) / name
+                af.write_text(
+                    "---\n"
+                    'allowed_harnesses: ["*"]\n'
+                    f"allowed_models: {models_line}\n"
+                    f"unknown_model_policy: {ump_line}\n"
+                    "git_remote_policy: forbid\n"
+                    "allowed_git_remotes: []\n"
+                    "---\n",
+                    encoding="utf-8",
+                )
+                pol = parse_access_policy(af)
+                self.assertIsNone(pol.parse_error)
+                return pol
+
+            for ump, expected in (("warn", "warn"), ("deny", "deny")):
+                # WILDCARD leg — the core flip: bare `*` is NOT a bypass.
+                wild = parse(f"wild_{ump}.md", '["*"]', ump)
+                verdict = evaluate_session_access(
+                    wild, harness="codex", model="cloud/unknown-9"
+                )
+                self.assertEqual(verdict["decision"], expected)
+                self.assertIn("unknown_model_policy", verdict["reason"])
+                self.assertEqual(
+                    evaluate_session_access(wild, harness="codex", model=None)["decision"],
+                    expected,
+                )
+                # WILDCARD + explicit entries — explicit matches still allow
+                # (present-known); everything else falls to the ump verdict.
+                mixed = parse(f"mixed_{ump}.md", '["*", "local/*"]', ump)
+                self.assertEqual(
+                    evaluate_session_access(
+                        mixed, harness="codex", model="local/qwen2.5"
+                    )["decision"],
+                    "allow",
+                )
+                self.assertEqual(
+                    evaluate_session_access(
+                        mixed, harness="codex", model="cloud/unknown-9"
+                    )["decision"],
+                    expected,
+                )
+                self.assertEqual(
+                    evaluate_session_access(mixed, harness="codex", model=None)["decision"],
+                    expected,
+                )
+                # EXPLICIT leg — unchanged (regression cells).
+                expl = parse(f"expl_{ump}.md", '["local/*", "ollama/*"]', ump)
+                self.assertEqual(
+                    evaluate_session_access(
+                        expl, harness="codex", model="local/qwen2.5"
+                    )["decision"],
+                    "allow",
+                )
+                self.assertEqual(
+                    evaluate_session_access(
+                        expl, harness="codex", model="openai/gpt-5"
+                    )["decision"],
+                    "deny",
+                )
+                self.assertEqual(
+                    evaluate_session_access(expl, harness="codex", model=None)["decision"],
+                    expected,
+                )
+
+    def test_default_deny_binding_legacy_wildcard_without_ump(self):
+        """Default-deny binding (R1): a legacy wildcard policy WITHOUT
+        unknown_model_policy fails at PARSE (the parser requires ump) and the
+        evaluation denies — the wildcard cannot smuggle an unknown-model
+        policy past a fail-closed parser. Structural pin: green even
+        pre-fix, locked in by this wave (packet h-fe9300062ed3)."""
+        from scripts.check_access import evaluate_session_access, parse_access_policy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            af = Path(tmp) / "access.md"
+            af.write_text(
+                "---\n"
+                'allowed_harnesses: ["*"]\n'
+                'allowed_models: ["*"]\n'
+                "git_remote_policy: forbid\n"
+                "allowed_git_remotes: []\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            pol = parse_access_policy(af)
+            self.assertIsNotNone(pol.parse_error)
+            self.assertEqual(
+                evaluate_session_access(pol, harness="codex", model="cloud/unknown-9")["decision"],
+                "deny",
+            )
+            self.assertEqual(
+                evaluate_session_access(pol, harness="codex", model=None)["decision"],
+                "deny",
+            )
+
 
 class TestShellCommandGuard(unittest.TestCase):
     def test_git_remote_forbid_blocks_push_remote_mutations_and_bypasses(self):
@@ -1507,6 +1621,85 @@ class TestWritePolicyGate(unittest.TestCase):
             rc2, out2, _ = self._run_cli(record_main, clean)
         self.assertEqual(rc2, 1, out2)
         self.assertEqual(json.loads(out2)["status"], "REFUSED_WRITE_POLICY")
+
+
+class TestScopedWriteFlagDefaults(unittest.TestCase):
+    """v1.3 Wave B / B2-U2 INFO-1 (packet h-fe9300062ed3): scope-aware
+    ``flag_name`` defaults in ``authorize_write``.
+
+    The bare ``--confirm-write`` default was a landmine for scoped callers:
+    a scoped refusal must name the flag that ACTUALLY authorizes that scope
+    (``--user-book`` for the task ledger, ``--personalization`` for the
+    personalization pages — exactly what task_ledger/pref_ledger pass
+    explicitly today). Explicit ``flag_name`` passes still win; the general
+    scope keeps ``--confirm-write``; consumers passing explicit flag names
+    stay byte-unchanged.
+    """
+
+    def _deny_root(self) -> Path:
+        from scripts.init_attic import init_workspace
+
+        tmp = tempfile.mkdtemp(prefix="info1-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        root = Path(tmp) / "attic"
+        res = init_workspace(root, harness="codex")
+        self.assertEqual(res["status"], "OK", res)
+        (root / "policies" / "work.md").write_text(WORK_DENY_TEXT, encoding="utf-8")
+        return root
+
+    def test_scoped_refusals_name_the_scope_flag(self) -> None:
+        from scripts._workpolicy import authorize_write
+
+        root = self._deny_root()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            general = authorize_write(root, confirm=False, scope="general")
+            user_book = authorize_write(root, confirm=False, scope="user-book")
+            personalization = authorize_write(
+                root, confirm=False, scope="personalization-book"
+            )
+            custom = authorize_write(
+                root, confirm=False, scope="user-book", flag_name="--custom-flag"
+            )
+        for verdict in (general, user_book, personalization, custom):
+            self.assertFalse(verdict["allowed"])
+            self.assertEqual(verdict["refusal"]["status"], "REFUSED_WRITE_POLICY")
+        # general scope keeps the historic flag
+        self.assertIn("--confirm-write", general["refusal"]["reason"])
+        # scoped refusals name the flag that actually authorizes the scope
+        self.assertIn("--user-book", user_book["refusal"]["reason"])
+        self.assertNotIn("--confirm-write", user_book["refusal"]["reason"])
+        self.assertIn("--personalization", personalization["refusal"]["reason"])
+        self.assertNotIn("--confirm-write", personalization["refusal"]["reason"])
+        # explicit flag_name always wins
+        self.assertIn("--custom-flag", custom["refusal"]["reason"])
+
+    def test_scoped_explicit_flag_matches_consumer_usage(self) -> None:
+        # Consumers (task_ledger ``--user-book``, pref_ledger
+        # ``--personalization``) pass explicit flag names: their verdicts
+        # stay identical to the new scoped defaults; authorized calls pass.
+        from scripts._workpolicy import authorize_write
+
+        root = self._deny_root()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            explicit = authorize_write(
+                root, confirm=False, scope="user-book", flag_name="--user-book"
+            )
+            defaulted = authorize_write(root, confirm=False, scope="user-book")
+            allowed = authorize_write(root, confirm=True, scope="user-book")
+        self.assertEqual(
+            explicit["refusal"]["reason"], defaulted["refusal"]["reason"]
+        )
+        self.assertTrue(allowed["allowed"])
+
+    def test_agent_book_scope_stays_pre_sanctioned(self) -> None:
+        # agent-book is the s3 pre-sanctioned scope: free-write, no flag
+        # naming involved (regression pin — INFO-1 must not touch it).
+        from scripts._workpolicy import authorize_write
+
+        root = self._deny_root()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            verdict = authorize_write(root, confirm=False, scope="agent-book")
+        self.assertTrue(verdict["allowed"])
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ description: Safely check, apply, and roll back upstream meta-pc-corp framework 
   - Checking managed framework diffs (`update_attic.py check --source <repo>`).
   - Applying journaled updates (`update_attic.py apply --source <repo>`) strictly confined to `.attic/scripts/` and `.attic/skills/`.
   - Rolling back updates cleanly via `update_attic.py restore --journal <journal-path>`.
+  - Planning/applying/rolling back the OPERATOR-INVOKED structural migration (`update_attic.py migrate-plan` / `migrate-apply` / `migrate-restore`, v1.3 U2): recreates WHOLE missing structural files (policies/books) from the source templates and appends ONLY missing `.gitignore` exclusion lines — never edits existing files; never auto-creates undeclared components (authorization rides `--accept-old-install` or `policies/migration-intent.json`; without either the plan refuses naming both interpretations).
 - **Must NOT do:**
   - Overwrite or modify user pages (`knowledge/**`, `tools/**`, `experience/**`, `workflows/**`, `inbox/**`, `archive/**`) or Red-Zone custom policies (`policies/**`, `AGENTS.md`, `.gitignore`).
 
@@ -50,3 +51,10 @@ description: Safely check, apply, and roll back upstream meta-pc-corp framework 
    python .attic/scripts/task_ledger.py add --root . --title "framework update: <source-repo> @ <journal stamp>" --json
    ```
    then `close` it with the applied/rolled-back resolution (§3 — the framework update records its own work as tasks).
+7. When `check` surfaces `migration_drift` (structural drift the code-only diff never sees), the operator-invoked repair rides the migration family — the skill NEVER runs it autonomously:
+   ```bash
+   python .attic/scripts/update_attic.py migrate-plan --source <product-root> --target . --json [--accept-old-install] [--out plan.json]
+   python .attic/scripts/update_attic.py migrate-apply --source <product-root> --target . --plan plan.json --json [--confirm-write]
+   python .attic/scripts/update_attic.py migrate-restore --manifest <migration-manifest.json> --target . --json
+   ```
+   Without `--accept-old-install` or a `policies/migration-intent.json` declaration, the plan REFUSES (`REFUSED_UNDECLARED`, both interpretations named per component). Apply is plan-hash bound (tampered plan → `REFUSED_PLAN_HASH`), subject to the deployed Write Policy, manifest-audited (`IN_PROGRESS → APPLIED / ROLLED_BACK` under `.attic/reports/update-snapshots/migration-<stamp>/`), and idempotent (`UP_TO_DATE` when already migrated).

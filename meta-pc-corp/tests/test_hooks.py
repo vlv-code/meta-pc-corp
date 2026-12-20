@@ -1111,8 +1111,19 @@ class TestVerifyProfileAwareness(unittest.TestCase):
             self.assertTrue(harness["checks"]["adr15_read_exemption"], msg=harness)
             self.assertTrue(harness["checks"]["bash_git_push_block"], msg=harness)
 
-    def test_verify_passes_on_legacy_warn_attic(self):
-        """Compatibility pin (legacy posture): warn-era wildcard attic verifies."""
+    def test_verify_fails_closed_on_legacy_warn_attic(self):
+        """legacy wildcard+warn attic fails verify closed under F3 — wildcard is no longer a bypass.
+
+        v1.3 U2 F3 (packet h-fe9300062ed3, operator ruling «default-deny
+        binding», OPTION A ratified by dispatcher h-847133a0c65f —
+        one-method flip, fixture UNCHANGED, install.py UNCHANGED): the
+        verify preflight requires the probe identity (local/attic-verify) to
+        be ALLOWED by the deployed policy; a bare wildcard is no longer a
+        policy bypass, so the probe model takes the unknown_model_policy
+        verdict (warn != allow) and verify fails closed with an honest
+        diagnostic naming the probe identity — the same fail-closed class as
+        test_verify_fails_closed_when_probe_identity_not_allowed below.
+        """
         with tempfile.TemporaryDirectory() as tmp:
             root = self._prepare(
                 Path(tmp) / "attic",
@@ -1127,11 +1138,14 @@ class TestVerifyProfileAwareness(unittest.TestCase):
                 ),
             )
             rc, data = self._verify(root)
-            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))
-            self.assertEqual(data["status"], "PASS")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            self.assertEqual(data["status"], "FAIL")
             harness = data["harnesses"]["claude-code"]
-            self.assertTrue(harness["checks"]["access_policy"], msg=harness)
-            self.assertTrue(harness["checks"]["green_write_allow"], msg=harness)
+            self.assertFalse(harness["ok"])
+            errors = " ".join(harness["errors"])
+            self.assertIn("local/attic-verify", errors)
+            self.assertIn("not allowed", errors)
+            self.assertNotIn("green_write_allow", harness["checks"])
 
     def test_verify_passes_on_corp_managed_attic(self):
         with tempfile.TemporaryDirectory() as tmp:

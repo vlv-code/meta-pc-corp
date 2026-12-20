@@ -7,11 +7,29 @@ clean clones, a pinned managed-composition floor verified before any journal
 or write, and apply-time re-verification of the check report's source
 fingerprint + expected_before hashes (the meta-project plan-pin pattern at
 product scale). Every source refusal performs ZERO workspace mutations.
+
+v1.3 U2 (packet h-fe9300062ed3): structural update-drift MIGRATION surface —
+a SEPARATE manifest family (``migrate-plan`` / ``migrate-apply`` /
+``migrate-restore``) for whole-missing structural files (policies + books)
+and the append-only ``.gitignore`` exclusion merge. The code journal above
+stays CODE-ONLY (the ``_is_managed_relpath`` guard is inviolable for it —
+C19 discipline); ``check`` surfaces the structural drift as
+``migration_drift`` (F6 verdict side; the inventory itself lives in
+``inspect_attic.structural_drift_inventory``). Authorization (F2): missing
+components are recreated only under ``--accept-old-install`` or a
+``policies/migration-intent.json`` declaration; neither → REFUSED_UNDECLARED
+naming BOTH interpretations per component (never auto-create). Lifecycle
+(F1): plan-hash binding, drift recomputation (stale → re-plan), manifest
+``IN_PROGRESS → APPLIED / ROLLED_BACK`` under
+``.attic/reports/update-snapshots/migration-<stamp>/``, restore marks
+ROLLED_BACK. R3: whole-missing files only — existing files (including Red
+files) are never edited in place.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import hashlib
 import json
 import os
@@ -32,6 +50,12 @@ try:
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
+    from scripts.inspect_attic import (
+        MIGRATION_GITIGNORE_LINES,
+        MIGRATION_INTENT_RELPATH,
+        STRUCTURAL_COMPONENTS,
+        structural_drift_inventory,
+    )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
@@ -45,6 +69,12 @@ except ImportError:
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
+    from scripts.inspect_attic import (
+        MIGRATION_GITIGNORE_LINES,
+        MIGRATION_INTENT_RELPATH,
+        STRUCTURAL_COMPONENTS,
+        structural_drift_inventory,
+    )
 
 _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
 
@@ -429,6 +459,9 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         return {"status": "ERROR", "reason": str(exc)}
 
     status = "UPDATE_AVAILABLE" if (changed_files or added_files) else "UP_TO_DATE"
+    # v1.3 U2 F6: surface the STRUCTURAL drift the code-only diff never sees
+    # (verdicts stay here; the repair surface is migrate-plan/apply/restore).
+    inventory = structural_drift_inventory(target_res)
     return {
         "status": status,
         "changed_files": changed_files,
@@ -437,6 +470,11 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         "source_resolved": str(pkg),
         "source_fingerprint": _source_fingerprint(sources),
         "expected_before": _expected_before_map(target_res, plan),
+        "migration_drift": {
+            "missing_components": inventory["missing_components"],
+            "gitignore_missing_lines": inventory["gitignore_missing_lines"],
+            "intent_declared": inventory["intent_declared"],
+        },
     }
 
 
@@ -699,6 +737,595 @@ def restore_update(target: Path, journal_path: Path) -> dict[str, object]:
     }
 
 
+# -- v1.3 U2: structural update-drift migration surface (packet h-fe9300062ed3) --
+# The code journal above stays CODE-ONLY — the _is_managed_relpath guard is
+# inviolable for it (C19 discipline). The migration surface is a SEPARATE,
+# dedicated manifest family under .attic/reports/update-snapshots/migration-
+# <stamp>/: whole-missing structural files (R3 — existing files, including
+# Red files, are NEVER edited in place), the append-only .gitignore exclusion
+# merge (F4), the policies/migration-intent.json authorization (F2), and the
+# tune-pattern lifecycle (plan-hash binding; IN_PROGRESS -> APPLIED /
+# ROLLED_BACK; restore marks ROLLED_BACK).
+
+
+def _migration_plan_hash(plan: dict[str, Any]) -> str:
+    """Canonical plan hash over every field EXCEPT ``plan_hash`` itself."""
+    payload = {k: v for k, v in plan.items() if k != "plan_hash"}
+    return _sha256_bytes(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+
+
+def _migration_actions_key(actions: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """Order-independent action identity for the staleness comparison."""
+    key: list[tuple[str, str, str]] = []
+    for action in actions:
+        if not isinstance(action, dict):
+            key.append((str(action), "?", "?"))
+            continue
+        if action.get("action") == "append":
+            joined = ",".join(str(x) for x in action.get("missing_lines", []))
+            key.append((str(action.get("path")), "append", joined))
+        else:
+            key.append((
+                str(action.get("path")),
+                str(action.get("action")),
+                str(action.get("source_sha256")),
+            ))
+    return sorted(key)
+
+
+def _migration_declared_intents(target_res: Path) -> tuple[dict[str, str], list[str]]:
+    """(declared components, issues) from policies/migration-intent.json."""
+    declared: dict[str, str] = {}
+    issues: list[str] = []
+    intent_path = target_res / MIGRATION_INTENT_RELPATH
+    if not intent_path.is_file():
+        return declared, issues
+    try:
+        raw = json.loads(intent_path.read_text(encoding="utf-8"))
+        comps = raw.get("components") if isinstance(raw, dict) else None
+        if isinstance(comps, dict):
+            declared = {
+                str(k): str(v)
+                for k, v in comps.items()
+                if v == "intentionally-absent" and str(k) in STRUCTURAL_COMPONENTS
+            }
+        else:
+            issues.append(f"{MIGRATION_INTENT_RELPATH}: 'components' missing or not an object")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        issues.append(f"{MIGRATION_INTENT_RELPATH} unreadable: {exc}")
+    return declared, issues
+
+
+def _migration_gitignore_state(target_res: Path) -> tuple[bool, str, list[str]]:
+    """(existed, text, missing_lines) for the .gitignore exclusion merge."""
+    gi_path = target_res / ".gitignore"
+    existed = gi_path.is_file()
+    text = gi_path.read_text(encoding="utf-8") if existed else ""
+    present = {ln.strip() for ln in text.replace("\r\n", "\n").split("\n")}
+    missing = [ln for ln in MIGRATION_GITIGNORE_LINES if ln not in present]
+    return existed, text, missing
+
+
+def _migration_gitignore_diff(text: str, missing: list[str]) -> list[str]:
+    """Unified-diff preview of the append-only merge (empty when nothing to add)."""
+    if not missing:
+        return []
+    before = text.splitlines()
+    after = before + list(missing)
+    return list(difflib.unified_diff(
+        before,
+        after,
+        fromfile=".gitignore",
+        tofile=".gitignore (post-migration)",
+        lineterm="",
+    ))
+
+
+def _migration_build_actions(
+    pkg: Path,
+    missing: list[str],
+    declared: dict[str, str],
+    gi_missing: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """(actions, skipped, template_missing) for the current drift state."""
+    actions: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    template_missing: list[str] = []
+    for rel in missing:
+        if rel in declared:
+            skipped.append({"path": rel, "note": declared[rel]})
+            continue
+        tmpl = pkg / "templates" / rel
+        try:
+            if not tmpl.is_file():
+                template_missing.append(rel)
+                continue
+            src_hash = _sha256_bytes(tmpl.read_bytes())
+        except OSError:
+            template_missing.append(rel)
+            continue
+        actions.append({
+            "path": rel,
+            "action": "create",
+            "template": f"templates/{rel}",
+            "source_sha256": src_hash,
+        })
+    if gi_missing:
+        actions.append({
+            "path": ".gitignore",
+            "action": "append",
+            "missing_lines": list(gi_missing),
+        })
+    return actions, skipped, template_missing
+
+
+def migrate_plan(
+    target: Path,
+    source_repo: Path,
+    *,
+    accept_old_install: bool = False,
+) -> dict[str, object]:
+    """Structural drift inventory + actions + plan hash (v1.3 U2 F1/F2/F4).
+
+    Read-only. Every create action binds the source template hash;
+    ``migrate-apply`` re-verifies the plan hash (tune ``confirm_sha256``
+    pattern) and recomputes the drift against the CURRENT state before any
+    write. F2 authorization: a missing component is recreated ONLY when the
+    operator accepts the old install (``--accept-old-install``) or an intent
+    file exists (batch authorization; per-component ``intentionally-absent``
+    declarations skip + note). Without either, the plan REFUSES naming BOTH
+    interpretations per component — migration never auto-creates (R9: an
+    intent declaration is inert data; it never reactivates a gate).
+    """
+    target_res = Path(target).resolve()
+    if not (target_res / ATTIC_DIR).is_dir():
+        return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
+    try:
+        pkg = _resolve_source_package(Path(source_repo))
+        _verify_source_composition(pkg)
+        missing = [rel for rel in STRUCTURAL_COMPONENTS if not (target_res / rel).is_file()]
+        declared, intent_issues = _migration_declared_intents(target_res)
+        gi_existed, gi_text, gi_missing = _migration_gitignore_state(target_res)
+    except SourceIdentityError as exc:
+        return {"status": "REFUSED_SOURCE", "reason": str(exc)}
+    except SourceCompositionError as exc:
+        return {"status": "REFUSED_SOURCE_COMPOSITION", "reason": str(exc)}
+    except (ValueError, OSError) as exc:
+        return {"status": "ERROR", "reason": str(exc)}
+
+    undecided = [rel for rel in missing if rel not in declared]
+    intent_present = (target_res / MIGRATION_INTENT_RELPATH).is_file()
+    if undecided and not accept_old_install and not intent_present:
+        return {
+            "status": "REFUSED_UNDECLARED",
+            "reason": (
+                f"{len(undecided)} structural component(s) missing with no migration "
+                "intent: each must be EITHER declared intentionally-absent in "
+                f"{MIGRATION_INTENT_RELPATH} OR explicitly accepted with "
+                "--accept-old-install — migration never auto-creates undeclared components"
+            ),
+            "undecided": [
+                {
+                    "path": rel,
+                    "interpretations": [
+                        f"declare intentionally absent: {MIGRATION_INTENT_RELPATH} -> "
+                        f'components["{rel}"] = "intentionally-absent"',
+                        "re-run with --accept-old-install to recreate it from the source templates",
+                    ],
+                }
+                for rel in undecided
+            ],
+            "drift": {
+                "missing_components": missing,
+                "gitignore_missing_lines": gi_missing,
+            },
+            "intent_issues": intent_issues,
+        }
+
+    actions, skipped, template_missing = _migration_build_actions(
+        pkg, missing, declared, gi_missing
+    )
+    plan: dict[str, Any] = {
+        "status": "PLANNED" if actions else "UP_TO_DATE",
+        "schema_version": 1,
+        "target": target_res.as_posix(),
+        "source_resolved": str(pkg),
+        "created_at": utc_now_iso(),
+        "drift": {
+            "missing_components": missing,
+            "gitignore_missing_lines": gi_missing,
+        },
+        "actions": actions,
+        "skipped": skipped,
+        "template_missing": template_missing,
+        "decision": {
+            "accept_old_install": bool(accept_old_install),
+            "intent_present": intent_present,
+            "intent_declared": sorted(declared),
+        },
+        "intent_issues": intent_issues,
+        "gitignore": {
+            "existed": gi_existed,
+            "missing_lines": gi_missing,
+            "diff_preview": _migration_gitignore_diff(gi_text, gi_missing),
+        },
+    }
+    plan["plan_hash"] = _migration_plan_hash(plan)
+    return plan
+
+
+def migrate_apply(
+    target: Path,
+    source_repo: Path,
+    plan_path: Path,
+    *,
+    write_log: dict[str, object] | None = None,
+) -> dict[str, object]:
+    """Apply a hash-bound migration plan (v1.3 U2 F1 lifecycle).
+
+    Pre-lock verification chain (every refusal = ZERO mutations): plan file
+    readable -> plan hash matches (tampered plan -> REFUSED_PLAN_HASH) ->
+    source resolves + composition floor -> drift recomputed against the
+    CURRENT state: no actions left -> UP_TO_DATE (idempotent re-run after a
+    completed migration); actions differ from the plan -> REFUSED_STALE_PLAN
+    (re-plan, never a silent re-plan). Mutations happen only inside
+    ``_migrate_apply_locked`` under the workspace lock, with the manifest
+    state machine IN_PROGRESS -> APPLIED / ROLLED_BACK.
+    """
+    target_res = Path(target).resolve()
+    if not (target_res / ATTIC_DIR).is_dir():
+        return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
+    p_path = Path(plan_path)
+    try:
+        plan = json.loads(p_path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {"status": "ERROR", "reason": f"plan file unreadable: {p_path}: {exc}"}
+    if not isinstance(plan, dict) or not isinstance(plan.get("plan_hash"), str):
+        return {
+            "status": "REFUSED_PLAN_HASH",
+            "reason": "plan file carries no plan_hash — re-run migrate-plan",
+        }
+    recorded_hash = str(plan.pop("plan_hash"))
+    if recorded_hash != _migration_plan_hash(plan):
+        return {
+            "status": "REFUSED_PLAN_HASH",
+            "reason": (
+                "plan hash mismatch — the plan file changed after migrate-plan; "
+                "re-run migrate-plan (zero mutations)"
+            ),
+        }
+    try:
+        pkg = _resolve_source_package(Path(source_repo))
+        _verify_source_composition(pkg)
+        missing = [rel for rel in STRUCTURAL_COMPONENTS if not (target_res / rel).is_file()]
+        declared, _ = _migration_declared_intents(target_res)
+        _existed, _text, gi_missing = _migration_gitignore_state(target_res)
+        fresh_actions, fresh_skipped, _ = _migration_build_actions(
+            pkg, missing, declared, gi_missing
+        )
+    except SourceIdentityError as exc:
+        return {"status": "REFUSED_SOURCE", "reason": str(exc)}
+    except SourceCompositionError as exc:
+        return {"status": "REFUSED_SOURCE_COMPOSITION", "reason": str(exc)}
+    except (ValueError, OSError) as exc:
+        return {"status": "ERROR", "reason": str(exc)}
+
+    if not fresh_actions:
+        return {
+            "status": "UP_TO_DATE",
+            "reason": "no migration drift against the current state (already migrated?)",
+            "manifest_path": None,
+        }
+    plan_actions = plan.get("actions")
+    if not isinstance(plan_actions, list) or (
+        _migration_actions_key(plan_actions) != _migration_actions_key(fresh_actions)
+    ):
+        return {
+            "status": "REFUSED_STALE_PLAN",
+            "reason": "workspace drifted since the plan was created — re-run migrate-plan (zero mutations)",
+            "planned_actions": _migration_actions_key(plan_actions if isinstance(plan_actions, list) else []),
+            "current_actions": _migration_actions_key(fresh_actions),
+        }
+    plan["plan_hash"] = recorded_hash  # restored for the manifest record
+    return _migrate_apply_locked(
+        target_res,
+        pkg,
+        plan,
+        fresh_skipped,
+        plan_path_res=p_path.resolve(),
+        write_log=write_log,
+    )
+
+
+def _rollback_migration(
+    target_res: Path, stamp_dir: Path, entries: list[dict[str, Any]]
+) -> None:
+    """Best-effort inverse of the applied migration entries (F1 rollback)."""
+    for entry in reversed(entries):
+        rel = str(entry.get("path", ""))
+        dest = target_res / rel
+        try:
+            if entry.get("action") == "append":
+                if entry.get("existed"):
+                    snap_name = entry.get("snapshot_file")
+                    snap_file = stamp_dir / str(snap_name) if snap_name else None
+                    if snap_file is not None and snap_file.is_file():
+                        _atomic_write_bytes(dest, snap_file.read_bytes())
+                elif dest.exists():
+                    dest.unlink()
+            elif entry.get("action") == "create":
+                if dest.exists():
+                    dest.unlink()
+        except OSError:
+            continue  # the honest error is reported regardless of rollback depth
+
+
+@workspace_lock
+def _migrate_apply_locked(
+    target_res: Path,
+    pkg: Path,
+    plan: dict[str, Any],
+    skipped: list[dict[str, Any]],
+    *,
+    plan_path_res: Path,
+    write_log: dict[str, object] | None,
+) -> dict[str, object]:
+    """Write phase under the workspace lock: manifest IN_PROGRESS -> writes ->
+    APPLIED; any failure rolls the applied entries back and marks ROLLED_BACK.
+    A crash therefore leaves an IN_PROGRESS manifest that stays legible and
+    refuses re-apply (recovery rides ``migrate-restore``)."""
+    snap_root = target_res / ATTIC_DIR / "reports" / "update-snapshots"
+    # Crash legibility: an IN_PROGRESS manifest refuses re-apply honestly.
+    if snap_root.is_dir():
+        for manifest_file in sorted(snap_root.glob("migration-*/manifest.json")):
+            try:
+                prior = json.loads(manifest_file.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue  # unreadable manifests surface via restore/inspect, not a blocker
+            if isinstance(prior, dict) and prior.get("state") == "IN_PROGRESS":
+                rel = manifest_file.relative_to(target_res).as_posix()
+                return {
+                    "status": "REFUSED_EXISTS",
+                    "reason": (
+                        "a migration manifest is IN_PROGRESS (a crashed run left it "
+                        f"legible) — inspect/restore it first: update_attic migrate-restore "
+                        f"--manifest {rel} --target <workspace> (zero mutations)"
+                    ),
+                    "manifest_path": rel,
+                    "manifest_state": "IN_PROGRESS",
+                }
+
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp_rel = f"{ATTIC_DIR}/reports/update-snapshots/migration-{stamp}"
+    seq = 2
+    while (target_res / stamp_rel).exists():
+        stamp_rel = f"{ATTIC_DIR}/reports/update-snapshots/migration-{stamp}-{seq}"
+        seq += 1
+    stamp_dir = target_res / stamp_rel
+    stamp_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = stamp_dir / "manifest.json"
+    manifest: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "report_type": "migration",
+        "state": "IN_PROGRESS",
+        "created_at": utc_now_iso(),
+        "target": target_res.as_posix(),
+        "source_resolved": str(pkg),
+        "plan_path": plan_path_res.as_posix(),
+        "plan_hash": plan.get("plan_hash"),
+        "decision": plan.get("decision", {}),
+        "skipped": skipped,
+        "entries": [],
+        # v1.2 §B (s2): Write-Policy authorization log (empty when the gate
+        # is inactive or no authorization was exercised via the CLI surface).
+        **(write_log or {}),
+    }
+    atomic_write_text(
+        manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+    )
+
+    entries: list[dict[str, Any]] = []
+    created_files: list[str] = []
+    gitignore_appended: list[str] = []
+
+    def _persist_manifest() -> None:
+        # Crash legibility: the IN_PROGRESS manifest carries the entries
+        # applied SO FAR after every step, so a crashed run is exactly
+        # re-readable (and restorable) from the manifest alone.
+        manifest["entries"] = entries
+        atomic_write_text(
+            manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+        )
+
+    try:
+        for action in plan.get("actions", []):
+            kind = str(action.get("action"))
+            if kind == "create":
+                rel = str(action["path"])
+                dest = target_res / rel
+                if dest.is_file():
+                    continue  # materialized since the staleness check — idempotent skip
+                src = pkg / str(action.get("template", f"templates/{rel}"))
+                src_bytes = src.read_bytes()
+                if _sha256_bytes(src_bytes) != str(action.get("source_sha256")):
+                    raise ValueError(f"source template changed since the plan: {rel}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                _atomic_write_bytes(dest, src_bytes)
+                entries.append({"path": rel, "action": "create", "existed": False})
+                created_files.append(rel)
+                _persist_manifest()
+            elif kind == "append":
+                rel = str(action["path"])
+                gi_path = target_res / rel
+                existed = gi_path.is_file()
+                original = gi_path.read_bytes() if existed else None
+                text = gi_path.read_text(encoding="utf-8") if existed else ""
+                # Re-derive the missing lines INSIDE the lock: append-only and
+                # idempotent even if the file changed after the staleness check.
+                present = {ln.strip() for ln in text.replace("\r\n", "\n").split("\n")}
+                lines_to_add = [ln for ln in MIGRATION_GITIGNORE_LINES if ln not in present]
+                snap_name: str | None = None
+                if existed:
+                    snap_name = "gitignore.orig"
+                    if original is not None:
+                        _atomic_write_bytes(stamp_dir / snap_name, original)
+                if lines_to_add:
+                    new_text = text
+                    if new_text and not new_text.endswith("\n"):
+                        new_text += "\n"
+                    new_text += "\n".join(lines_to_add) + "\n"
+                    atomic_write_text(gi_path, new_text)
+                    gitignore_appended = lines_to_add
+                entries.append({
+                    "path": rel,
+                    "action": "append",
+                    "existed": existed,
+                    "snapshot_file": snap_name,
+                    "appended_lines": lines_to_add,
+                })
+                _persist_manifest()
+            else:
+                raise ValueError(f"unknown migration action: {kind!r}")
+        manifest["state"] = "APPLIED"
+        manifest["updated_at"] = utc_now_iso()
+        manifest["created_files"] = created_files
+        manifest["gitignore_appended"] = gitignore_appended
+        _persist_manifest()
+    except Exception as exc:  # noqa: BLE001 — intentional atomic batch rollback
+        _rollback_migration(target_res, stamp_dir, entries)
+        manifest["state"] = "ROLLED_BACK"
+        manifest["updated_at"] = utc_now_iso()
+        manifest["error"] = str(exc)
+        try:
+            atomic_write_text(
+                manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+            )
+        except OSError:
+            pass
+        return {
+            "status": "ROLLED_BACK",
+            "error": str(exc),
+            "manifest_path": manifest_path.relative_to(target_res).as_posix(),
+        }
+
+    if (target_res / ATTIC_DIR).is_dir():
+        build_index(target_res, write=True)
+
+    return {
+        "status": "MIGRATED",
+        "manifest_path": manifest_path.relative_to(target_res).as_posix(),
+        "created_files": created_files,
+        "gitignore_appended": gitignore_appended,
+        "decision": manifest.get("decision", {}),
+        "skipped": skipped,
+        "source_resolved": str(pkg),
+    }
+
+
+def migrate_restore(target: Path, manifest_path: Path) -> dict[str, object]:
+    """Roll back a migration via its manifest (v1.3 U2 F1: marks ROLLED_BACK).
+
+    Confinement mirrors the update-restore discipline: the manifest must sit
+    at ``.attic/reports/update-snapshots/migration-<stamp>/manifest.json``
+    inside the target workspace. Restoring an IN_PROGRESS (crashed) manifest
+    is the sanctioned recovery path; an already ROLLED_BACK manifest is an
+    honest no-op.
+    """
+    target_res = Path(target).resolve()
+    m_path = Path(manifest_path).resolve()
+    snap_root = target_res / ATTIC_DIR / "reports" / "update-snapshots"
+    try:
+        rel_manifest = m_path.relative_to(snap_root)
+    except ValueError:
+        return {
+            "status": "REFUSED_PATH",
+            "reason": f"manifest must be confined under {snap_root.as_posix()}",
+        }
+    parts = rel_manifest.parts
+    if len(parts) != 2 or parts[1] != "manifest.json" or not parts[0].startswith("migration-"):
+        return {
+            "status": "REFUSED_PATH",
+            "reason": (
+                "manifest must be .attic/reports/update-snapshots/"
+                "migration-<stamp>/manifest.json"
+            ),
+        }
+    if not m_path.is_file():
+        return {"status": "ERROR", "reason": f"manifest file not found: {m_path}"}
+    try:
+        manifest = json.loads(m_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {"status": "ERROR", "reason": f"invalid manifest JSON: {exc}"}
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("entries"), list):
+        return {"status": "ERROR", "reason": "malformed migration manifest"}
+    manifest_rel = m_path.relative_to(target_res).as_posix()
+    if manifest.get("state") == "ROLLED_BACK":
+        return {
+            "status": "UP_TO_DATE",
+            "reason": "manifest already ROLLED_BACK — nothing to restore",
+            "manifest_path": manifest_rel,
+        }
+    return _migrate_restore_locked(target_res, m_path, manifest, manifest_rel)
+
+
+@workspace_lock
+def _migrate_restore_locked(
+    target_res: Path, m_path: Path, manifest: dict[str, Any], manifest_rel: str
+) -> dict[str, object]:
+    """Restore phase under the workspace lock (entries inverted, ROLLED_BACK)."""
+    stamp_dir = m_path.parent
+    restored: list[str] = []
+    removed: list[str] = []
+    for entry in manifest["entries"]:
+        if not isinstance(entry, dict):
+            return {"status": "ERROR", "reason": "malformed manifest entry"}
+        rel = str(entry.get("path", ""))
+        try:
+            norm = normalize_relpath(rel, target_res)
+        except ValueError as exc:
+            return {"status": "REFUSED_PATH", "reason": f"path traversal in manifest: {exc}"}
+        dest = target_res / norm
+        kind = str(entry.get("action", ""))
+        if kind == "append":
+            if entry.get("existed"):
+                snap_name = str(entry.get("snapshot_file") or "")
+                snap_file = (stamp_dir / snap_name).resolve()
+                try:
+                    snap_file.relative_to(stamp_dir.resolve())
+                except ValueError:
+                    return {"status": "REFUSED_PATH", "reason": "snapshot traversal rejected"}
+                if not snap_file.is_file():
+                    return {"status": "ERROR", "reason": f"snapshot file missing: {snap_name}"}
+                _atomic_write_bytes(dest, snap_file.read_bytes())
+                restored.append(norm)
+            elif dest.exists():
+                dest.unlink()
+                removed.append(norm)
+        elif kind == "create":
+            if dest.exists():
+                dest.unlink()
+            removed.append(norm)
+        else:
+            return {"status": "ERROR", "reason": f"unknown manifest entry action: {kind!r}"}
+
+    manifest["state"] = "ROLLED_BACK"
+    manifest["updated_at"] = utc_now_iso()
+    manifest["restored_files"] = restored
+    manifest["removed_files"] = removed
+    atomic_write_text(m_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+
+    if (target_res / ATTIC_DIR).is_dir():
+        build_index(target_res, write=True)
+
+    return {
+        "status": "RESTORED",
+        "restored_files": restored,
+        "removed_files": removed,
+        "manifest_path": manifest_rel,
+        "manifest_state": "ROLLED_BACK",
+    }
+
+
 def _emit_error(message: str, *, as_json: bool, rc: int = 2) -> int:
     if as_json:
         print(json.dumps({"status": "ERROR", "error": message, "rc": rc}, indent=2, ensure_ascii=False))
@@ -744,6 +1371,58 @@ def main(argv: list[str] | None = None) -> int:
     p_rest.add_argument("--journal", required=True, help="Path to .attic/reports/update-<stamp>.json")
     p_rest.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
     p_rest.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    # v1.3 U2 (packet h-fe9300062ed3): structural migration family — a SEPARATE
+    # manifest surface; the code journal + restore above stay code-only.
+    p_mplan = sub.add_parser(
+        "migrate-plan",
+        help="Plan the structural update-drift migration (read-only)",
+    )
+    p_mplan.add_argument("--source", required=True, help="Source meta-pc-corp product package directory")
+    p_mplan.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
+    p_mplan.add_argument(
+        "--accept-old-install",
+        action="store_true",
+        help="Authorize recreating missing structural components from the source "
+        "templates (the decision is recorded in the migration manifest)",
+    )
+    p_mplan.add_argument(
+        "--out",
+        default=None,
+        help="Write the plan JSON to this path (input for migrate-apply --plan)",
+    )
+    p_mplan.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_mapply = sub.add_parser(
+        "migrate-apply",
+        help="Apply a hash-bound migration plan (manifest + snapshots; rollback on failure)",
+    )
+    p_mapply.add_argument("--source", required=True, help="Source meta-pc-corp product package directory")
+    p_mapply.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
+    p_mapply.add_argument(
+        "--plan",
+        required=True,
+        help="Path to a migrate-plan JSON file (plan-hash bound)",
+    )
+    p_mapply.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B) for this apply; logged "
+        "in the result and the migration manifest.",
+    )
+    p_mapply.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_mrest = sub.add_parser(
+        "migrate-restore",
+        help="Roll back a migration via its manifest (marks ROLLED_BACK)",
+    )
+    p_mrest.add_argument(
+        "--manifest",
+        required=True,
+        help="Path to .attic/reports/update-snapshots/migration-<stamp>/manifest.json",
+    )
+    p_mrest.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
+    p_mrest.add_argument("--json", action="store_true", help="Emit JSON output")
 
     args = parser.parse_args(argv)
 
@@ -791,13 +1470,39 @@ def main(argv: list[str] | None = None) -> int:
                         target, Path(args.source), write_log=write_log, check_report=check_report
                     )
                     result.update(write_log)
+        elif args.command == "migrate-plan":
+            result = migrate_plan(
+                target, Path(args.source), accept_old_install=bool(args.accept_old_install)
+            )
+            if args.out and str(result.get("status")) in ("PLANNED", "UP_TO_DATE"):
+                out_path = Path(args.out)
+                out_path.write_text(
+                    json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8"
+                )
+                result = {**result, "out_path": str(out_path)}
+        elif args.command == "migrate-apply":
+            # v1.2 §B (s2) discipline: Write-Policy gate on the CLI apply
+            # surface, BEFORE any mutation; library calls without the fragment
+            # keep the backward-compatible contract (bare migrate_apply is
+            # ungated, like apply_update).
+            auth = authorize_write(target, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                write_log = write_log_fragment(auth)
+                result = migrate_apply(
+                    target, Path(args.source), Path(args.plan), write_log=write_log
+                )
+                result.update(write_log)
+        elif args.command == "migrate-restore":
+            result = migrate_restore(target, Path(args.manifest))
         else:
             result = restore_update(target, Path(args.journal))
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)
 
     status = str(result.get("status", "ERROR"))
-    if status in ("UP_TO_DATE", "UPDATED", "RESTORED"):
+    if status in ("UP_TO_DATE", "UPDATED", "RESTORED", "PLANNED", "MIGRATED"):
         rc = 0
     elif status == "UPDATE_AVAILABLE" or status.startswith("REFUSED_") or status == "ROLLED_BACK":
         rc = 1
