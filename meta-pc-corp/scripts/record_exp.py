@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import re
 import sys
@@ -46,17 +47,25 @@ KIND_TO_FILE: dict[str, str] = {
 
 # B1/M1 (adjudicated P1, packet h-c39697782b00): permanent per-book serials,
 # 4-digit zero-padded, issued at creation under the record path's existing
-# @workspace_lock. The H2 slot is RESERVED, NOT materialized: the bare serial
-# is exactly the serial segment of the instance composite — an instance prefix
-# prepends in C2 without renumbering.
+# @workspace_lock. The H2 slot (MATERIALIZED by C2/H2 — adjudicated
+# h-6fab0e423f69 + Reading C ratification h-dda7583e5e06): the bare serial is
+# exactly the serial segment of the instance composite — the instance prefix
+# PREPENDS in C2 without renumbering.
 KIND_TO_PREFIX: dict[str, str] = {
     "solution": "SOL",
     "failure": "FAIL",
     "observation": "OBS",
 }
 
-_ID_LINE_RE = re.compile(r"^\|\s*(SOL|FAIL|OBS)-(\d+)\s*\|", re.IGNORECASE)
-_ID_PAIR_RE = re.compile(r"^(SOL|FAIL|OBS)-(\d+)$", re.IGNORECASE)
+# C2/H2 ID forms: bare B1 serials (``SOL-0042``) and composites
+# (``A4F0-SOL-0042``) share ONE numeric serial space — the scanners accept
+# both; the canonical form carries the instance code when present.
+_ID_LINE_RE = re.compile(
+    r"^\|\s*(?:([0-9A-Fa-f]{4})-)?(SOL|FAIL|OBS)-(\d+)\s*\|", re.IGNORECASE
+)
+_ID_PAIR_RE = re.compile(
+    r"^(?:([0-9A-Fa-f]{4})-)?(SOL|FAIL|OBS)-(\d+)$", re.IGNORECASE
+)
 _REF_TOKEN_RE = re.compile(r"\b(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE)
 
 # Adjudicated P4: the derivable serial->file index is a DISPOSABLE cache under
@@ -66,26 +75,33 @@ _REF_TOKEN_RE = re.compile(r"\b(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE)
 INDEX_RELPATH = f"{ATTIC_DIR}/runtime/experience_ids.json"
 INDEX_SCHEMA = 1
 
+# C2/H2 F2 (adjudicated): the canonical header carries the three trailing
+# authorship columns (created_by / subject / derived_from). The B1 bare-row
+# shape stays byte-stable underneath — rows keep their arity until stamped
+# (no retroactive authorship; the ratified Reading C clause).
 _CANONICAL_HEADERS: dict[str, str] = {
     "solution": (
         "# Verified Solutions\n\n"
         "Record repeatable, verified fixes via `.attic/scripts/record_exp.py --kind solution`.\n\n"
-        "| ID | Date | Category | Target | Problem | Verified Solution |\n"
-        "| --- | --- | --- | --- | --- | --- |\n"
+        "| ID | Date | Category | Target | Problem | Verified Solution "
+        "| Created By | Subject | Derived From |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     ),
     "failure": (
         "# Failed Approaches & Lessons\n\n"
         "Record dead ends and rejected fixes via `.attic/scripts/record_exp.py --kind failure` "
         "so they are not repeated.\n\n"
-        "| ID | Date | Category | Target | Attempted Approach | Why It Failed / Lesson |\n"
-        "| --- | --- | --- | --- | --- | --- |\n"
+        "| ID | Date | Category | Target | Attempted Approach | Why It Failed / Lesson "
+        "| Created By | Subject | Derived From |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     ),
     "observation": (
         "# Observations & Quirks\n\n"
         "Record runtime quirks, undocumented behaviors, and workarounds via "
         "`.attic/scripts/record_exp.py --kind observation`.\n\n"
-        "| ID | Date | Category | Path / Component | Issue / Quirk | Workaround / Solution |\n"
-        "| --- | --- | --- | --- | --- | --- |\n"
+        "| ID | Date | Category | Path / Component | Issue / Quirk | Workaround / Solution "
+        "| Created By | Subject | Derived From |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
     ),
 }
 
@@ -193,14 +209,25 @@ def _book_has_id_column(text: str) -> bool:
     return False
 
 
+def _canonical_id(code: str | None, typ: str, serial: int) -> str:
+    """C2 canonical form: the composite ID when an instance code is present
+    (``A4F0-SOL-0042``), the B1 bare form otherwise (``SOL-0042``)."""
+    typ = typ.upper()
+    if code:
+        return f"{code.upper()}-{typ}-{serial:04d}"
+    return f"{typ}-{serial:04d}"
+
+
 def _scan_id_cells(text: str) -> list[tuple[str, int]]:
-    """Return [(canonical ID, serial)] for every ID-column row, in file order."""
+    """Return [(canonical ID, serial)] for every ID-column row, in file order.
+    C2: composites and bare rows share the scan — the canonical form carries
+    the instance code when the row has one."""
     found: list[tuple[str, int]] = []
     for line in _normalize_lines(text).split("\n"):
         m = _ID_LINE_RE.match(line)
         if m:
-            serial = int(m.group(2))
-            found.append((f"{m.group(1).upper()}-{serial:04d}", serial))
+            serial = int(m.group(3))
+            found.append((_canonical_id(m.group(1), m.group(2), serial), serial))
     return found
 
 
@@ -231,6 +258,191 @@ def _max_serial(root_res: Path, relpath: str, live_text: str | None) -> int:
         for _, serial in _scan_id_cells(text):
             max_serial = max(max_serial, serial)
     return max_serial
+
+
+# ---------------------------------------------------------------------------
+# C2/H2 identity surface (adjudicated F1/F1-derivation/F3; packets
+# h-6fab0e423f69 + Reading C ratification h-dda7583e5e06).
+#
+# The local identity page is a per-workspace personalization artifact
+# (gitignored — the page NEVER leaves the instance; F3 exclusion chain:
+# registry != identity != permissions). The instance code is a deterministic
+# bounded derivation (truncated sha256 hex, A7F3-class token) — NO identity
+# literal is ever embedded in a code, and refusals never echo the literal.
+#
+# Reading C (ratified): the CODE path is fail-closed under IDENTITY_UNRESOLVED
+# (no code issued, no stamp written); row issuance itself keeps the B1
+# contract EXACTLY — bare rows proceed with the honest ``identity_unresolved``
+# advisory, never a silent guess.
+# ---------------------------------------------------------------------------
+
+IDENTITY_PAGE_RELPATH = "personalization/identity.md"
+
+_C2_LEGACY_HEADER_CELLS = 6
+_C2_HEADER_CELLS = 9
+_C2_TRAILING_HEADER = " Created By | Subject | Derived From |"
+_C2_TRAILING_SEP = " --- | --- | --- |"
+
+_INSTALL_ID_RE = re.compile(r"^-\s*installation_identity:\s*(.*?)\s*$", re.MULTILINE)
+_INSTANCE_CODE_RE = re.compile(r"^-\s*instance_code:\s*(\S+)\s*$", re.MULTILINE)
+_IDENTITY_STATUS_RE = re.compile(r"^-\s*status:\s*(\S+)\s*$", re.MULTILINE)
+_INSTANCE_CODE_SHAPE_RE = re.compile(r"^[0-9A-F]{4}$")
+
+
+class IdentityUnresolved(Exception):
+    """The CODE path refuses: no configured, derivation-verified local
+    identity (or a CORRUPT identity page — fail-closed, never guessing).
+    Row issuance itself is NOT gated (Reading C, ratified h-dda7583e5e06)."""
+
+
+def derive_instance_code(identity_literal: str) -> str:
+    """F1 derivation (result-packet §4 disclosure): sha256 over the UTF-8
+    identity literal, first 4 hex characters, uppercased — an A7F3-class
+    bounded token, stable across runs, with NO identity literal embedded."""
+    return hashlib.sha256(identity_literal.encode("utf-8")).hexdigest()[:4].upper()
+
+
+def build_identity_scaffold() -> str:
+    """Create-if-missing scaffold for the identity page (F6 extension 4 —
+    deployed through the pref_ledger gate, NEVER overwrites). The identity
+    fields ship EMPTY: an unfilled page is honest UNRESOLVED (bare issuance +
+    advisory), never a guess."""
+    return (
+        "---\n"
+        "kind: personalization\n"
+        f"last_verified: {today_iso()}\n"
+        "---\n"
+        "# Instance Identity — LOCAL ONLY (never leaves this workspace)\n"
+        "\n"
+        "<!-- registry != identity != permissions. The code->identity mapping\n"
+        "below NEVER leaves this instance (personalization/ is gitignored).\n"
+        "Fill in installation_identity; instance_code is verified against the\n"
+        "deterministic derivation (truncated sha256 hex) when present. -->\n"
+        "\n"
+        "- installation_identity:\n"
+        "- instance_code:\n"
+        "- status: active\n"
+    )
+
+
+def resolve_identity(root_res: Path) -> tuple[str | None, str | None]:
+    """Read + verify the local identity page. Returns ``(code, reason)``:
+    ``code`` is the 4-char instance token when a configured, ACTIVE,
+    derivation-verified identity exists (``reason`` then None); ``(None,
+    reason)`` is the honest UNRESOLVED class (absent / unfilled /
+    decommissioned — R9 status marking, no revocation invented).
+
+    Raises ``IdentityUnresolved`` for CORRUPT states (unreadable page;
+    ``instance_code`` present but not matching the derivation) — fail-closed,
+    never guessing over a tampered page. Refusal messages never echo the
+    identity literal."""
+    path = Path(root_res) / IDENTITY_PAGE_RELPATH
+    if not path.exists():
+        return None, "no local identity page configured"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise IdentityUnresolved(f"identity page unreadable: {exc}") from exc
+    match = _INSTALL_ID_RE.search(text)
+    literal = match.group(1).strip() if match else ""
+    if not literal:
+        return None, "identity not configured (installation_identity empty)"
+    expected = derive_instance_code(literal)
+    code_match = _INSTANCE_CODE_RE.search(text)
+    if code_match is not None:
+        recorded = code_match.group(1).strip()
+        if (
+            not _INSTANCE_CODE_SHAPE_RE.match(recorded)
+            or recorded.upper() != expected
+        ):
+            raise IdentityUnresolved(
+                "identity page corrupted: instance_code does not match the "
+                "deterministic derivation — code path refused (fail-closed)"
+            )
+    status_match = _IDENTITY_STATUS_RE.search(text)
+    status = status_match.group(1).strip().lower() if status_match else "active"
+    if status != "active":
+        # R9: decommission = status marking on the identity page — the CODE
+        # path refuses while bare B1 issuance continues with the advisory.
+        return None, f"identity status is {status!r} (not active) — code path refused"
+    return expected, None
+
+
+def _upgrade_c2_header_lines(header_lines: list[str]) -> tuple[list[str], bool]:
+    """C2 F2 header-upgrade (migrate-ids precedent, R3): a 6-cell ID-column
+    header gains the three trailing authorship columns. Headers at any other
+    arity pass through unchanged (the malformed-header discipline holds —
+    stamped issuance refuses over them)."""
+    if len(header_lines) < 2:
+        return header_lines, False
+    hdr = header_lines[-2].strip()
+    sep = header_lines[-1].strip()
+    if not hdr.startswith("|") or not sep.startswith("|"):
+        return header_lines, False
+    hdr_cells = _split_row_cells(hdr)
+    if len(hdr_cells) != _C2_LEGACY_HEADER_CELLS or hdr_cells[0].upper() != "ID":
+        return header_lines, False
+    out = list(header_lines)
+    out[-2] = hdr + _C2_TRAILING_HEADER
+    out[-1] = sep + _C2_TRAILING_SEP
+    return out, True
+
+
+def _rebuild_text(header_lines: list[str], data_rows: list[str], trailing: list[str]) -> str:
+    new_lines = list(header_lines) + list(data_rows)
+    if trailing:
+        new_lines.extend(["", *trailing])
+    return "\n".join(new_lines).rstrip("\n") + "\n"
+
+
+def _upgrade_archives_to_c2(root_res: Path, relpath: str) -> None:
+    """R3: the header-upgrade reaches the archives. Idempotent (9-cell headers
+    pass through); static header cells only — row content is never touched
+    (P5 byte-verbatim)."""
+    _live, archives = _book_files(root_res, relpath)
+    for path in archives:
+        try:
+            text = _normalize_lines(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        header_lines, data_rows, trailing = _parse_experience_table(text)
+        new_header, upgraded = _upgrade_c2_header_lines(header_lines)
+        if upgraded:
+            atomic_write_text(path, _rebuild_text(new_header, data_rows, trailing))
+
+
+def _stamped_live_text(existing: str, kind: str, row_str: str) -> str:
+    """The stamped-issuance live-book text: header upgraded to the C2 arity
+    when needed, the stamped row appended at the end (the B1 append
+    position), all ID rows byte-verbatim (P5)."""
+    if not existing.strip():
+        return f"{_CANONICAL_HEADERS[kind]}{row_str}\n"
+    header_lines, data_rows, trailing = _parse_experience_table(existing)
+    new_header, _upgraded = _upgrade_c2_header_lines(header_lines)
+    return _rebuild_text(new_header, data_rows, trailing) + row_str + "\n"
+
+
+def _composite_present(
+    root_res: Path, relpath: str, live_text: str | None, composite: str
+) -> bool:
+    """Collision check at issuance (F1-derivation ruling): a bounded scan
+    reusing the P4 pattern — the composite is searched in the live book and
+    ALL archive files of the stem. Present = tampering/foreign-book signal:
+    issuance refuses fail-closed (never overwrite, never renumber)."""
+    if live_text:
+        for canonical, _serial in _scan_id_cells(live_text):
+            if canonical == composite:
+                return True
+    _live, archives = _book_files(root_res, relpath)
+    for path in archives:
+        try:
+            text = _normalize_lines(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        for canonical, _serial in _scan_id_cells(text):
+            if canonical == composite:
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -314,6 +526,9 @@ def record_entry(
     pin: bool = False,
     date_str: str | None = None,
     refresh_index: bool = True,
+    role: str | None = None,
+    subject: str | None = None,
+    derived_from: str | None = None,
 ) -> dict[str, object]:
     """Validate, privacy-check, and atomically append a row to an experience table.
 
@@ -324,6 +539,16 @@ def record_entry(
     self-healing and re-import-convergent). Legacy 5-column books keep the
     5-cell append shape and receive a ``migrate_recommended`` advisory; the
     schema upgrade happens ONLY via the explicit ``migrate-ids`` operation.
+
+    C2/H2 (adjudicated F1/F2 + ratified Reading C, h-dda7583e5e06): with a
+    configured, derivation-verified local identity, the issued row is the
+    9-cell stamped shape — the composite ID (instance code PREPENDED to the
+    B1 serial, never renumbered) plus trailing ``created_by``/``subject``/
+    ``derived_from`` columns, with the header upgraded live + archives (R3).
+    Without identity the B1 contract holds EXACTLY: bare 6-cell rows under
+    the explicit ``identity_unresolved`` advisory (honest visibility, never
+    a silent guess). Code-path inputs (role/subject/derived_from) and a
+    CORRUPT identity page refuse IDENTITY_UNRESOLVED, fail-closed.
     """
     if kind not in KIND_TO_FILE:
         raise ValueError(
@@ -350,18 +575,68 @@ def record_entry(
     relpath = KIND_TO_FILE[kind]
     target_path = root_res / relpath
 
+    # C2/H2 Reading C (ratified h-dda7583e5e06): the CODE path is
+    # identity-gated fail-closed; row issuance itself keeps the B1 contract.
+    identity_code, identity_reason = resolve_identity(root_res)
+    code_inputs = role is not None or subject is not None or derived_from is not None
+    if identity_code is None and code_inputs:
+        raise IdentityUnresolved(
+            "code-path inputs (role/subject/derived_from) require a configured, "
+            f"derivation-verified local identity — {identity_reason}"
+        )
+
     existing = ""
     if target_path.is_file():
         existing = _normalize_lines(target_path.read_text(encoding="utf-8"))
 
-    # New/empty files get the canonical 6-column header; existing books keep
+    # New/empty files get the canonical header; existing books keep
     # their arity (legacy books stay valid until `migrate-ids` runs).
     use_id_column = (not existing.strip()) or _book_has_id_column(existing)
 
     category_cell = f"[{cat_clean}][pin]" if pin else f"[{cat_clean}]"
     entry_id: str | None = None
     migrate_recommended = False
-    if use_id_column:
+    created_by: str | None = None
+    subject_cell: str | None = None
+    derived_cell: str | None = None
+    stamped = use_id_column and identity_code is not None
+    if stamped:
+        # Stamped issuance requires a well-formed 6- or 9-column ID header —
+        # a malformed arity refuses fail-closed (never guess the schema).
+        if existing.strip():
+            hdr_lines, _rows, _trail = _parse_experience_table(existing)
+            if len(hdr_lines) >= 2:
+                hdr_cells = _split_row_cells(hdr_lines[-2])
+                if len(hdr_cells) not in (_C2_LEGACY_HEADER_CELLS, _C2_HEADER_CELLS):
+                    raise ValueError(
+                        f"malformed book header arity ({len(hdr_cells)} cells) — "
+                        "stamped issuance requires the 6- or 9-column ID header "
+                        "(repair the header first; fail-closed)"
+                    )
+        role_clean = _clean_cell(role) if role is not None else "agent"
+        if not role_clean:
+            raise ValueError("role must remain non-empty after whitespace normalization")
+        created_by = f"{identity_code}:{role_clean}"
+        subject_cell = _clean_cell(subject) if subject is not None else ""
+        derived_cell = _clean_cell(derived_from) if derived_from is not None else ""
+        next_serial = _max_serial(root_res, relpath, existing or None) + 1
+        entry_id = _canonical_id(identity_code, KIND_TO_PREFIX[kind], next_serial)
+        # Collision check at issuance (F1-derivation ruling): bounded scan
+        # (P4 pattern) over the live book + ALL archives — an already-present
+        # composite is a tampering/foreign-book signal: refuse fail-closed.
+        if _composite_present(root_res, relpath, existing or None, entry_id):
+            raise ValueError(
+                f"composite ID collision: {entry_id} already present in the book "
+                "(tampering/foreign-book alarm) — refusing issuance (fail-closed)"
+            )
+        row_str = (
+            f"| {entry_id} | {eff_date} | {category_cell} | {tgt_clean} "
+            f"| {sum_clean} | {out_clean} | {created_by} | {subject_cell} "
+            f"| {derived_cell} |"
+        )
+    elif use_id_column:
+        # B1 bare issuance — the contract is UNCHANGED (Reading C): bare
+        # serial, 6-cell row, self-healing serial space.
         next_serial = _max_serial(root_res, relpath, existing or None) + 1
         entry_id = f"{KIND_TO_PREFIX[kind]}-{next_serial:04d}"
         row_str = (
@@ -370,10 +645,22 @@ def record_entry(
         )
     else:
         migrate_recommended = True
+        if code_inputs:
+            raise ValueError(
+                "stamped authorship fields require an ID-column book — run "
+                "record_exp.py migrate-ids first (the legacy 5-cell append "
+                "cannot carry created_by/subject/derived_from)"
+            )
         row_str = f"| {eff_date} | {category_cell} | {tgt_clean} | {sum_clean} | {out_clean} |"
     _, findings = sanitize_or_refuse(row_str, profile="corp-attic")
 
-    if existing:
+    if stamped:
+        # R3: the header-upgrade reaches live + archives. Archive headers are
+        # upgraded BEFORE the live write, so a failure leaves no partial state;
+        # ID rows stay byte-verbatim through the rebuild (P5).
+        _upgrade_archives_to_c2(root_res, relpath)
+        new_text = _stamped_live_text(existing, kind, row_str)
+    elif existing:
         base = existing.rstrip("\n")
         new_text = f"{base}\n{row_str}\n" if base.strip() else f"{_CANONICAL_HEADERS[kind]}{row_str}\n"
     else:
@@ -387,14 +674,21 @@ def record_entry(
     if refresh_index and (root_res / ATTIC_DIR).is_dir():
         build_index(root_res, write=True)
 
-    return {
+    result: dict[str, object] = {
         "status": "OK",
         "file": relpath,
         "id": entry_id,
         "migrate_recommended": migrate_recommended,
         "row": row_str,
         "review_findings": _serialize_findings(findings),
+        # C2/H2 (Reading C): honest advisory visibility — never a silent guess.
+        "identity_unresolved": identity_code is None,
     }
+    if identity_code is not None:
+        result["created_by"] = created_by
+        result["subject"] = subject_cell or None
+        result["derived_from"] = derived_cell or None
+    return result
 
 
 def _iter_reference_files(root_res: Path, own_rel: str):
@@ -532,6 +826,7 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
                 "rows_assigned": 0,
                 "serial_range": None,
                 "duplicates": [],
+                "contradictions": [],
                 "refusal_findings": [],
                 "error": read_error,
             }
@@ -540,7 +835,11 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
 
         # Existing ID inventory: duplicate detection (post-merge equal serials
         # across instances — DETECTION ONLY, never auto-remap: the H2
-        # boundary) + the derived serial space.
+        # boundary) + the derived serial space. C2 F5(i): the detector keys on
+        # the FULL canonical ID — equal serials under different instance codes
+        # are normal honest exchange (no alarm); an equal FULL composite is
+        # impossible from honest issuance, so it fires as the tampering /
+        # foreign-book regression alarm.
         id_locations: dict[str, list[str]] = {}
         max_serial = 0
         for path, text in zip(traversal, texts):
@@ -548,14 +847,48 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
             for lineno, line in enumerate(text.split("\n"), 1):
                 m = _ID_LINE_RE.match(line)
                 if m:
-                    serial = int(m.group(2))
+                    serial = int(m.group(3))
                     max_serial = max(max_serial, serial)
-                    canonical = f"{m.group(1).upper()}-{serial:04d}"
+                    canonical = _canonical_id(m.group(1), m.group(2), serial)
                     id_locations.setdefault(canonical, []).append(f"{rel}:{lineno}")
         duplicates = [
-            {"id": canonical, "locations": locs}
+            {
+                "id": canonical,
+                "locations": locs,
+                "kind": "composite" if len(canonical.split("-")) == 3 else "bare",
+            }
             for canonical, locs in sorted(id_locations.items())
             if len(locs) > 1
+        ]
+        # C2 F5-iii: cross-ID contradictory claims on one subject — the
+        # detection pass REPORTS BOTH SOURCES and auto-resolves NOTHING
+        # («последняя правка ≠ истина»; reconciliation = an operator decision
+        # recorded in the task book). Subject = the trailing stamp column;
+        # claims = (Problem, Verified Solution) cell pairs.
+        claims: dict[str, dict[tuple[str, str], list[str]]] = {}
+        for text in texts:
+            for line in text.split("\n"):
+                m_row = _ID_LINE_RE.match(line)
+                if not m_row:
+                    continue
+                cells = _split_row_cells(line)
+                if len(cells) < 9 or not cells[7].strip():
+                    continue
+                cid = _canonical_id(m_row.group(1), m_row.group(2), int(m_row.group(3)))
+                claims.setdefault(cells[7].strip(), {}).setdefault(
+                    (cells[4].strip(), cells[5].strip()), []
+                ).append(cid)
+        contradictions = [
+            {
+                "subject": subject,
+                "sources": sorted({cid for cids in variants.values() for cid in cids}),
+                "resolution": (
+                    "none — detection only; reconciliation is an operator "
+                    "decision recorded in the task book"
+                ),
+            }
+            for subject, variants in sorted(claims.items())
+            if len(variants) > 1
         ]
 
         next_serial = max_serial
@@ -566,7 +899,7 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
         for canonical in id_locations:
             m = _ID_PAIR_RE.match(canonical)
             if m:
-                serial_map.setdefault(int(m.group(2)), canonical)
+                serial_map.setdefault(int(m.group(3)), canonical)
         header_upgraded = False
         changed_files: list[tuple[Path, str]] = []
         refusal_findings: list[dict[str, object]] = []
@@ -591,10 +924,12 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
             for row in data_rows:
                 m_row = _ID_LINE_RE.match(row)
                 if m_row:
-                    serial_existing = int(m_row.group(2))
+                    # C2: composites pass through BYTE-VERBATIM exactly like
+                    # bare ID rows — ID-keyed recognition, never re-serialized.
+                    serial_existing = int(m_row.group(3))
                     serial_map.setdefault(
                         serial_existing,
-                        f"{m_row.group(1).upper()}-{serial_existing:04d}",
+                        _canonical_id(m_row.group(1), m_row.group(2), serial_existing),
                     )
                     transformed.append(row)  # write-once: verbatim pass-through
                     continue
@@ -628,6 +963,7 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
                 "rows_assigned": 0,
                 "serial_range": None,
                 "duplicates": duplicates,
+                "contradictions": contradictions,
                 "refusal_findings": refusal_findings,
             }
             refused_privacy = True
@@ -657,6 +993,7 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
                 else None
             ),
             "duplicates": duplicates,
+            "contradictions": contradictions,
             "refusal_findings": [],
         }
 
@@ -805,6 +1142,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--outcome", required=True, help="Verified solution, lesson, or workaround")
     parser.add_argument("--pin", action="store_true", help="Pin entry to prevent compaction rotation")
     parser.add_argument("--date", default=None, help="Entry date YYYY-MM-DD (default: today UTC)")
+    parser.add_argument(
+        "--role", default=None,
+        help="C2 authorship role for the created_by stamp (code:role; default "
+             "\"agent\" when a local identity is configured) — code-path input",
+    )
+    parser.add_argument(
+        "--subject", default=None,
+        help="C2 subject anchor (contradiction-detection key) for the stamped "
+             "row — code-path input",
+    )
+    parser.add_argument(
+        "--derived-from", default=None,
+        help="C2 source-ID list (e.g. \"SOL-0001, OBS-0002\") for the stamped "
+             "row — code-path input",
+    )
     parser.add_argument("--no-index", action="store_true", help="Skip .attic/index.md refresh")
     parser.add_argument(
         "--confirm-write",
@@ -849,6 +1201,9 @@ def main(argv: list[str] | None = None) -> int:
             pin=bool(args.pin),
             date_str=args.date,
             refresh_index=not args.no_index,
+            role=args.role,
+            subject=args.subject,
+            derived_from=args.derived_from,
         )
     except PrivacyRefusal as exc:
         if args.json:
@@ -861,6 +1216,18 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             sys.stderr.write(f"{exc}\n")
+        return 1
+    except IdentityUnresolved as exc:
+        # C2/H2 Reading C (ratified): the CODE path refuses fail-closed —
+        # the message names the defect, NEVER the local identity literal.
+        if args.json:
+            print(json.dumps(
+                {"status": "IDENTITY_UNRESOLVED", "error": str(exc), "rc": 1},
+                indent=2,
+                ensure_ascii=False,
+            ))
+        else:
+            sys.stderr.write(f"[IDENTITY_UNRESOLVED] {exc}\n")
         return 1
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error("ERROR", str(exc), as_json=args.json, rc=2)

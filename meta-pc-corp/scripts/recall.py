@@ -91,7 +91,24 @@ _TOKEN_RE = re.compile(r"[^\W_]{2,}", re.UNICODE)
 _EXP_ID_RE = re.compile(r"\b(?:SOL|FAIL|OBS)-\d+\b", re.IGNORECASE)
 # Capturing form of the query-side token pattern (prefix + serial groups).
 _QUERY_ID_RE = re.compile(r"\b(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE)
-_ID_PAIR_RE = re.compile(r"^(SOL|FAIL|OBS)-(\d+)$", re.IGNORECASE)
+# C2/H2 (adjudicated F1): the ID-column identity forms extend to composites —
+# the instance code PREPENDS to the B1 bare serial (A4F0-SOL-0042). Groups:
+# (code?, TYPE, serial). The separation rule holds: identity comes from the
+# ID column ONLY; bare and composite forms share the (TYPE, serial) integer
+# equivalence of adjudicated P3(2).
+_ID_PAIR_RE = re.compile(
+    r"^(?:([0-9A-Fa-f]{4})-)?(SOL|FAIL|OBS)-(\d+)$", re.IGNORECASE
+)
+
+
+def _id_pair_parts(match: re.Match) -> tuple[str, str, int]:
+    """(canonical ID, TYPE, serial) from an _ID_PAIR_RE match — the canonical
+    form carries the instance code when the row has one (C2)."""
+    code = (match.group(1) or "").upper()
+    typ = match.group(2).upper()
+    serial = int(match.group(3))
+    canonical = f"{code}-{typ}-{serial:04d}" if code else f"{typ}-{serial:04d}"
+    return canonical, typ, serial
 _CATEGORY_RE = re.compile(r"^\[([^\]]+)\]")
 _H1_LOCAL_RE = re.compile(r"^\s*#\s+(.+?)\s*$")
 
@@ -360,14 +377,21 @@ def _experience_entry(
     # other cell are searchable text, never identity. Legacy 5-column rows
     # keep the derived-ID behavior (mention first, else positional), flagged
     # as legacy until `record_exp.py migrate-ids` backfills them.
+    subject = ""
     id_pair = _ID_PAIR_RE.match(cells[0].strip()) if len(cells) >= 6 else None
     if id_pair is not None:
-        entry_id = f"{id_pair.group(1).upper()}-{int(id_pair.group(2)):04d}"
+        entry_id, _typ, _serial = _id_pair_parts(id_pair)
         id_source = "column"
         category_cell = cells[2] if len(cells) > 2 else ""
         target = cells[3].strip() if len(cells) > 3 else ""
         summary = cells[4].strip() if len(cells) > 4 else ""
-        outcome = " ".join(c.strip() for c in cells[5:] if c.strip()) if len(cells) > 5 else ""
+        if len(cells) >= 9:
+            # C2 F2: the trailing authorship columns are METADATA — the
+            # outcome cell is cells[5] ONLY, never polluted by the stamps.
+            outcome = cells[5].strip()
+            subject = cells[7].strip()
+        else:
+            outcome = " ".join(c.strip() for c in cells[5:] if c.strip()) if len(cells) > 5 else ""
     else:
         explicit_id: str | None = None
         for cell in cells:
@@ -399,6 +423,9 @@ def _experience_entry(
         "match_body": match_body,
         "snippet_src": snippet_src,
         "id_source": id_source,
+        # C2 F5-iii key (internal — surfaced only as the subject_claims
+        # annotation when a subject carries contradictory claims).
+        "subject": subject,
         "prio": 0,
     }
 
@@ -500,8 +527,9 @@ def _scan_book_file(
             position += 1
             id_pair = _ID_PAIR_RE.match(cells[0].strip()) if cells else None
             if id_pair:
-                pair = (id_pair.group(1).upper(), int(id_pair.group(2)))
-                discovered[f"{pair[0]}-{pair[1]:04d}"] = rel
+                canonical, typ, serial = _id_pair_parts(id_pair)
+                pair = (typ, serial)
+                discovered[canonical] = rel  # C2: canonical keys carry the code
                 if pair in wanted_pairs:
                     entry = _experience_entry(cells, rel, prefix, kind, section, position)
                     if entry is not None:
@@ -595,11 +623,12 @@ def _score_candidate(tokens: list[str], cand: dict[str, Any], query_norm: str) -
     else:
         # Legacy integer equivalence (adjudicated P3(2)): SOL-5 / sol-05 boost
         # the canonical SOL-0005 entry exactly as the literal string does.
+        # C2: composites key on the same (TYPE, serial) integer equivalence.
         id_pair = _ID_PAIR_RE.match(cand["id"])
-        if id_pair and _query_id_pairs(query_norm) & {
-            (id_pair.group(1).upper(), int(id_pair.group(2)))
-        }:
-            score += ID_WEIGHT
+        if id_pair:
+            _canonical, typ, serial = _id_pair_parts(id_pair)
+            if _query_id_pairs(query_norm) & {(typ, serial)}:
+                score += ID_WEIGHT
     return score
 
 
@@ -639,7 +668,31 @@ def _public_entry(cand: dict[str, Any], score: int, snippet: str) -> dict[str, A
         # Adjudicated P4: identity provenance — "column" (ID-column book) or
         # "legacy-mention"/"legacy-position" (unmigrated book, flagged).
         entry["id_source"] = cand["id_source"]
+    if "subject_claims" in cand:
+        # C2 F5-iii: contradictory-claim annotation — BOTH sources listed,
+        # nothing auto-resolved («последняя правка ≠ истина»).
+        entry["subject_claims"] = cand["subject_claims"]
     return entry
+
+
+def _annotate_subject_claims(candidates: list[dict[str, Any]]) -> None:
+    """C2 F5-iii (detection only): cross-ID contradictory claims about one
+    subject — every entry of a contradicting group is annotated with the
+    sorted source-ID list; BOTH sources stay live, nothing is auto-resolved
+    (reconciliation = an operator decision recorded in the task book).
+    Claim signature = the entry match body (target+summary+outcome): distinct
+    bodies under one subject within one book = contradictory claims."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for cand in candidates:
+        subject = str(cand.get("subject", ""))
+        if subject:
+            groups.setdefault((str(cand["path"]), subject), []).append(cand)
+    for group in groups.values():
+        claims = {str(e.get("match_body", "")) for e in group}
+        if len(claims) > 1:
+            sources = sorted({str(e["id"]) for e in group})
+            for entry in group:
+                entry["subject_claims"] = sources
 
 
 def _rank_and_pack(
@@ -696,8 +749,14 @@ def recall_workspace(root: Path, query: str, *, budget: int = DEFAULT_BUDGET) ->
     for cand in experience:
         id_pair = _ID_PAIR_RE.match(str(cand["id"]))
         if id_pair:
-            live_pairs.add((id_pair.group(1).upper(), int(id_pair.group(2))))
+            _canonical, typ, serial = _id_pair_parts(id_pair)
+            live_pairs.add((typ, serial))
     candidates.extend(_collect_archived_id_candidates(root_res, query, live_pairs, skipped))
+
+    # C2 F5-iii detection pass (R7: no new CLI family — the annotation rides
+    # the existing recall report): contradictory claims on one subject are
+    # REPORTED with both sources, never auto-resolved.
+    _annotate_subject_claims(candidates)
 
     sections, dropped = _rank_and_pack(candidates, tokens, budget, query_norm)
     return {

@@ -928,5 +928,99 @@ class TestStableRecordIds(unittest.TestCase):
                 self.assertEqual([e["id"] for e in sols], ["SOL-0005"], f"query={query}")
 
 
+# ---------------------------------------------------------------------------
+# C2/H2 PHASE-2 (adjudicated packets h-6fab0e423f69 + h-dda7583e5e06): the
+# RECALL detection/report extensions (F1/F2/F5-iii). PIN HOME (disclosed):
+# composite-ID recognition, trailing-column isolation, and the
+# contradictory-claims annotation live HERE; the battery stays 12 modules.
+# Synthetic identity fixtures: "A4F0" = sha256("inst-alpha-01")[:4].upper(),
+# "1879" = sha256("fixture-install-beta")[:4].upper().
+# ---------------------------------------------------------------------------
+
+C2_CODE = "A4F0"
+C2_CODE_BETA = "1879"
+
+C2_SOLUTIONS_HEADER9 = (
+    "# Verified Solutions\n\n"
+    "Record repeatable, verified fixes via `.attic/scripts/record_exp.py --kind solution`.\n\n"
+    "| ID | Date | Category | Target | Problem | Verified Solution "
+    "| Created By | Subject | Derived From |\n"
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+)
+
+
+class TestC2RecallRecognition(unittest.TestCase):
+    """C2 recall surface: the ID-column separation rule extends to composite
+    instance IDs; the trailing authorship columns stay OUT of the outcome/
+    snippet surface; cross-ID contradictory claims on one subject are
+    ANNOTATED with both sources — detection only, never auto-resolved."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        (self.root / "experience").mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write_book(self, rows: str) -> None:
+        _write(self.root / "experience" / "solutions.md", C2_SOLUTIONS_HEADER9 + rows)
+
+    def test_c2_recall_recognizes_composite_id_from_the_id_column(self) -> None:
+        from scripts.recall import recall_workspace
+
+        self._write_book(
+            f"| {C2_CODE}-SOL-0007 | 2026-12-01 | [net] | ws-01 | Zebra timeout "
+            f"| Prefer IPv4 fallback | {C2_CODE}:agent | resolver-timeout | SOL-0001 |\n"
+        )
+        payload = recall_workspace(self.root, "Zebra", budget=10_000)
+        sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+        # F1: the composite ID is COLUMN identity — never a legacy-mention
+        # degradation of the stamped row.
+        self.assertEqual([e["id"] for e in sols], [f"{C2_CODE}-SOL-0007"])
+        self.assertEqual(sols[0]["id_source"], "column")
+
+    def test_c2_recall_trailing_metadata_stays_out_of_the_snippet(self) -> None:
+        from scripts.recall import recall_workspace
+
+        self._write_book(
+            f"| {C2_CODE}-SOL-0007 | 2026-12-01 | [net] | ws-01 | Zebra timeout "
+            f"| Prefer IPv4 fallback | {C2_CODE}:agent | resolver-timeout | SOL-0001 |\n"
+        )
+        payload = recall_workspace(self.root, "fallback", budget=10_000)
+        sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+        self.assertEqual([e["id"] for e in sols], [f"{C2_CODE}-SOL-0007"])
+        snippet = sols[0]["snippet"]
+        # F2: the outcome cell is cells[5] ONLY — the trailing authorship
+        # columns never pollute the searchable/snippet surface.
+        self.assertNotIn(f"{C2_CODE}:agent", snippet)
+        self.assertNotIn("resolver-timeout", snippet)
+        self.assertNotIn("SOL-0001", snippet)
+
+    def test_c2_recall_annotates_contradictory_subject_claims_both_sources(self) -> None:
+        from scripts.recall import recall_workspace
+
+        self._write_book(
+            f"| {C2_CODE}-SOL-0001 | 2026-12-01 | [net] | widget-alpha | Zebra timeout "
+            f"| Solution A | {C2_CODE}:agent | resolver-timeout |  |\n"
+            f"| {C2_CODE_BETA}-SOL-0002 | 2026-12-02 | [net] | widget-alpha | Zebra timeout "
+            f"| Solution B | {C2_CODE_BETA}:agent | resolver-timeout |  |\n"
+            f"| {C2_CODE}-SOL-0003 | 2026-12-03 | [net] | widget-beta | Mango issue "
+            f"| Solution C | {C2_CODE}:agent | other-subject |  |\n"
+        )
+        payload = recall_workspace(self.root, "Zebra", budget=10_000)
+        sols = {e["id"]: e for e in payload["sections"]["PREVIOUS SOLUTIONS"]}
+        expected = sorted([f"{C2_CODE}-SOL-0001", f"{C2_CODE_BETA}-SOL-0002"])
+        # F5-iii: BOTH sources reported — nothing auto-resolved, both entries live.
+        self.assertEqual(sorted(sols), expected)
+        for entry in sols.values():
+            self.assertEqual(entry["subject_claims"], expected)
+        # A unique subject carries NO annotation (no false positives).
+        payload2 = recall_workspace(self.root, "Mango", budget=10_000)
+        sols2 = {e["id"]: e for e in payload2["sections"]["PREVIOUS SOLUTIONS"]}
+        self.assertEqual(list(sols2), [f"{C2_CODE}-SOL-0003"])
+        self.assertNotIn("subject_claims", sols2[f"{C2_CODE}-SOL-0003"])
+
+
 if __name__ == "__main__":
     unittest.main()

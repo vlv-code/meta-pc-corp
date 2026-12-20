@@ -2959,5 +2959,331 @@ class TestHivePushExportInterplay(unittest.TestCase):
             self.assertEqual(json.loads(export.stdout)["status"], "BLOCK")
 
 
+# ---------------------------------------------------------------------------
+# C2/H2 PHASE-2 (adjudicated packets h-6fab0e423f69 + Reading C ratification
+# h-dda7583e5e06): the F6 extensions to the B2/U2 migrate family — (1)
+# prefix-assignment (idempotent prepend, stamp-declared codes, identity-
+# gated per the ratified rule), (2) provenance-backfill (book-level comment
+# + header-upgrade live+archives, R8 UTC-ISO stamps), (3) AGENTS.md
+# section-merge (union/append, NEVER replaces; declared-intents exercised),
+# (4) identity-page deployment (create-if-missing via the pref_ledger gate,
+# NEVER overwrites). PIN HOME (disclosed): migration-family extensions live
+# HERE; the battery stays 12 modules. Synthetic identity fixtures only.
+# ---------------------------------------------------------------------------
+
+C2_CODE = "A4F0"  # sha256("inst-alpha-01")[:4].upper() — pinned derivation vector
+C2_CODE_BETA = "1879"  # sha256("fixture-install-beta")[:4].upper()
+
+C2_HDR6 = (
+    "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+C2_HDR9 = (
+    "| ID | Date | Category | Target | Problem | Verified Solution "
+    "| Created By | Subject | Derived From |\n"
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+)
+C2_TITLE = "# Verified Solutions\n\n"
+
+
+class TestUpdateMigrationC2Surface(unittest.TestCase):
+    """C2 content-level migration extensions on the EXISTING B2/U2 machinery
+    (plan-hash binding, staleness refusal, manifest, per-book discipline) —
+    no new CLI family (R7)."""
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.src_repo = _build_temp_source_repo(self.base)
+        self.target = self.base / "attic"
+        init_workspace(self.target, harness="codex", source_repo=self.src_repo)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    # -- helpers --
+
+    def _plan(self, **kwargs) -> dict:
+        from scripts.update_attic import migrate_plan
+
+        return migrate_plan(self.target, self.src_repo, **kwargs)
+
+    def _apply(self, res: dict, name: str = "plan.json"):
+        from scripts.update_attic import migrate_apply
+
+        plan_path = self.base / name
+        plan_path.write_text(json.dumps(res), encoding="utf-8")
+        return migrate_apply(self.target, self.src_repo, plan_path)
+
+    def _actions(self, plan: dict, kind: str | None = None) -> list[dict]:
+        return [
+            a for a in plan.get("actions", [])
+            if kind is None or a.get("action") == kind
+        ]
+
+    def _snapshot(self) -> dict:
+        snap: dict[str, object] = {}
+        for p in sorted(self.target.rglob("*")):
+            rel = p.relative_to(self.target).as_posix()
+            snap[rel] = p.read_bytes() if p.is_file() else ("dir",)
+        return snap
+
+    def _write_identity(self) -> None:
+        (self.target / "personalization" / "identity.md").write_text(
+            "---\n"
+            "kind: personalization\n"
+            "last_verified: 2026-12-20\n"
+            "---\n"
+            "# Instance Identity — LOCAL ONLY (never leaves this workspace)\n"
+            "\n"
+            f"- installation_identity: inst-alpha-01\n"
+            f"- instance_code: {C2_CODE}\n"
+            "- status: active\n",
+            encoding="utf-8",
+        )
+
+    def _write_old_book(self) -> None:
+        """Pre-C2 shape: 6-column live book with bare rows + archive history."""
+        (self.target / "experience" / "solutions.md").write_text(
+            C2_TITLE + C2_HDR6
+            + "| SOL-0002 | 2026-12-05 | [c1] | t2 | s2 | o2 |\n"
+            + "| SOL-0003 | 2026-12-06 | [c2] | t3 | s3 | o3 |\n"
+            + "| SOL-0004 | 2026-12-07 | [c3] | t4 | s4 | o4 |\n",
+            encoding="utf-8",
+        )
+        arch_dir = self.target / "archive" / "experience"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        (arch_dir / "solutions_202611.md").write_text(
+            C2_TITLE + C2_HDR6
+            + "| SOL-0001 | 2026-11-01 | [old] | t1 | s1 | o1 |\n",
+            encoding="utf-8",
+        )
+
+    # -- extension 4: identity-page deployment (create-if-missing) --
+
+    def test_c2_identity_deploy_create_if_missing_never_overwrites(self) -> None:
+        plan = self._plan()
+        self.assertEqual(plan["status"], "PLANNED")
+        deploy = self._actions(plan, "identity-deploy")
+        self.assertEqual(len(deploy), 1)
+        self.assertEqual(deploy[0]["path"], "personalization/identity.md")
+        self.assertIn("installation_identity", deploy[0]["content"])
+        self.assertEqual(len(deploy[0]["source_sha256"]), 64)
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "MIGRATED")
+        page = self.target / "personalization" / "identity.md"
+        self.assertTrue(page.is_file())
+        text = page.read_text(encoding="utf-8")
+        # The scaffold rides the pref_ledger gate: frontmatter convention +
+        # the LOCAL ONLY warning + an operator-fillable identity field.
+        self.assertIn("kind: personalization", text)
+        self.assertIn("LOCAL ONLY", text)
+        self.assertIn("- installation_identity:", text)
+        # NEVER overwrites: operator-configured content survives; no further
+        # deploy action is ever planned for an existing page.
+        custom = text.replace(
+            "- installation_identity:", "- installation_identity: inst-alpha-01"
+        ).replace("- instance_code:", f"- instance_code: {C2_CODE}")
+        page.write_text(custom, encoding="utf-8")
+        plan2 = self._plan()
+        self.assertEqual(self._actions(plan2, "identity-deploy"), [])
+        self._apply(plan2, name="plan2.json")
+        self.assertEqual(page.read_text(encoding="utf-8"), custom)
+
+    # -- extension 1: prefix-assignment (idempotent prepend) --
+
+    def test_c2_prefix_assign_prepends_stamp_codes_idempotently(self) -> None:
+        self._write_identity()
+        row_local = ("| SOL-0042 | 2026-12-01 | [net] | ws-01 | P1 | S1 "
+                     f"| {C2_CODE}:agent | subj-1 |  |\n")
+        row_foreign = ("| SOL-0043 | 2026-12-02 | [net] | ws-02 | P2 | S2 "
+                       f"| {C2_CODE_BETA}:agent | subj-2 |  |\n")
+        row_unstamped = "| SOL-0044 | 2026-12-03 | [net] | ws-03 | P3 | S3 |  |  |  |\n"
+        row_malformed = "| SOL-0045 | 2026-12-04 | [net] | ws-04 | P4 | S4 | nocode:agent | s4 |  |\n"
+        (self.target / "experience" / "solutions.md").write_text(
+            C2_TITLE + C2_HDR9 + row_local + row_foreign + row_unstamped + row_malformed,
+            encoding="utf-8",
+        )
+        plan = self._plan()
+        pa = self._actions(plan, "prefix-assign")
+        self.assertEqual(len(pa), 1)
+        self.assertEqual(pa[0]["path"], "experience/solutions.md")
+        # The record's OWN stamp declares the code — foreign stamps are
+        # prepended with THEIR code (stamps travel; never re-coded locally).
+        self.assertEqual(
+            [r["to"] for r in pa[0]["rows"]],
+            [f"{C2_CODE}-SOL-0042", f"{C2_CODE_BETA}-SOL-0043"],
+        )
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "MIGRATED")
+        text = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn(f"| {C2_CODE}-SOL-0042 |", text)
+        self.assertIn(f"| {C2_CODE_BETA}-SOL-0043 |", text)
+        # No retroactive authorship: unstamped and malformed-stamp rows stay bare.
+        self.assertIn("| SOL-0044 |", text)
+        self.assertIn("| SOL-0045 |", text)
+        self.assertNotIn(f"| {C2_CODE}-SOL-0044 |", text)
+        # Idempotent: a re-run plans NO prefix-assignment (re-run = recovery).
+        plan2 = self._plan()
+        self.assertEqual(self._actions(plan2, "prefix-assign"), [])
+        self._apply(plan2, name="plan2.json")
+        text2 = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn(f"| {C2_CODE}-SOL-0042 |", text2)  # no churn on re-run
+        self.assertNotIn("| SOL-0042 |", text2)
+
+    def test_c2_prefix_assign_refused_without_identity_page(self) -> None:
+        # The ratified rule: prefix-assignment is a CODE-path operation — it
+        # refuses (skip + explicit reason, zero prefix mutations) without a
+        # configured, derivation-verified identity page.
+        row_local = ("| SOL-0042 | 2026-12-01 | [net] | ws-01 | P1 | S1 "
+                     f"| {C2_CODE}:agent | subj-1 |  |\n")
+        (self.target / "experience" / "solutions.md").write_text(
+            C2_TITLE + C2_HDR9 + row_local, encoding="utf-8"
+        )
+        plan = self._plan()
+        self.assertEqual(self._actions(plan, "prefix-assign"), [])
+        skips = [s for s in plan.get("skipped", []) if s.get("action") == "prefix-assign"]
+        self.assertEqual(len(skips), 1)
+        self.assertIn("IDENTITY_UNRESOLVED", json.dumps(skips[0]))
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "MIGRATED")  # the REST of the migration runs
+        text = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn(row_local, text)  # the stamped-bare row stays untouched
+        self.assertNotIn(f"| {C2_CODE}-SOL-0042 |", text)
+
+    # -- extension 2: provenance-backfill (F4 book-level comment) --
+
+    def test_c2_provenance_backfill_planned_applied_r8_and_idempotent(self) -> None:
+        self._write_identity()
+        self._write_old_book()
+        plan = self._plan()
+        prov = self._actions(plan, "provenance-backfill")
+        self.assertEqual(len(prov), 1)
+        act = prov[0]
+        self.assertEqual(act["path"], "experience/solutions.md")
+        self.assertIn("SOL-0001..SOL-0004", json.dumps(act))  # range spans archives
+        hu = act["header_upgrade"]
+        self.assertEqual(hu["from"], 6)
+        self.assertEqual(hu["to"], 9)
+        self.assertIn("experience/solutions.md", hu["files"])
+        self.assertIn("archive/experience/solutions_202611.md", hu["files"])
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "MIGRATED")
+        live = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
+        arch = (self.target / "archive" / "experience" / "solutions_202611.md").read_text(
+            encoding="utf-8"
+        )
+        # F4: once per book; travels in-file; «происхождение неизвестно».
+        self.assertEqual(live.count("attic-provenance:"), 1)
+        self.assertIn("SOL-0001..SOL-0004", live)
+        self.assertIn("unknown authorship", live)
+        # R8: the new timestamp field renders UTC ISO-8601.
+        self.assertRegex(live, r"recorded \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+        # R3: header-upgrade reaches live books AND archives.
+        self.assertIn("| Created By | Subject | Derived From |", live)
+        self.assertIn("| Created By | Subject | Derived From |", arch)
+        # P5: bare ID rows byte-verbatim through the backfill.
+        self.assertIn("| SOL-0002 | 2026-12-05 | [c1] | t2 | s2 | o2 |", live)
+        self.assertIn("| SOL-0001 | 2026-11-01 | [old] | t1 | s1 | o1 |", arch)
+        # Idempotent: re-run plans nothing (marker present).
+        plan2 = self._plan()
+        self.assertEqual(self._actions(plan2, "provenance-backfill"), [])
+        self.assertEqual(plan2["status"], "UP_TO_DATE")
+
+    # -- extension 3: AGENTS.md section-merge (content-level) --
+
+    def test_c2_agents_section_merge_appends_never_replaces(self) -> None:
+        agents_path = self.target / "AGENTS.md"
+        original = agents_path.read_text(encoding="utf-8")
+        user_line = "\nUSER-LOCAL-RULE: my custom policy stays byte-intact\n"
+        agents_path.write_text(original + user_line, encoding="utf-8")
+        # Declared-intents protection exercised in the SAME run: a component
+        # declared intentionally-absent is skipped (never recreated), while
+        # the AGENTS.md merge still appends without replacing local content.
+        (self.target / "tasks" / "user.md").unlink()
+        (self.target / "policies" / "migration-intent.json").write_text(
+            json.dumps({"components": {"tasks/user.md": "intentionally-absent"}}),
+            encoding="utf-8",
+        )
+        plan = self._plan()
+        merge = self._actions(plan, "agents-section-merge")
+        self.assertEqual(len(merge), 1)
+        self.assertEqual(merge[0]["path"], "AGENTS.md")
+        self.assertIn("<!-- attic-instance-identity:v1 -->", merge[0]["content"])
+        self.assertIn("personalization/identity.md", merge[0]["content"])
+        self.assertIn("tasks/user.md", {s["path"] for s in plan.get("skipped", [])})
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "MIGRATED")
+        # Declared skip honored: the component is NOT recreated.
+        self.assertFalse((self.target / "tasks" / "user.md").exists())
+        text = agents_path.read_text(encoding="utf-8")
+        # The merge NEVER replaces individual rules/policies/local content.
+        self.assertIn("USER-LOCAL-RULE: my custom policy stays byte-intact", text)
+        self.assertTrue(text.startswith(original.rstrip("\n")) or original.strip() in text)
+        self.assertEqual(text.count("<!-- attic-instance-identity:v1 -->"), 1)
+        self.assertIn("Instance Identity", text)
+        # Union idempotence: a re-run never duplicates the section.
+        plan2 = self._plan()
+        self.assertEqual(self._actions(plan2, "agents-section-merge"), [])
+        self._apply(plan2, name="plan2.json")
+        self.assertEqual(agents_path.read_text(encoding="utf-8"), text)
+
+    # -- plan-hash/staleness discipline over CONTENT actions --
+
+    def test_c2_content_drift_between_plan_and_apply_refuses_stale(self) -> None:
+        self._write_identity()
+        self._write_old_book()
+        plan = self._plan()
+        self.assertTrue(self._actions(plan, "provenance-backfill"))
+        # Content drift after the plan: a new bare row lands in the book.
+        sol = self.target / "experience" / "solutions.md"
+        sol.write_text(
+            sol.read_text(encoding="utf-8")
+            + "| SOL-0005 | 2026-12-08 | [c] | t | s | o |\n",
+            encoding="utf-8",
+        )
+        before = self._snapshot()
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "REFUSED_STALE_PLAN")
+        self.assertEqual(self._snapshot(), before)  # zero mutations
+
+    # -- full mixed content run (demo leg-5 surface) --
+
+    def test_c2_full_content_run_over_old_book_preview_and_apply(self) -> None:
+        self._write_old_book()  # no identity page → deployment is planned
+        before = self._snapshot()
+        plan = self._plan()
+        kinds = {a["action"] for a in plan["actions"]}
+        self.assertEqual(
+            kinds, {"identity-deploy", "provenance-backfill", "agents-section-merge"}
+        )
+        # Dry-run previews carry the content (leg-5 surface).
+        prov = self._actions(plan, "provenance-backfill")[0]
+        self.assertIn("SOL-0001..SOL-0004", json.dumps(prov))
+        self.assertIn("header_upgrade", prov)
+        deploy = self._actions(plan, "identity-deploy")[0]
+        self.assertIn("installation_identity", deploy["content"])
+        merge = self._actions(plan, "agents-section-merge")[0]
+        self.assertIn("<!-- attic-instance-identity:v1 -->", merge["content"])
+        # The dry-run leg mutates NOTHING (read-only surface).
+        self.assertEqual(self._snapshot(), before)
+        out = self._apply(plan)
+        self.assertEqual(out["status"], "MIGRATED")
+        self.assertTrue((self.target / "personalization" / "identity.md").is_file())
+        live = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn("attic-provenance:", live)
+        self.assertIn("| Created By | Subject | Derived From |", live)
+        self.assertEqual(
+            (self.target / "AGENTS.md").read_text(encoding="utf-8").count(
+                "<!-- attic-instance-identity:v1 -->"
+            ),
+            1,
+        )
+        # Re-run = recovery: nothing left to do.
+        self.assertEqual(self._plan()["status"], "UP_TO_DATE")
+
+
 if __name__ == "__main__":
     unittest.main()

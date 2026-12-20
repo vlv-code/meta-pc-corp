@@ -33,6 +33,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -56,6 +57,24 @@ try:
         STRUCTURAL_COMPONENTS,
         structural_drift_inventory,
     )
+    from scripts.pref_ledger import set_page as _pref_set_page
+    from scripts.record_exp import (
+        IDENTITY_PAGE_RELPATH,
+        IdentityUnresolved,
+        KIND_TO_FILE,
+        KIND_TO_PREFIX,
+        _ID_LINE_RE,
+        _book_files,
+        _canonical_id,
+        _normalize_lines,
+        _parse_experience_table,
+        _rebuild_text,
+        _scan_id_cells,
+        _split_row_cells,
+        _upgrade_c2_header_lines,
+        build_identity_scaffold,
+        resolve_identity,
+    )
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
@@ -74,6 +93,24 @@ except ImportError:
         MIGRATION_INTENT_RELPATH,
         STRUCTURAL_COMPONENTS,
         structural_drift_inventory,
+    )
+    from scripts.pref_ledger import set_page as _pref_set_page
+    from scripts.record_exp import (
+        IDENTITY_PAGE_RELPATH,
+        IdentityUnresolved,
+        KIND_TO_FILE,
+        KIND_TO_PREFIX,
+        _ID_LINE_RE,
+        _book_files,
+        _canonical_id,
+        _normalize_lines,
+        _parse_experience_table,
+        _rebuild_text,
+        _scan_id_cells,
+        _split_row_cells,
+        _upgrade_c2_header_lines,
+        build_identity_scaffold,
+        resolve_identity,
     )
 
 _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
@@ -859,6 +896,288 @@ def _migration_build_actions(
     return actions, skipped, template_missing
 
 
+# -- v1.3 WAVE C (C2/H2): content-level migration extensions ---------------
+# Adjudicated F6 extensions 1-4 (packets h-6fab0e423f69 + Reading C
+# ratification h-dda7583e5e06). The B2/U2 machinery is REUSED as-is
+# (plan-hash binding, order-independent staleness keys, manifest state
+# machine, snapshots, rollback) — NO new CLI family (R7). The four
+# extensions: (1) prefix-assignment — idempotent prepend of the
+# stamp-declared instance code to STAMPED bare-ID rows (bare records stay
+# bare: the ratified no-retroactive-authorship clause); (2) provenance-
+# backfill — the F4 book-level «unknown authorship» comment (once per book)
+# + the R3 header-upgrade live+archives with R8 UTC-ISO stamps; (3)
+# AGENTS.md section-merge — union/append of the marker section, NEVER
+# replacing individual rules/policies/active identity (declared-intents
+# protection is structural: append-only + marker idempotence); (4)
+# identity-page deployment — create-if-missing through the pref_ledger
+# gate, NEVER overwrites. Every content action binds source hashes for the
+# staleness identity; every apply re-derives INSIDE the lock (the gitignore
+# idiom) so a re-run is the recovery path.
+
+
+PROVENANCE_MARKER = "attic-provenance:"
+AGENTS_SECTION_MARKER = "<!-- attic-instance-identity:v1 -->"
+
+#: created_by stamp shape "<CODE>:<role>" — the CODE segment is what the
+#: prefix-assignment prepends (the record's OWN declared code; foreign
+#: stamps travel with THEIR code — never re-coded locally).
+_C2_STAMP_CODE_RE = re.compile(r"^([0-9A-F]{4}):")
+
+_C2_CONTENT_REWRITE_ACTIONS = frozenset(
+    {"prefix-assign", "provenance-backfill", "agents-section-merge"}
+)
+_C2_PREFIX_BY_REL = {
+    relpath: KIND_TO_PREFIX[kind] for kind, relpath in KIND_TO_FILE.items()
+}
+
+
+def _c2_prepend_to_row(line: str, code: str) -> str | None:
+    """Byte surgery on ONE row: prepend ``code-`` to the bare ID cell, every
+    other byte of the line untouched (P5). None when the row is not a bare-ID
+    row (already composite — the idempotent no-op)."""
+    m = _ID_LINE_RE.match(line)
+    if not m or m.group(1):
+        return None
+    cell = re.match(r"^(\|\s*)((?:SOL|FAIL|OBS)-\d+)(\s*\|.*)$", line, re.IGNORECASE)
+    if not cell:
+        return None
+    return f"{cell.group(1)}{code}-{cell.group(2)}{cell.group(3)}"
+
+
+def _c2_stamped_bare_rows(text: str) -> list[tuple[int, str, str, str]]:
+    """[(line_no, from, to, code)] — stamped rows whose ID cell is still the
+    BARE serial: the prefix-assignment repair set. Stamped = a 9-cell row
+    whose created_by carries a 4-hex code. Unstamped and malformed-stamp rows
+    are NOT in the set (they stay bare forever — no retroactive authorship)."""
+    rows: list[tuple[int, str, str, str]] = []
+    for lineno, line in enumerate(_normalize_lines(text).split("\n"), 1):
+        m = _ID_LINE_RE.match(line)
+        if not m or m.group(1):
+            continue  # no ID cell, or already a composite
+        cells = _split_row_cells(line)
+        if len(cells) < 9:
+            continue
+        stamp_match = _C2_STAMP_CODE_RE.match(cells[6].strip())
+        if not stamp_match:
+            continue  # unstamped or malformed stamp — left untouched
+        typ = m.group(2).upper()
+        serial = int(m.group(3))
+        code = stamp_match.group(1).upper()
+        rows.append(
+            (lineno, _canonical_id(None, typ, serial), _canonical_id(code, typ, serial), code)
+        )
+    return rows
+
+
+def _c2_unattributed_serials(texts: list[str]) -> list[int]:
+    """Serials of the records whose authorship is UNKNOWN: bare-ID rows that
+    are not stamped (a stamped bare row carries created_by — its authorship
+    is known; composites carry their code). The provenance range keys on
+    these — F4 marks «происхождение неизвестно», never attributed records."""
+    serials: list[int] = []
+    for text in texts:
+        for line in _normalize_lines(text).split("\n"):
+            m = _ID_LINE_RE.match(line)
+            if not m:
+                continue
+            canonical = _canonical_id(m.group(1), m.group(2), int(m.group(3)))
+            if len(canonical.split("-")) != 2:
+                continue  # composite — attributed by its code
+            cells = _split_row_cells(line)
+            if len(cells) >= 9 and cells[6].strip():
+                continue  # stamped bare row — authorship known
+            serials.append(int(m.group(3)))
+    return serials
+
+
+def _c2_read_book_texts(target_res: Path, relpath: str) -> list[tuple[Path, str]]:
+    """[(path, normalized text)] for a book's live file + ALL archives —
+    read-error tolerant (unreadable files are skipped, the P4 scan idiom)."""
+    live, archives = _book_files(target_res, relpath)
+    out: list[tuple[Path, str]] = []
+    for path in ([live] if live is not None else []) + archives:
+        try:
+            out.append((path, _normalize_lines(path.read_text(encoding="utf-8"))))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return out
+
+
+def _c2_identity_deploy_action(target_res: Path) -> dict[str, Any] | None:
+    """F6 extension 4: the identity page deploys create-if-missing (the
+    scaffold rides the pref_ledger gate at apply time). An EXISTING page is
+    never touched — a corrupt page is the operator's to fix, not the
+    migration's to overwrite."""
+    page = target_res / IDENTITY_PAGE_RELPATH
+    if page.is_file():
+        return None
+    content = build_identity_scaffold()
+    return {
+        "path": IDENTITY_PAGE_RELPATH,
+        "action": "identity-deploy",
+        "source_sha256": _sha256_bytes(content.encode("utf-8")),
+        "content": content,
+    }
+
+
+def _c2_prefix_assign_actions(
+    target_res: Path, identity_code: str | None, identity_note: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """F6 extension 1: prefix-assignment plans (per file). The ratified gate:
+    prefix-assignment is a CODE-path operation — without a configured,
+    derivation-verified identity page it REFUSES (skip + explicit reason,
+    zero prefix mutations). The stamped-bare rows stay untouched."""
+    found: list[tuple[str, list[tuple[int, str, str, str]]]] = []
+    for relpath in KIND_TO_FILE.values():
+        for path, text in _c2_read_book_texts(target_res, relpath):
+            rows = _c2_stamped_bare_rows(text)
+            if rows:
+                found.append((path.relative_to(target_res).as_posix(), rows))
+    if not found:
+        return [], []
+    if identity_code is None:
+        return [], [
+            {
+                "path": rel,
+                "action": "prefix-assign",
+                "note": (
+                    "IDENTITY_UNRESOLVED — prefix assignment refused "
+                    f"({identity_note}); the stamped-bare rows stay untouched"
+                ),
+            }
+            for rel, _rows in found
+        ]
+    actions: list[dict[str, Any]] = []
+    for rel, rows in found:
+        path = target_res / rel
+        actions.append({
+            "path": rel,
+            "action": "prefix-assign",
+            "source_sha256": _sha256_bytes(path.read_bytes()),
+            "rows": [
+                {"line": lineno, "from": frm, "to": to}
+                for lineno, frm, to, _code in rows
+            ],
+        })
+    return actions, []
+
+
+def _c2_provenance_actions(target_res: Path) -> list[dict[str, Any]]:
+    """F6 extension 2 (F4c): provenance-backfill plans — the book-level
+    «unknown authorship» comment (once per book, rides the LIVE file) + the
+    R3 header-upgrade (live+archives, 6→9 cells). The range keys on the
+    UNATTRIBUTED serials; the staleness hash binds every file the action can
+    rewrite."""
+    actions: list[dict[str, Any]] = []
+    for kind, relpath in KIND_TO_FILE.items():
+        live_path = target_res / relpath
+        if not live_path.is_file():
+            continue
+        try:
+            live_text = _normalize_lines(live_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if PROVENANCE_MARKER in live_text:
+            continue  # once per book — idempotent
+        pairs = _c2_read_book_texts(target_res, relpath)
+        if not pairs:
+            continue
+        unattributed = _c2_unattributed_serials([text for _p, text in pairs])
+        if not unattributed:
+            continue  # nothing unattributed to mark (no IDs yet, or all attributed)
+        prefix = KIND_TO_PREFIX[kind]
+        rng = f"{prefix}-{min(unattributed):04d}..{prefix}-{max(unattributed):04d}"
+        hu_files: list[str] = []
+        for path, text in pairs:
+            header_lines, _rows, _trail = _parse_experience_table(text)
+            _nh, would_upgrade = _upgrade_c2_header_lines(header_lines)
+            if would_upgrade:
+                hu_files.append(path.relative_to(target_res).as_posix())
+        digest_parts = [
+            f"{path.relative_to(target_res).as_posix()}="
+            f"{_sha256_bytes(text.encode('utf-8'))}"
+            for path, text in pairs
+        ]
+        actions.append({
+            "path": relpath,
+            "action": "provenance-backfill",
+            "source_sha256": _sha256_bytes("\n".join(digest_parts).encode("utf-8")),
+            "range": rng,
+            "header_upgrade": {"files": sorted(hu_files), "from": 6, "to": 9},
+            "recorded_at": utc_now_iso(),
+        })
+    return actions
+
+
+def _agents_section_content() -> str:
+    """The F6 extension 3 marker section — union/append ONLY: the merge never
+    replaces individual rules, policies, or the active identity. Content is
+    mechanism documentation — NO identity literal, NO local code (the page
+    stays local; the section only points at it)."""
+    return (
+        AGENTS_SECTION_MARKER + "\n"
+        "## Instance Identity (C2)\n"
+        "\n"
+        "Experience records in this workspace may carry compact instance codes\n"
+        "(F1: `<CODE>-<TYPE>-<SERIAL>` — the code prepends the B1 serial without\n"
+        "renumbering). The code-to-identity mapping is LOCAL ONLY:\n"
+        "`personalization/identity.md` (gitignored — the page never leaves this\n"
+        "workspace; registry != identity != permissions). Authorship stamps\n"
+        "(`created_by` = code:role) travel with the record data; bare records\n"
+        "keep their B1 serials untouched (no retroactive authorship).\n"
+        + "<!-- /attic-instance-identity:v1 -->\n"
+    )
+
+
+def _c2_agents_merge_action(target_res: Path) -> dict[str, Any] | None:
+    """F6 extension 3: the AGENTS.md section-merge action — planned ONLY when
+    AGENTS.md exists and lacks the marker section. Absent AGENTS.md: no
+    action (creating it is init's job, never the migration's)."""
+    agents = target_res / "AGENTS.md"
+    if not agents.is_file():
+        return None
+    try:
+        text = agents.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if AGENTS_SECTION_MARKER in text:
+        return None  # union idempotence — the section exists exactly once
+    return {
+        "path": "AGENTS.md",
+        "action": "agents-section-merge",
+        "source_sha256": _sha256_bytes(agents.read_bytes()),
+        "content": _agents_section_content(),
+    }
+
+
+def _migration_build_content_actions(
+    target_res: Path,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(actions, skipped) for the C2 content-level extensions — deterministic
+    order: identity-deploy, prefix-assign (per file), provenance-backfill
+    (per book), agents-section-merge."""
+    actions: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    deploy = _c2_identity_deploy_action(target_res)
+    if deploy is not None:
+        actions.append(deploy)
+    try:
+        identity_code, identity_reason = resolve_identity(target_res)
+        identity_note = identity_reason or "identity verified"
+    except IdentityUnresolved as exc:
+        identity_code, identity_note = None, f"corrupt identity page: {exc}"
+    prefix_actions, prefix_skipped = _c2_prefix_assign_actions(
+        target_res, identity_code, identity_note
+    )
+    actions.extend(prefix_actions)
+    skipped.extend(prefix_skipped)
+    actions.extend(_c2_provenance_actions(target_res))
+    merge = _c2_agents_merge_action(target_res)
+    if merge is not None:
+        actions.append(merge)
+    return actions, skipped
+
+
 def migrate_plan(
     target: Path,
     source_repo: Path,
@@ -925,6 +1244,12 @@ def migrate_plan(
     actions, skipped, template_missing = _migration_build_actions(
         pkg, missing, declared, gi_missing
     )
+    # C2/H2 F6: the content-level extensions ride the SAME plan machinery
+    # (plan-hash binding, staleness keys, manifest, rollback) — structural
+    # actions first, then the deterministic content order.
+    content_actions, content_skipped = _migration_build_content_actions(target_res)
+    actions = actions + content_actions
+    skipped = skipped + content_skipped
     plan: dict[str, Any] = {
         "status": "PLANNED" if actions else "UP_TO_DATE",
         "schema_version": 1,
@@ -1003,6 +1328,11 @@ def migrate_apply(
         fresh_actions, fresh_skipped, _ = _migration_build_actions(
             pkg, missing, declared, gi_missing
         )
+        # C2/H2 F6: the staleness identity covers the content extensions too
+        # (content drift between plan and apply -> REFUSED_STALE_PLAN).
+        content_actions, content_skipped = _migration_build_content_actions(target_res)
+        fresh_actions = fresh_actions + content_actions
+        fresh_skipped = fresh_skipped + content_skipped
     except SourceIdentityError as exc:
         return {"status": "REFUSED_SOURCE", "reason": str(exc)}
     except SourceCompositionError as exc:
@@ -1055,6 +1385,17 @@ def _rollback_migration(
                     dest.unlink()
             elif entry.get("action") == "create":
                 if dest.exists():
+                    dest.unlink()
+            elif entry.get("action") in _C2_CONTENT_REWRITE_ACTIONS:
+                # C2 content rewrites: restore EVERY snapshotted file (the
+                # entries are persisted before the writes — crash legibility).
+                for snap in entry.get("snapshots", []):
+                    snap_rel = str(snap.get("path", ""))
+                    snap_file = stamp_dir / str(snap.get("file", ""))
+                    if snap_rel and snap_file.is_file():
+                        _atomic_write_bytes(target_res / snap_rel, snap_file.read_bytes())
+            elif entry.get("action") == "identity-deploy":
+                if not entry.get("existed") and dest.exists():
                     dest.unlink()
         except OSError:
             continue  # the honest error is reported regardless of rollback depth
@@ -1184,6 +1525,158 @@ def _migrate_apply_locked(
                     "appended_lines": lines_to_add,
                 })
                 _persist_manifest()
+            elif kind == "identity-deploy":
+                # C2 F6 extension 4: create-if-missing through the pref_ledger
+                # GATE (privacy door + budget + atomic write). An existing page
+                # is NEVER overwritten. The workspace lock is reentrant within
+                # the process — the gate rides the SAME lock.
+                rel = str(action["path"])
+                dest = target_res / rel
+                if dest.is_file():
+                    continue  # materialized since the plan — idempotent skip
+                content = str(action.get("content", ""))
+                if _sha256_bytes(content.encode("utf-8")) != str(action.get("source_sha256")):
+                    raise ValueError(f"identity scaffold changed since the plan: {rel}")
+                gate = _pref_set_page(target_res, page=Path(rel).stem, content=content)
+                if gate.get("status") != "OK":
+                    raise ValueError(
+                        "identity page deployment refused by the pref_ledger gate: "
+                        f"{gate.get('status')}"
+                    )
+                entries.append({"path": rel, "action": "identity-deploy", "existed": False})
+                _persist_manifest()
+            elif kind == "prefix-assign":
+                # C2 F6 extension 1: re-derive INSIDE the lock (the gitignore
+                # idiom); byte surgery on the ID cell only — the rest of every
+                # row stays verbatim (P5). Bare records are never touched.
+                rel = str(action["path"])
+                fpath = target_res / rel
+                if not fpath.is_file():
+                    continue  # gone since the plan — honest skip
+                try:
+                    text = _normalize_lines(fpath.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    continue
+                rows = _c2_stamped_bare_rows(text)
+                new_lines = text.split("\n")
+                changed = False
+                for lineno, _frm, _to, code in rows:
+                    idx = lineno - 1
+                    if not (0 <= idx < len(new_lines)):
+                        continue
+                    spliced = _c2_prepend_to_row(new_lines[idx], code)
+                    if spliced is not None and spliced != new_lines[idx]:
+                        new_lines[idx] = spliced
+                        changed = True
+                if not changed:
+                    continue  # already prefixed — idempotent no-op
+                original = fpath.read_bytes()
+                snap_name = f"prefix-assign-{len(entries)}.orig"
+                _atomic_write_bytes(stamp_dir / snap_name, original)
+                entries.append({
+                    "path": rel,
+                    "action": "prefix-assign",
+                    "existed": True,
+                    "snapshots": [{"path": rel, "file": snap_name}],
+                    "prefixed": [to for _ln, _frm, to, _c in rows],
+                })
+                _persist_manifest()
+                atomic_write_text(fpath, "\n".join(new_lines))
+            elif kind == "provenance-backfill":
+                # C2 F6 extension 2 (F4c): re-derive INSIDE the lock — marker
+                # check + the unattributed range from the CURRENT state (rows
+                # prefixed earlier in this same run are composites now). The
+                # entry is persisted BEFORE the writes (crash legibility: the
+                # IN_PROGRESS manifest lists every entry whose snapshots exist).
+                rel = str(action["path"])
+                live_path = target_res / rel
+                if not live_path.is_file():
+                    continue
+                try:
+                    live_text = _normalize_lines(live_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    continue
+                if PROVENANCE_MARKER in live_text:
+                    continue  # marked since the plan — idempotent skip
+                prefix = _C2_PREFIX_BY_REL.get(rel)
+                if prefix is None:
+                    raise ValueError(f"provenance-backfill on an unknown book: {rel}")
+                pairs = _c2_read_book_texts(target_res, rel)
+                unattributed = _c2_unattributed_serials([text for _p, text in pairs])
+                if not unattributed:
+                    continue  # nothing unattributed anymore — honest no-op
+                rng = f"{prefix}-{min(unattributed):04d}..{prefix}-{max(unattributed):04d}"
+                recorded = str(action.get("recorded_at") or utc_now_iso())
+                comment = (
+                    f"<!-- {PROVENANCE_MARKER} pre-C2 records {rng} in this book "
+                    f"have unknown authorship (provenance unknown); "
+                    f"recorded {recorded} -->"
+                )
+                lines = live_text.split("\n")
+                insert_at = 0
+                for idx, ln in enumerate(lines):
+                    if ln.startswith("# "):
+                        insert_at = idx + 1
+                        break
+                lines.insert(insert_at, comment)
+                header_lines, data_rows, trailing = _parse_experience_table("\n".join(lines))
+                new_header, _upg = _upgrade_c2_header_lines(header_lines)
+                writes: list[tuple[Path, str]] = [
+                    (live_path, _rebuild_text(new_header, data_rows, trailing))
+                ]
+                snapshots: list[dict[str, str]] = []
+                live_snap = f"provenance-{len(entries)}-live.orig"
+                _atomic_write_bytes(stamp_dir / live_snap, live_path.read_bytes())
+                snapshots.append({"path": rel, "file": live_snap})
+                for path, text in pairs:
+                    if path == live_path:
+                        continue
+                    arch_header, arch_rows, arch_trail = _parse_experience_table(text)
+                    arch_new_header, would_upgrade = _upgrade_c2_header_lines(arch_header)
+                    if not would_upgrade:
+                        continue
+                    arch_snap = f"provenance-{len(entries)}-{path.stem}.orig"
+                    _atomic_write_bytes(stamp_dir / arch_snap, path.read_bytes())
+                    snapshots.append({
+                        "path": path.relative_to(target_res).as_posix(),
+                        "file": arch_snap,
+                    })
+                    writes.append((path, _rebuild_text(arch_new_header, arch_rows, arch_trail)))
+                entries.append({
+                    "path": rel,
+                    "action": "provenance-backfill",
+                    "existed": True,
+                    "snapshots": snapshots,
+                    "range": rng,
+                    "recorded_at": recorded,
+                })
+                _persist_manifest()
+                for path, new_text in writes:
+                    atomic_write_text(path, new_text)
+            elif kind == "agents-section-merge":
+                # C2 F6 extension 3: union/append of the marker section — the
+                # merge NEVER replaces individual rules/policies/local content
+                # (append-only + marker idempotence = the declared-intents
+                # protection, exercised structurally).
+                rel = str(action["path"])
+                agents = target_res / rel
+                if not agents.is_file():
+                    continue  # gone since the plan — honest skip
+                text = agents.read_text(encoding="utf-8")
+                if AGENTS_SECTION_MARKER in text:
+                    continue  # union idempotence — never duplicate the section
+                content = str(action.get("content", ""))
+                snap_name = f"agents-section-merge-{len(entries)}.orig"
+                _atomic_write_bytes(stamp_dir / snap_name, agents.read_bytes())
+                base = text if text.endswith("\n") else text + "\n"
+                entries.append({
+                    "path": rel,
+                    "action": "agents-section-merge",
+                    "existed": True,
+                    "snapshots": [{"path": rel, "file": snap_name}],
+                })
+                _persist_manifest()
+                atomic_write_text(agents, base + "\n" + content)
             else:
                 raise ValueError(f"unknown migration action: {kind!r}")
         manifest["state"] = "APPLIED"
@@ -1305,6 +1798,34 @@ def _migrate_restore_locked(
             if dest.exists():
                 dest.unlink()
             removed.append(norm)
+        elif kind == "identity-deploy":
+            # C2 F6 extension 4 inverse: the deployed scaffold is removed
+            # (it never existed before the migration).
+            if not entry.get("existed") and dest.exists():
+                dest.unlink()
+                removed.append(norm)
+        elif kind in _C2_CONTENT_REWRITE_ACTIONS:
+            # C2 content rewrites: restore every snapshotted file (each path
+            # confinement-validated like the entry itself).
+            for snap in entry.get("snapshots", []):
+                snap_rel = str(snap.get("path", ""))
+                snap_name = str(snap.get("file", ""))
+                try:
+                    snap_norm = normalize_relpath(snap_rel, target_res)
+                except ValueError as exc:
+                    return {
+                        "status": "REFUSED_PATH",
+                        "reason": f"path traversal in manifest: {exc}",
+                    }
+                snap_file = (stamp_dir / snap_name).resolve()
+                try:
+                    snap_file.relative_to(stamp_dir.resolve())
+                except ValueError:
+                    return {"status": "REFUSED_PATH", "reason": "snapshot traversal rejected"}
+                if not snap_file.is_file():
+                    return {"status": "ERROR", "reason": f"snapshot file missing: {snap_name}"}
+                _atomic_write_bytes(target_res / snap_norm, snap_file.read_bytes())
+                restored.append(snap_norm)
         else:
             return {"status": "ERROR", "reason": f"unknown manifest entry action: {kind!r}"}
 

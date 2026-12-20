@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -785,7 +786,13 @@ class TestStableIdsAndMigration(unittest.TestCase):
         )
         self.assertEqual(res4.get("id"), "OBS-0001")
 
-    def test_new_book_uses_six_column_canonical_header(self) -> None:
+    def test_new_book_uses_nine_column_canonical_header(self) -> None:
+        # C2/H2 J-1 supersession (adjudicated h-dda7583e5e06, «Pin supersession
+        # — APPROVED»): the pre-C2 six-column arity pin is minimally updated to
+        # the C2 arity — the operator-adjudicated F2 field set IS the explicit
+        # requirement change. The B1 bare-row shape stays byte-stable under the
+        # nine-column canonical header (identity-free fixture → bare issuance +
+        # the explicit identity_unresolved advisory, Reading C).
         from scripts.record_exp import record_entry
 
         bare = Path(self._tmp.name) / "bare"
@@ -797,8 +804,14 @@ class TestStableIdsAndMigration(unittest.TestCase):
         )
         self.assertEqual(res["status"], "OK")
         self.assertEqual(res.get("id"), "SOL-0001")
+        self.assertIs(res.get("identity_unresolved"), True)
         text = (bare / "experience" / "solutions.md").read_text(encoding="utf-8")
-        self.assertIn("| ID | Date | Category | Target | Problem | Verified Solution |", text)
+        self.assertIn(
+            "| ID | Date | Category | Target | Problem | Verified Solution "
+            "| Created By | Subject | Derived From |",
+            text,
+        )
+        # B1 contract: the bare 6-cell row is byte-stable under the C2 header.
         self.assertIn(
             "| SOL-0001 | 2026-12-18 | [dns] | resolver | Timeout on IPv6 | Prefer IPv4 |",
             text,
@@ -1183,6 +1196,650 @@ class TestStableIdsAndMigration(unittest.TestCase):
         self.assertEqual(entries2.get("SOL-0001"), "archive/experience/solutions_202612.md")
         self.assertEqual(entries2.get("SOL-0002"), "archive/experience/solutions_202612.md")
         self.assertEqual(entries2.get("SOL-0003"), "experience/solutions.md")
+
+
+# ---------------------------------------------------------------------------
+# C2/H2 PHASE-2 (adjudicated packets h-6fab0e423f69 + Reading C ratification
+# h-dda7583e5e06): instance codes + authorship metadata on the RECORD surface.
+# PIN HOME (disclosed): experience-book issuance, identity gating, travel,
+# detection, and the record-side invariance pins live HERE; the migration-
+# family extensions pin in test_curate_tune_export_update.py and the recall
+# extensions in test_recall.py — the battery stays 12 modules.
+# ---------------------------------------------------------------------------
+
+# Synthetic identity fixtures (privacy discipline: opaque synthetic literals).
+# C2_CODE is the pinned derivation vector: sha256("inst-alpha-01")[:4].upper().
+C2_LITERAL = "inst-alpha-01"
+C2_CODE = "A4F0"
+C2_LITERAL_BETA = "fixture-install-beta"
+C2_CODE_BETA = "1879"  # sha256("fixture-install-beta")[:4].upper()
+
+C2_HEADER6 = (
+    "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+)
+C2_HEADER9 = (
+    "| ID | Date | Category | Target | Problem | Verified Solution "
+    "| Created By | Subject | Derived From |\n"
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
+)
+C2_TITLE = "# Verified Solutions\n\n"
+
+
+def _write_identity_page(
+    root: Path,
+    literal: str = C2_LITERAL,
+    code: str | None = C2_CODE,
+    status: str | None = "active",
+    omit_code: bool = False,
+) -> None:
+    """Local-identity fixture page (personalization/ is gitignored — the page
+    NEVER leaves the instance; F3 exclusion chain)."""
+    lines = [
+        "---",
+        "kind: personalization",
+        "last_verified: 2026-12-20",
+        "---",
+        "# Instance Identity — LOCAL ONLY (never leaves this workspace)",
+        "",
+        f"- installation_identity: {literal}",
+    ]
+    if not omit_code:
+        lines.append(f"- instance_code: {code}")
+    if status is not None:
+        lines.append(f"- status: {status}")
+    _write_text(root / "personalization" / "identity.md", "\n".join(lines) + "\n")
+
+
+class TestC2InstanceCodesAndAuthorship(unittest.TestCase):
+    """F1 compact instance codes prepend the B1 serial space without
+    renumbering; F2 authorship trailing columns (created_by=code:role,
+    subject, derived_from); Reading C — bare B1 issuance preserved, the CODE
+    path fail-closed under IDENTITY_UNRESOLVED; F3 stamps travel with the
+    data; F5 detection-only conflict reporting; R8/R9 boundaries."""
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _solutions_text(self) -> str:
+        return (self.root / "experience" / "solutions.md").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _row_cells(line: str) -> list[str]:
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            stripped = stripped[1:]
+        if stripped.endswith("|"):
+            stripped = stripped[:-1]
+        return [c.strip() for c in stripped.split("|")]
+
+    # ---- family (a): F1/F2 issuance stamping ----
+
+    def test_c2_stamped_issuance_writes_composite_id_and_nine_cell_row(self) -> None:
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        res = record_entry(
+            self.root, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        # F1: the instance code PREPENDS to the B1 bare serial — no renumbering.
+        self.assertEqual(res["id"], f"{C2_CODE}-SOL-0001")
+        self.assertIs(res["identity_unresolved"], False)
+        # F2/R2: created_by = code+role (default role "agent" — task_ledger precedent).
+        self.assertEqual(res["created_by"], f"{C2_CODE}:agent")
+        text = self._solutions_text()
+        row = next(ln for ln in text.splitlines() if f"{C2_CODE}-SOL-0001" in ln)
+        cells = self._row_cells(row)
+        self.assertEqual(len(cells), 9)
+        # F2/R8: created_at = the EXISTING Date cell (date-only, no new column).
+        self.assertEqual(cells[1], "2026-12-18")
+        self.assertEqual(cells[6], f"{C2_CODE}:agent")
+        self.assertEqual(cells[7], "")  # subject optional
+        self.assertEqual(cells[8], "")  # derived_from optional
+        # family (a): header-upgrade on stamped issuance.
+        self.assertIn("| Created By | Subject | Derived From |", text)
+
+    def test_c2_stamped_issuance_with_role_subject_and_derived_from(self) -> None:
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        res = record_entry(
+            self.root, kind="solution", category="net", target="ws-01",
+            summary="Problem A", outcome="Solution A",
+            role="agent-dev-lead", subject="resolver-timeout",
+            derived_from="SOL-0001, OBS-0002",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        self.assertEqual(res["created_by"], f"{C2_CODE}:agent-dev-lead")
+        self.assertEqual(res["subject"], "resolver-timeout")
+        self.assertEqual(res["derived_from"], "SOL-0001, OBS-0002")
+        cells = self._row_cells(next(
+            ln for ln in self._solutions_text().splitlines() if res["id"] in ln
+        ))
+        self.assertEqual(cells[6], f"{C2_CODE}:agent-dev-lead")
+        self.assertEqual(cells[7], "resolver-timeout")
+        self.assertEqual(cells[8], "SOL-0001, OBS-0002")
+
+    def test_c2_header_upgrade_reaches_archives_and_bare_rows_stay_byte_stable(self) -> None:
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        bare_row = "| SOL-0042 | 2026-12-01 | [net] | ws-09 | Problem B | Solution B |\n"
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER6 + bare_row,
+        )
+        _write_text(
+            self.root / "archive" / "experience" / "solutions_202611.md",
+            C2_TITLE + C2_HEADER6
+            + "| SOL-0041 | 2026-11-15 | [net] | ws-09 | Old | Old fix |\n",
+        )
+        res = record_entry(
+            self.root, kind="solution", category="net", target="ws-01",
+            summary="Problem A", outcome="Solution A",
+            date_str="2026-12-20", refresh_index=False,
+        )
+        # F1: the serial space is SHARED — the stamped row continues past the
+        # bare max WITHOUT renumbering (SOL-0042 stays SOL-0042, byte-verbatim).
+        self.assertEqual(res["id"], f"{C2_CODE}-SOL-0043")
+        live = self._solutions_text()
+        arch = (self.root / "archive" / "experience" / "solutions_202611.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(bare_row, live)  # P5 byte-verbatim ID row
+        self.assertIn(
+            "| SOL-0041 | 2026-11-15 | [net] | ws-09 | Old | Old fix |\n", arch
+        )
+        # R3: header-upgrade reaches live books AND archives.
+        self.assertIn("| Created By | Subject | Derived From |", live)
+        self.assertIn("| Created By | Subject | Derived From |", arch)
+
+    def test_c2_no_authorship_fields_beyond_the_adjudicated_set(self) -> None:
+        # family (a) NEGATIVE pins — the D2 boundary: updated_by/updated_at
+        # REJECT (write-once P5); last_verified/ttl_days ADAPT-LATER (R4).
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        res = record_entry(
+            self.root, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        text = self._solutions_text()
+        for banned in ("updated_by", "updated_at", "last_verified", "ttl"):
+            self.assertNotIn(banned, res)
+            self.assertNotIn(banned, text)
+        header = next(
+            ln for ln in text.splitlines() if ln.startswith("| ID |")
+        )
+        self.assertEqual(len(self._row_cells(header)), 9)
+
+    # ---- family (b): F1 prefix + fail-closed identity (Reading C) ----
+
+    def test_c2_bare_issuance_without_identity_keeps_the_b1_contract(self) -> None:
+        from scripts.record_exp import record_entry
+
+        # No identity page — the B1 issuance contract holds EXACTLY
+        # (ratified Reading C: row issuance never refuses for lack of identity).
+        res = record_entry(
+            self.root, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        self.assertEqual(res["id"], "SOL-0001")
+        # Honest visibility — never a silent guess.
+        self.assertIs(res["identity_unresolved"], True)
+        self.assertIsNone(res.get("created_by"))
+        row = "| SOL-0001 | 2026-12-18 | [dns] | resolver | Timeout on IPv6 | Prefer IPv4 |"
+        self.assertIn(row, self._solutions_text())
+
+    def test_c2_code_path_inputs_refuse_without_identity_zero_writes(self) -> None:
+        from scripts.record_exp import IdentityUnresolved, record_entry
+
+        before = self._solutions_text()
+        with self.assertRaises(IdentityUnresolved):
+            record_entry(
+                self.root, kind="solution", category="dns", target="resolver",
+                summary="Timeout on IPv6", outcome="Prefer IPv4",
+                subject="resolver-timeout", date_str="2026-12-18", refresh_index=False,
+            )
+        self.assertEqual(self._solutions_text(), before)  # fail-closed: zero mutations
+
+    def test_c2_corrupt_identity_page_fails_closed_never_guesses(self) -> None:
+        from scripts.record_exp import IdentityUnresolved, record_entry
+
+        # family (f): a tampered page (code != derivation) is CORRUPT — every
+        # record call refuses; no guessing, no bare fallback over a corrupt page.
+        _write_identity_page(self.root, code="FFFF")  # != sha256(C2_LITERAL)[:4]
+        before = self._solutions_text()
+        with self.assertRaises(IdentityUnresolved) as ctx:
+            record_entry(
+                self.root, kind="solution", category="dns", target="resolver",
+                summary="Timeout on IPv6", outcome="Prefer IPv4",
+                date_str="2026-12-18", refresh_index=False,
+            )
+        self.assertEqual(self._solutions_text(), before)
+        # family (f): refusals name the defect — NEVER the local identity literal.
+        self.assertNotIn(C2_LITERAL, str(ctx.exception))
+
+    def test_c2_derived_code_used_when_page_omits_instance_code(self) -> None:
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root, omit_code=True)
+        res = record_entry(
+            self.root, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["id"], f"{C2_CODE}-SOL-0001")  # derived deterministically
+
+    def test_c2_decommissioned_identity_marks_r9_gates_the_code_path(self) -> None:
+        from scripts.record_exp import IdentityUnresolved, record_entry
+
+        _write_identity_page(self.root, status="decommissioned")
+        # R9: decommission = status marking — it never revokes the record path.
+        # Bare B1 issuance continues; the CODE path refuses (fail-closed).
+        res = record_entry(
+            self.root, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        self.assertIs(res["identity_unresolved"], True)
+        self.assertEqual(res["id"], "SOL-0001")
+        with self.assertRaises(IdentityUnresolved):
+            record_entry(
+                self.root, kind="solution", category="dns", target="resolver",
+                summary="Timeout again", outcome="Prefer IPv4",
+                role="agent-dev-lead", date_str="2026-12-18", refresh_index=False,
+            )
+
+    def test_c2_derivation_is_deterministic_bounded_and_literal_free(self) -> None:
+        from scripts.record_exp import derive_instance_code
+
+        # F1-derivation (result-packet §4 disclosure surface): truncated sha256
+        # hex, A7F3-class 4-char token; stable across runs; NO identity literal
+        # embedded in the code.
+        self.assertEqual(derive_instance_code(C2_LITERAL), "A4F0")  # pinned vector
+        self.assertRegex(derive_instance_code(C2_LITERAL), r"^[0-9A-F]{4}$")
+        self.assertEqual(
+            derive_instance_code(C2_LITERAL), derive_instance_code(C2_LITERAL)
+        )
+        self.assertNotIn(C2_LITERAL, derive_instance_code(C2_LITERAL))
+        self.assertNotEqual(
+            derive_instance_code(C2_LITERAL), derive_instance_code(C2_LITERAL_BETA)
+        )
+
+    def test_c2_stamped_issuance_refuses_on_composite_collision(self) -> None:
+        from scripts.record_exp import record_entry
+
+        # F1-derivation collision handling: the bounded issuance-time scan (P4
+        # pattern) refuses when the composite to be issued ALREADY exists —
+        # the serial space diverging from book reality is a tamper/foreign-book
+        # signal, never a silent overwrite. The mock simulates exactly that
+        # divergent state (computed serial points at an existing composite).
+        _write_identity_page(self.root)
+        row1 = (f"| {C2_CODE}-SOL-0001 | 2026-12-01 | [net] | ws-A | A | SA "
+                f"| {C2_CODE}:agent | s |  |\n")
+        row2 = (f"| {C2_CODE}-SOL-0002 | 2026-12-02 | [net] | ws-A | A2 | SA2 "
+                f"| {C2_CODE}:agent | s2 |  |\n")
+        _write_text(self.root / "experience" / "solutions.md", C2_TITLE + C2_HEADER9 + row1 + row2)
+        before = self._solutions_text()
+        with mock.patch("scripts.record_exp._max_serial", return_value=1):
+            with self.assertRaises(ValueError):
+                record_entry(
+                    self.root, kind="solution", category="net", target="ws-A",
+                    summary="A3", outcome="SA3", date_str="2026-12-03", refresh_index=False,
+                )
+        self.assertEqual(self._solutions_text(), before)  # zero mutations
+
+    def test_c2_cli_stamped_and_identity_refusal_paths(self) -> None:
+        # CLI surface: IDENTITY_UNRESOLVED refusal rc 1 + stamped record JSON.
+        script = REPO_ROOT / "scripts" / "record_exp.py"
+        base_cmd = [
+            sys.executable, str(script), "--root", str(self.root),
+            "--kind", "solution", "--category", "dns", "--target", "resolver",
+            "--summary", "Timeout on IPv6", "--outcome", "Prefer IPv4",
+            "--date", "2026-12-18", "--no-index", "--json",
+        ]
+        # No identity yet: a code-path input refuses rc 1 with zero writes.
+        proc = subprocess.run(
+            base_cmd + ["--subject", "resolver-timeout"],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["status"], "IDENTITY_UNRESOLVED")
+        # With identity: the stamped record lands rc 0 with the full payload.
+        _write_identity_page(self.root)
+        proc = subprocess.run(
+            base_cmd + ["--role", "agent-dev-lead", "--subject", "resolver-timeout",
+                        "--derived-from", "SOL-0001"],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["status"], "OK")
+        self.assertEqual(payload["id"], f"{C2_CODE}-SOL-0001")
+        self.assertEqual(payload["created_by"], f"{C2_CODE}:agent-dev-lead")
+        self.assertEqual(payload["subject"], "resolver-timeout")
+        self.assertEqual(payload["derived_from"], "SOL-0001")
+        # family (f): a CORRUPT page refuses even a bare call — and the refusal
+        # never echoes the local identity literal.
+        _write_identity_page(self.root, code="FFFF")
+        proc = subprocess.run(base_cmd, capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["status"], "IDENTITY_UNRESOLVED")
+        self.assertNotIn(C2_LITERAL, proc.stdout + proc.stderr)
+
+    # ---- family (c): F3 travel (git exchange + copy-restore) ----
+
+    def test_c2_stamps_survive_git_exchange_round_trip(self) -> None:
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        res = record_entry(
+            self.root, kind="solution", category="net", target="ws-01",
+            summary="Problem A", outcome="Solution A",
+            role="agent-dev-lead", subject="resolver-timeout",
+            derived_from="SOL-0001", date_str="2026-12-20", refresh_index=False,
+        )
+        stamped_line = next(
+            ln for ln in self._solutions_text().splitlines() if res["id"] in ln
+        )
+
+        # Hive OFF: OS-temp local git fixtures ONLY — no network, no push machinery.
+        def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@local",
+                 "-c", "core.autocrlf=false", *args],
+                cwd=str(cwd or self.root), capture_output=True, text=True, timeout=120,
+            )
+
+        self.assertEqual(_git("init", "-q").returncode, 0)
+        self.assertEqual(_git("add", "-A").returncode, 0)
+        self.assertEqual(_git("commit", "-q", "-m", "fixture").returncode, 0)
+        clone = Path(self._tmp.name) / "clone"
+        proc = _git("clone", "-q", str(self.root), str(clone), cwd=Path(self._tmp.name))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        clone_text = (clone / "experience" / "solutions.md").read_text(encoding="utf-8")
+        # F3 «метки ездят с данными»: the stamps travel through the exchange.
+        self.assertIn(stamped_line, clone_text)
+        # Serials are not renumbered by the round-trip (the ID travels verbatim).
+        self.assertIn(res["id"], clone_text)
+        # F3 identity-page side: the LOCAL page NEVER leaves the instance.
+        self.assertFalse((clone / "personalization" / "identity.md").exists())
+
+    def test_c2_stamps_survive_copy_restore_serial_space_continues(self) -> None:
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        res = record_entry(
+            self.root, kind="solution", category="net", target="ws-01",
+            summary="Problem A", outcome="Solution A",
+            role="agent-dev-lead", subject="resolver-timeout",
+            date_str="2026-12-20", refresh_index=False,
+        )
+        stamped_line = next(
+            ln for ln in self._solutions_text().splitlines() if res["id"] in ln
+        )
+        # Copy-restore: the book lands in a fresh identity-free workspace.
+        restored = Path(self._tmp.name) / "restored"
+        _write_text(restored / "experience" / "solutions.md", self._solutions_text())
+        rec = record_entry(
+            restored, kind="solution", category="net", target="ws-02",
+            summary="Problem B", outcome="Solution B",
+            date_str="2026-12-21", refresh_index=False,
+        )
+        self.assertEqual(rec["status"], "OK")
+        self.assertIs(rec["identity_unresolved"], True)
+        # The shared serial space continues past the restored composite max —
+        # no renumbering, no duplicate serial.
+        self.assertEqual(rec["id"], "SOL-0002")
+        text = (restored / "experience" / "solutions.md").read_text(encoding="utf-8")
+        self.assertIn(stamped_line, text)  # the stamp traveled through the copy
+        self.assertIn(
+            "| SOL-0002 | 2026-12-21 | [net] | ws-02 | Problem B | Solution B |", text
+        )
+
+    def test_c2_reimport_recognizes_composite_ids_does_not_duplicate_rows(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        # family (c) ID-keyed recognition: foreign stamped rows are recognized
+        # BY ID and pass through VERBATIM (never re-serialized); only truly
+        # ID-less legacy rows receive new local serials.
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER6
+            + f"| {C2_CODE}-SOL-0007 | 2026-12-01 | [net] | ws-A | Problem A "
+            + f"| Solution A | {C2_CODE}:agent | subj-a |  |\n"
+            + "| SOL-0008 | 2026-12-02 | [net] | ws-B | Problem B | Solution B |\n"
+            + "| 2026-12-03 | [misc] | ws-C | Problem C | Solution C |\n",
+        )
+        res = migrate_ids(self.root, dry_run=False)
+        book = res["books"]["experience/solutions.md"]
+        self.assertEqual(book["rows_assigned"], 1)  # ONLY the ID-less row
+        text = self._solutions_text()
+        # The foreign composite keeps its ID — recognized, not re-serialized.
+        self.assertIn(f"| {C2_CODE}-SOL-0007 | 2026-12-01 |", text)
+        self.assertIn("| SOL-0008 | 2026-12-02 |", text)
+        # The legacy row continues past the composite-aware serial space.
+        self.assertIn("| SOL-0009 | 2026-12-03 |", text)
+
+    # ---- family (d): F5 detection (detection-only) ----
+
+    def test_c2_contradictory_claims_report_both_sources_never_resolve(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER9
+            + f"| {C2_CODE}-SOL-0001 | 2026-12-01 | [net] | ws-01 | Problem A "
+            + f"| Solution A | {C2_CODE}:agent | resolver-timeout |  |\n"
+            + f"| {C2_CODE_BETA}-SOL-0002 | 2026-12-02 | [net] | ws-01 | Problem A "
+            + f"| Solution B | {C2_CODE_BETA}:agent | resolver-timeout |  |\n",
+        )
+        before = self._solutions_text()
+        res = migrate_ids(self.root, dry_run=False)
+        book = res["books"]["experience/solutions.md"]
+        contradictions = book["contradictions"]
+        self.assertEqual(len(contradictions), 1)
+        entry = contradictions[0]
+        self.assertEqual(entry["subject"], "resolver-timeout")
+        expected = sorted([f"{C2_CODE}-SOL-0001", f"{C2_CODE_BETA}-SOL-0002"])
+        self.assertEqual(entry["sources"], expected)
+        # «последняя правка ≠ истина» — both sources live; NOTHING auto-resolved.
+        self.assertIn("detection", entry["resolution"])
+        self.assertEqual(self._solutions_text(), before)  # byte-identical: no edits
+
+    def test_c2_equal_serials_across_codes_normal_and_serial_space_sees_composites(self) -> None:
+        from scripts.record_exp import migrate_ids, record_entry
+
+        _write_identity_page(self.root)
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER9
+            + f"| {C2_CODE}-SOL-0042 | 2026-12-01 | [net] | ws-A | A | SA "
+            + f"| {C2_CODE}:agent | s1 |  |\n"
+            + f"| {C2_CODE_BETA}-SOL-0042 | 2026-12-02 | [net] | ws-B | B | SB "
+            + f"| {C2_CODE_BETA}:agent | s2 |  |\n",
+        )
+        res = migrate_ids(self.root, dry_run=False)
+        book = res["books"]["experience/solutions.md"]
+        # F5(i): equal serials under DIFFERENT instance codes = normal honest
+        # exchange — the equal-serial detector no longer misfires on merges.
+        self.assertEqual(book["duplicates"], [])
+        # The serial space spans composites: the next stamped issuance continues.
+        nxt = record_entry(
+            self.root, kind="solution", category="net", target="ws-A",
+            summary="C", outcome="SC", date_str="2026-12-20", refresh_index=False,
+        )
+        self.assertEqual(nxt["id"], f"{C2_CODE}-SOL-0043")
+
+    def test_c2_equal_composite_fires_the_regression_alarm(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        # F5(i): post-F1 an equal FULL composite is impossible from honest
+        # issuance — its presence is a tampering/foreign-book regression alarm.
+        dup = (f"| {C2_CODE}-SOL-0042 | 2026-12-01 | [net] | ws-A | A | SA "
+               f"| {C2_CODE}:agent | s |  |\n")
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER9 + dup + dup,
+        )
+        res = migrate_ids(self.root, dry_run=False)
+        book = res["books"]["experience/solutions.md"]
+        duplicates = book["duplicates"]
+        self.assertEqual([d["id"] for d in duplicates], [f"{C2_CODE}-SOL-0042"])
+        self.assertEqual(duplicates[0]["kind"], "composite")
+        self.assertEqual(len(duplicates[0]["locations"]), 2)
+        # Detection only — rows are never renumbered or edited (H2 boundary).
+        self.assertEqual(self._solutions_text().count(f"{C2_CODE}-SOL-0042"), 2)
+
+    def test_c2_bare_duplicates_keep_reporting_with_kind(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        _write_text(
+            self.root / "archive" / "experience" / "solutions_202611.md",
+            C2_TITLE + C2_HEADER6
+            + "| SOL-0005 | 2026-11-01 | [b] | tb | sb | ob |\n",
+        )
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER6
+            + "| SOL-0005 | 2026-12-01 | [a] | ta | sa | oa |\n"
+            + "| 2026-12-02 | [c] | tc | sc | oc |\n",
+        )
+        res = migrate_ids(self.root, dry_run=False)
+        book = res["books"]["experience/solutions.md"]
+        duplicates = book["duplicates"]
+        self.assertEqual([d["id"] for d in duplicates], ["SOL-0005"])
+        self.assertEqual(duplicates[0]["kind"], "bare")
+        self.assertEqual(book["rows_assigned"], 1)
+
+    # ---- family (f): adversarial ----
+
+    def test_c2_stamped_issuance_refuses_malformed_header_arity(self) -> None:
+        from scripts.record_exp import record_entry
+
+        malformed = (
+            "| ID | Date | Category | Target | Problem | Verified Solution | Extra |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+        )
+        _write_text(self.root / "experience" / "solutions.md", C2_TITLE + malformed)
+        _write_identity_page(self.root)
+        before = self._solutions_text()
+        # Stamped issuance requires a well-formed 6- or 9-column header — a
+        # malformed arity refuses fail-closed (the existing refuse-or-migrate
+        # discipline extends, never weakens).
+        with self.assertRaises(ValueError):
+            record_entry(
+                self.root, kind="solution", category="dns", target="resolver",
+                summary="Timeout on IPv6", outcome="Prefer IPv4",
+                date_str="2026-12-18", refresh_index=False,
+            )
+        self.assertEqual(self._solutions_text(), before)  # zero writes
+
+    def test_c2_legacy_book_discipline_unchanged_and_advises(self) -> None:
+        from scripts.record_exp import record_entry
+
+        # family (f): the EXISTING legacy discipline holds under C2 — a 5-column
+        # book keeps the 5-cell append + migrate_recommended advisory; the
+        # identity_unresolved advisory rides along (honest visibility).
+        legacy = Path(self._tmp.name) / "legacy"
+        legacy.mkdir(parents=True)
+        _write_text(
+            legacy / "experience" / "solutions.md",
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-01 | [x] | t | s | o |\n",
+        )
+        res = record_entry(
+            legacy, kind="solution", category="new", target="t2",
+            summary="s2", outcome="o2", date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["status"], "OK")
+        self.assertTrue(res["migrate_recommended"])
+        self.assertIs(res["identity_unresolved"], True)
+        self.assertIsNone(res.get("id"))
+        self.assertIn("| 2026-12-18 | [new] | t2 | s2 | o2 |\n",
+                      (legacy / "experience" / "solutions.md").read_text(encoding="utf-8"))
+
+    def test_c2_p5_id_rows_byte_verbatim_through_every_c2_operation(self) -> None:
+        # family (f) P5: ID rows (bare AND composite) survive dry-run, apply,
+        # and detection BYTE-VERBATIM; only ID-less legacy rows are assigned.
+        from scripts.record_exp import migrate_ids
+
+        bare_row = "| SOL-0042 | 2026-12-01 | [net] | ws-09 | Problem B | Solution B |\n"
+        comp_row = (f"| {C2_CODE}-SOL-0043 | 2026-12-02 | [net] | ws-A | Problem A "
+                    f"| Solution A | {C2_CODE}:agent | subj |  |\n")
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            C2_TITLE + C2_HEADER6 + comp_row + bare_row
+            + "| 2026-12-03 | [misc] | ws-C | Problem C | Solution C |\n",
+        )
+        _write_text(
+            self.root / "archive" / "experience" / "solutions_202611.md",
+            C2_TITLE + C2_HEADER6
+            + "| SOL-0041 | 2026-11-15 | [net] | ws-09 | Old | Old fix |\n",
+        )
+        dry = migrate_ids(self.root, dry_run=True)
+        self.assertEqual(dry["books"]["experience/solutions.md"]["status"], "PLANNED")
+        live = self._solutions_text()
+        self.assertIn(bare_row, live)
+        self.assertIn(comp_row.rstrip("\n"), live)
+        done = migrate_ids(self.root, dry_run=False)
+        book = done["books"]["experience/solutions.md"]
+        self.assertEqual(book["rows_assigned"], 1)  # only the ID-less row
+        live = self._solutions_text()
+        self.assertIn(bare_row, live)  # P5: byte-verbatim
+        self.assertIn(comp_row.rstrip("\n"), live)
+        self.assertIn(
+            "| SOL-0041 | 2026-11-15 | [net] | ws-09 | Old | Old fix |",
+            (self.root / "archive" / "experience" / "solutions_202611.md")
+            .read_text(encoding="utf-8"),
+        )
+        # The legacy row continues past the composite-aware serial space.
+        self.assertIn("| SOL-0044 | 2026-12-03 |", live)
+
+    # ---- family (g): R8 ----
+
+    def test_c2_record_surface_adds_no_new_timestamp_fields(self) -> None:
+        # R8: the Date cell stays date-only and the record surface gains NO new
+        # timestamp column (created_at = the existing Date cell; the new UTC
+        # ISO-8601 timestamps live on the migration side — pinned in the
+        # migration-family module).
+        from scripts.record_exp import record_entry
+
+        _write_identity_page(self.root)
+        res = record_entry(
+            self.root, kind="solution", category="dns", target="resolver",
+            summary="Timeout on IPv6", outcome="Prefer IPv4",
+            date_str="2026-12-18", refresh_index=False,
+        )
+        self.assertEqual(res["id"], f"{C2_CODE}-SOL-0001")
+        text = self._solutions_text()
+        header = next(ln for ln in text.splitlines() if ln.startswith("| ID |"))
+        self.assertNotIn("Created At", header)
+        self.assertNotIn("created_at", header)
+        cells = self._row_cells(
+            next(ln for ln in text.splitlines() if res["id"] in ln)
+        )
+        self.assertRegex(cells[1], r"^\d{4}-\d{2}-\d{2}$")
 
 
 if __name__ == "__main__":
