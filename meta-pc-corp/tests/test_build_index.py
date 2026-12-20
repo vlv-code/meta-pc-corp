@@ -139,6 +139,7 @@ class TestCanonicalTemplates(unittest.TestCase):
         for entry in (
             "workspace/",
             ".attic/runtime/",
+            ".attic/reports/",  # R7 (v1.3 C1/H1): report transients stay unpushed
             ".env",
             ".env.*",
             "*.key",
@@ -270,8 +271,15 @@ class TestBuildIndex(unittest.TestCase):
             index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
             self.assertIn("[STALE]", index_md)
             self.assertIn("knowledge/organization/departments.md", index_md)
-            self.assertIn("tools/drafts/pc_stats.py", index_md)
-            self.assertIn("inbox/2026-12-17-dump.md", index_md)
+            # G4 (v1.3 C1/H1, packet h-adb0d5607abe): push-excluded item names are
+            # NEVER rendered — suppressed counts replace them (fact-3 closure).
+            # The two name-presence assertions that lived here encoded the pre-G4
+            # render and contradict the adjudicated contract; they are retired
+            # minimally (disclosed judgment call). Collection pins above are
+            # UNCHANGED — collect_book_state semantics are untouched (render-only).
+            self.assertNotIn("tools/drafts/pc_stats.py", index_md)
+            self.assertNotIn("inbox/2026-12-17-dump.md", index_md)
+            self.assertIn("- (1 excluded)", index_md)
             self.assertIn("workflows/onboard_workstation.md", index_md)
 
     def test_4col_catalog_and_empty_workspace_from_templates(self):
@@ -538,6 +546,99 @@ class TestToolIntegritySurfacing(unittest.TestCase):
                 "tools/scripts/list_depts.meta.json",
             )
             self.assertTrue(state["invalid_tool_cards"][0]["error"])
+
+
+class TestExclusionAwareIndexRender(unittest.TestCase):
+    """v1.3 Wave C / C1-H1 G4 (packet h-adb0d5607abe): the rendered index must
+    not carry push-excluded item NAMES — suppressed counts (``- (N excluded)``)
+    replace them — so a committed ``.attic/index.md`` cannot smuggle excluded
+    names past REFUSED_PUSH_SCOPE (auditor fact 3). Collection state is
+    unchanged; only the render suppresses. Rebuild discipline: after a
+    pull/merge-style workspace change, rebuilding refreshes the counts."""
+
+    def test_excluded_items_render_as_suppressed_counts_not_names(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            (root / "inbox").mkdir()
+            (root / "tools" / "drafts").mkdir(parents=True)
+            (root / "workflows").mkdir()
+            (root / "inbox" / "secret-plan.md").write_text("raw note\n", encoding="utf-8")
+            (root / "tools" / "drafts" / "wip.py").write_text(
+                "# status: draft\nprint(1)\n", encoding="utf-8"
+            )
+            (root / "workflows" / "onboard.md").write_text("# Onboard\n", encoding="utf-8")
+
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            # excluded names absent ...
+            self.assertNotIn("inbox/secret-plan.md", index_md)
+            self.assertNotIn("tools/drafts/wip.py", index_md)
+            # ... suppressed counts present ...
+            self.assertIn("- (1 excluded)", index_md)
+            # ... allowed items still render by name ...
+            self.assertIn("workflows/onboard.md", index_md)
+            # collection state unchanged (render-only change)
+            state = build_index(root, write=False, today=datetime.date(2026, 12, 20))
+            self.assertEqual(state["inbox_items"], ["inbox/secret-plan.md"])
+            self.assertEqual(state["draft_scripts"], ["tools/drafts/wip.py"])
+
+    def test_mixed_section_renders_visible_names_plus_suppressed_count(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            (root / "workflows").mkdir()
+            (root / "workflows" / "allowed.md").write_text("# Allowed\n", encoding="utf-8")
+            (root / "inbox").mkdir()
+            (root / "inbox" / "hidden.md").write_text("capture\n", encoding="utf-8")
+            # a section with visible items coexists with a fully-excluded
+            # section rendering only its suppressed count
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            self.assertIn("workflows/allowed.md", index_md)
+            self.assertNotIn("inbox/hidden.md", index_md)
+            self.assertIn("- (1 excluded)", index_md)
+
+    def test_rebuild_after_workspace_change_reflects_new_state(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            (root / "inbox").mkdir()
+            (root / "inbox" / "note.md").write_text("n\n", encoding="utf-8")
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            first = (root / ".attic" / "index.md").read_bytes()
+            # pull/merge-style change: another excluded capture lands, then rebuild
+            (root / "inbox" / "note2.md").write_text("n2\n", encoding="utf-8")
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            second = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            self.assertIn("- (2 excluded)", second)
+            self.assertNotIn("inbox/note.md", second)
+            self.assertNotIn("inbox/note2.md", second)
+            # rebuild discipline: consecutive builds over an unchanged workspace
+            # are byte-identical (deterministic render preserved)
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            third = (root / ".attic" / "index.md").read_bytes()
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            self.assertEqual(third, (root / ".attic" / "index.md").read_bytes())
+            self.assertNotEqual(first, third)
+
+    def test_empty_sections_render_none_without_exclusion_noise(self):
+        from scripts.build_index import build_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            build_index(root, write=True, today=datetime.date(2026, 12, 20))
+            index_md = (root / ".attic" / "index.md").read_text(encoding="utf-8")
+            self.assertIn("## Inbox", index_md)
+            self.assertIn("- (none)", index_md)
+            self.assertNotIn("excluded)", index_md)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,16 @@
 #!/usr/bin/env python3
-"""Deterministic live book indexer (.attic/index.md) for meta-pc-corp."""
+"""Deterministic live book indexer (.attic/index.md) for meta-pc-corp.
+
+Rebuild discipline (v1.3 G4, packet h-adb0d5607abe): the rendered index is a
+committed surface — after any pull/merge that changes the book, rebuild it
+(``build_index``) so it reflects reality. Exclusion-aware render: items
+matching the push-exclusion prefixes (``tasks/``, ``tools/drafts/``,
+``inbox/``, ``archive/inbox/``, ``personalization/``) NEVER render as names —
+they render as a suppressed count (``- (N excluded)``), so a committed index
+cannot smuggle excluded-item names past REFUSED_PUSH_SCOPE (auditor fact 3).
+Collection state (``inbox_items`` / ``draft_scripts`` lists) is unchanged;
+only the render suppresses. REFUSED_PUSH_SCOPE stays the backstop.
+"""
 from __future__ import annotations
 
 import argparse
@@ -23,6 +34,9 @@ try:
         today_iso,
     )
     from scripts._toolcards import collect_tool_integrity
+    # v1.3 G4: single-source push-exclusion vocabulary — the index render and
+    # the hive-push refusal layer must never drift apart (ID-coupling lesson).
+    from scripts.check_privacy import _is_push_excluded
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
@@ -35,6 +49,7 @@ except ImportError:
         today_iso,
     )
     from scripts._toolcards import collect_tool_integrity
+    from scripts.check_privacy import _is_push_excluded
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 _FENCE_CLOSE_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
@@ -391,9 +406,15 @@ def render_index_markdown(state: dict[str, object]) -> str:
         lines.extend(["", heading, ""])
         if not items:
             lines.append("- (none)")
-        else:
-            for rel in items:
-                lines.append(f"- `{rel}`")
+            continue
+        # v1.3 G4: push-excluded items render as a suppressed count, never as
+        # names (fact-3 closure); allowed items still render by name.
+        visible = [rel for rel in items if not _is_push_excluded(rel)]
+        suppressed = len(items) - len(visible)
+        for rel in visible:
+            lines.append(f"- `{rel}`")
+        if suppressed:
+            lines.append(f"- ({suppressed} excluded)")
 
     lines.extend(
         [

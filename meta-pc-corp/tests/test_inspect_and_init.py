@@ -1677,5 +1677,33 @@ class TestInitPreservationAndConcurrency(unittest.TestCase):
         self.assertEqual(inspect_workspace(self.target)["state"], "HEALTHY_ACTIVE")
 
 
+class TestGitignoreMirrorConsistency(unittest.TestCase):
+    """v1.3 Wave C / C1-H1 guardian MINOR-1 option (a) (packet
+    h-07caf1612a02; rides C25a as the disclosed 7th file): the
+    ``MIGRATION_GITIGNORE_LINES`` mirror in ``inspect_attic`` must equal the
+    NON-COMMENT lines of ``templates/gitignore.tmpl`` read from the product
+    tree at test time — order included, the mirror mirrors.
+
+    Same-wave contract (the mirror comment at inspect_attic.py carries it
+    verbatim): any template edit lands its mirror sync in the SAME wave.
+    First joint edit: R7 ``.attic/reports/`` — the mirror was stale (12 vs
+    13 non-comment lines) until the one-line sync this pin protects.
+    Additions-only pin: no existing pin touched; battery stays 12.
+    Module-choice disclosure: the inspect home (test_inspect_and_init.py),
+    where the F6 structural-drift pins live."""
+
+    def test_mirror_equals_template_non_comment_lines_in_order(self):
+        from scripts.inspect_attic import MIGRATION_GITIGNORE_LINES
+
+        template = REPO_ROOT / "templates" / "gitignore.tmpl"
+        self.assertTrue(template.is_file(), f"missing template: {template}")
+        expected = tuple(
+            line.strip()
+            for line in template.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        )
+        self.assertEqual(tuple(MIGRATION_GITIGNORE_LINES), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

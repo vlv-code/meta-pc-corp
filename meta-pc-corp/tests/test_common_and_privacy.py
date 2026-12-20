@@ -1167,5 +1167,582 @@ class TestNoHardcodedRemoteURL(unittest.TestCase):
         )
 
 
+class TestPushVerdictLane(unittest.TestCase):
+    """v1.3 Wave C / C1-H1 (packet h-adb0d5607abe): the git-mode push-verdict
+    lane in check_privacy.py.
+
+    The lane answers "what would this push actually publish?" over the COMMIT
+    RANGE (git objects read via plumbing), never the worktree: G1 transfer-range
+    enumeration (first push = full history, renames via -M), G2 raw-blob reads
+    with R4 commit-message scan and R5 binary refusal, G3 sealed verdict
+    artifact under .attic/runtime/ (R3) with push-time re-judgment (expect-hash
+    handoff, stale-ref and composition-drift refusals, push-gate re-run), G5
+    explicit allowlist composition with a per-file blob-hash map, G3/G5
+    REFUSED_UNKNOWN_COMPOSITION as the fail-closed default (fact 4).
+
+    Boundary attestation (scope): local-audit modes (--audit-tree / --path) keep
+    their disk-read semantics UNCHANGED — the verdict lane is additive, not a
+    rewrite. R8: fixtures use local bare repos ONLY — NO network, NO real
+    remote anywhere in this class.
+    """
+
+    # Synthetic opaque marker — split concatenation (privacy fixture
+    # discipline: no contiguous credential literal in test source; the value
+    # is fake by construction and exists only inside OS-temp fixtures).
+    _SECRET_VALUE = "x7Kq" + "9mZ2pLwR4tYvB3"
+    _SECRET_LINE = "API_" + "TOKEN = " + '"' + _SECRET_VALUE + '"'
+
+    # -- helpers ----------------------------------------------------------
+
+    def _run_cli(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts" / "check_privacy.py"), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+
+    def _verdict(self, root: Path, *extra: str) -> dict:
+        proc = self._run_cli(
+            "--profile", "hive-push", "--root", str(root),
+            "--push-verdict", "--json", *extra,
+        )
+        try:
+            payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        except json.JSONDecodeError:
+            payload = {}
+        if "status" not in payload:
+            payload["status"] = f"<no-json rc={proc.returncode}>"
+            payload["_stderr_head"] = proc.stderr[:300]
+        payload["_rc"] = proc.returncode
+        payload["_stdout"] = proc.stdout
+        payload["_stderr"] = proc.stderr
+        return payload
+
+    def _git(self, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args], cwd=str(cwd), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=60,
+        )
+
+    def _fixture(self, root: Path) -> Path:
+        """Git fixture workspace + local bare "origin" (NO network) +
+        .attic/runtime/ home for verdict artifacts. Returns the bare path."""
+        root.mkdir(parents=True, exist_ok=True)
+        bare = root.parent / "remote.git"
+        self._git(root, "init", "-q", "-b", "main")
+        self._git(root, "config", "user.name", "verdict-test")
+        self._git(root, "config", "user.email", "verdict-test@example.invalid")
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", str(bare)],
+            capture_output=True, timeout=60,
+        )
+        self._git(root, "remote", "add", "origin", str(bare))
+        (root / ".attic" / "runtime").mkdir(parents=True, exist_ok=True)
+        return bare
+
+    def _commit(self, root: Path, message: str) -> str:
+        proc = self._git(root, "commit", "-qm", message)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        sha = self._git(root, "rev-parse", "HEAD").stdout.strip()
+        self.assertEqual(len(sha), 40)
+        return sha
+
+    def _blob_bytes(self, root: Path, rev_path: str) -> bytes:
+        sha = self._git(root, "rev-parse", rev_path).stdout.strip()
+        proc = subprocess.run(
+            ["git", "cat-file", "blob", sha],
+            cwd=str(root), capture_output=True, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0)
+        return proc.stdout
+
+    def _write_access_policy(self, root: Path, *, push_policy: str) -> None:
+        pol = root / "policies"
+        pol.mkdir(parents=True, exist_ok=True)
+        (pol / "access.md").write_text(
+            "---\n"
+            'allowed_harnesses: ["zcode"]\n'
+            'allowed_models: ["local/*"]\n'
+            "unknown_model_policy: deny\n"
+            'allowed_endpoints: ["http://127.0.0.1:*"]\n'
+            "git_remote_policy: allowlist\n"
+            "allowed_git_remotes: []\n"
+            f"push_policy: {push_policy}\n"
+            "---\n"
+            "# Fixture access policy (verdict-lane tests only)\n",
+            encoding="utf-8",
+        )
+
+    def _clean_workspace(self, root: Path, rel: str, body: str = "# Clean\n") -> None:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body, encoding="utf-8")
+
+    # -- (a) fact 1: committed-secret BLOCK survives the dirty worktree ----
+
+    def test_fact1_committed_secret_blocks_despite_dirty_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            notes = root / "experience" / "notes.md"
+            self._clean_workspace(root, "experience/notes.md",
+                                  "# Ops notes\n\n" + self._SECRET_LINE + "\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: ops notes with marker")
+            # dirty worktree edit (uncommitted) — the committed blob still
+            # carries the marker; the verdict lane reads GIT OBJECTS, not disk
+            notes.write_text("# Ops notes\n\n(cleaned working copy)\n", encoding="utf-8")
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "BLOCK")  # the flip is DEAD here
+            self.assertEqual(payload["_rc"], 1)
+            files = [f["file"] for f in payload["findings"]]
+            self.assertIn("experience/notes.md", files)
+            # no content echo: the secret VALUE never appears in output streams
+            self.assertNotIn(self._SECRET_VALUE, payload["_stdout"])
+            self.assertNotIn(self._SECRET_VALUE, payload["_stderr"])
+
+            # BOUNDARY ATTESTATION: local-audit modes keep disk-read semantics
+            # (the worktree edit still flips --audit-tree CLEAN — unchanged)
+            proc = self._run_cli("--profile", "hive-push", "--root", str(root),
+                                 "--audit-tree", "--json")
+            self.assertEqual(json.loads(proc.stdout)["status"], "CLEAN")
+            proc2 = self._run_cli("--profile", "hive-push", "--root", str(root),
+                                  "--path", str(notes), "--json")
+            self.assertEqual(json.loads(proc2.stdout)["status"], "CLEAN")
+
+    # -- (b) fact 2: deleted-in-range secret is still scanned from history --
+
+    def test_fact2_secret_added_then_deleted_in_range_is_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/record.md",
+                                  "# Record\n\n" + self._SECRET_LINE + "\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: add record with marker")
+            self._git(root, "rm", "-q", "experience/record.md")
+            self._commit(root, "commit B: delete record")
+            # worktree clean; the secret exists ONLY in commit A's blob
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "BLOCK")
+            self.assertEqual(payload["_rc"], 1)
+            files = [f["file"] for f in payload["findings"]]
+            self.assertIn("experience/record.md", files)
+            # the deleted file is NOT in the published composition (absent at tip)
+            self.assertNotIn("experience/record.md", payload["composition_map"])
+            # boundary attestation: local audit of the clean worktree stays CLEAN
+            proc = self._run_cli("--profile", "hive-push", "--root", str(root),
+                                 "--audit-tree", "--json")
+            self.assertEqual(json.loads(proc.stdout)["status"], "CLEAN")
+
+    # -- (d) fact 4: undeterminable/empty composition refuses, never CLEAN --
+
+    def test_fact4_undeterminable_composition_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            # leg 1: empty history — nothing to judge
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "REFUSED_UNKNOWN_COMPOSITION")
+            self.assertEqual(payload["_rc"], 1)
+            # leg 2: remote configured, no commits, no tracking ref — R8 fail-closed
+            payload2 = self._verdict(root, "--remote", "origin", "--ref", "main")
+            self.assertEqual(payload2["status"], "REFUSED_UNKNOWN_COMPOSITION")
+            self.assertEqual(payload2["_rc"], 1)
+            # leg 3: EMPTY transfer range (tracking == ref) — never CLEAN-of-nothing
+            self._clean_workspace(root, "experience/clean.md",
+                                  "# Clean knowledge\n\nNothing sensitive here.\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: clean knowledge")
+            self._git(root, "push", "-q", "-u", "origin", "main")
+            self._git(root, "fetch", "-q", "origin")
+            payload3 = self._verdict(root, "--remote", "origin", "--ref", "main")
+            self.assertEqual(payload3["status"], "REFUSED_UNKNOWN_COMPOSITION")
+            self.assertEqual(payload3["_rc"], 1)
+            # control leg: a real transfer range is judged normally
+            self._clean_workspace(root, "experience/clean.md",
+                                  "# Clean knowledge\n\nSecond revision, still clean.\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit B: second revision")
+            payload4 = self._verdict(root, "--remote", "origin", "--ref", "main")
+            self.assertEqual(payload4["status"], "ALLOWED")
+            self.assertEqual(payload4["_rc"], 0)
+            self.assertEqual(payload4["range_kind"], "transfer")
+
+    # -- (e) G3: sealed verdict artifact shape + canonical seal ------------
+
+    def test_g3_sealed_verdict_artifact_shape_and_seal(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/clean.md",
+                                  "# Clean knowledge\n\nStable content.\n")
+            self._git(root, "add", "-A")
+            sha_a = self._commit(root, "commit A: clean knowledge")
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "ALLOWED")
+            self.assertEqual(payload["_rc"], 0)
+            # R3: the artifact lives under .attic/runtime/ (gitignored transient)
+            vpath = Path(payload["verdict_path"])
+            # the CLI resolves --root (Windows case-normalisation): compare
+            # against the RESOLVED runtime home
+            self.assertTrue(
+                vpath.is_relative_to((root / ".attic" / "runtime").resolve())
+            )
+            self.assertTrue(vpath.is_file())
+            vhash = payload["verdict_hash"]
+            self.assertRegex(vhash, r"^[0-9a-f]{64}$")
+            self.assertEqual(payload["commit_sha"], sha_a)
+            self.assertEqual(payload["remote"], "origin")
+
+            artifact = json.loads(vpath.read_text(encoding="utf-8"))
+            self.assertEqual(artifact["status"], "ALLOWED")
+            self.assertEqual(artifact["remote"], "origin")
+            self.assertEqual(artifact["commit_sha"], sha_a)
+            self.assertTrue(artifact["rules_version"])
+            self.assertTrue(artifact["created_at"])
+            tip_blob = self._blob_bytes(root, "HEAD:experience/clean.md")
+            self.assertEqual(
+                artifact["composition_map"],
+                {"experience/clean.md": hashlib.sha256(tip_blob).hexdigest()},
+            )
+            # the seal: canonical JSON of the artifact minus the hash field
+            sealed = {k: v for k, v in artifact.items() if k != "verdict_hash"}
+            canonical = json.dumps(
+                sealed, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            )
+            self.assertEqual(
+                hashlib.sha256(canonical.encode("utf-8")).hexdigest(), vhash
+            )
+
+    # -- (e) G3: recheck happy path + push-gate re-run at push time --------
+
+    def test_g3_recheck_happy_path_and_push_gate_rerun(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/clean.md", "# Clean\n\nStable.\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A")
+            # the policy file lands AFTER the commit and stays UNTRACKED: the
+            # verdict lane reads git objects only (an untracked policies/ page
+            # is outside every range), while the push-gate reads it from disk —
+            # exactly the real-workspace posture
+            self._write_access_policy(root, push_policy="enabled")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "ALLOWED")
+            vpath, vhash = payload["verdict_path"], payload["verdict_hash"]
+
+            # happy recheck with the --expect hash handoff
+            ok = self._verdict(root, "--recheck", vpath, "--expect", vhash)
+            self.assertEqual(ok["status"], "PUSH_ALLOWED")
+            self.assertEqual(ok["_rc"], 0)
+            self.assertEqual(ok["push_gate"]["decision"], "allow")
+
+            # the push-gate is RE-VERIFIED at push time, not cached: policy
+            # flipped to disabled AFTER the verdict was sealed -> refusal
+            self._write_access_policy(root, push_policy="disabled")
+            denied = self._verdict(root, "--recheck", vpath, "--expect", vhash)
+            self.assertEqual(denied["status"], "REFUSED_PUSH_POLICY")
+            self.assertEqual(denied["_rc"], 1)
+
+    # -- (e) G3: tamper + expect-mismatch refusals --------------------------
+
+    def test_g3_recheck_tamper_and_expect_mismatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/clean.md", "# Clean\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "ALLOWED")
+            vpath = Path(payload["verdict_path"])
+            vhash = payload["verdict_hash"]
+            original = vpath.read_text(encoding="utf-8")
+
+            # tampered composition -> the seal check fails first
+            artifact = json.loads(original)
+            key = next(iter(artifact["composition_map"]))
+            old = artifact["composition_map"][key]
+            artifact["composition_map"][key] = ("0" if old[0] != "0" else "1") + old[1:]
+            vpath.write_text(json.dumps(artifact, indent=2), encoding="utf-8")
+            tampered = self._verdict(root, "--recheck", str(vpath), "--expect", vhash)
+            self.assertEqual(tampered["status"], "REFUSED_VERDICT_HASH")
+            self.assertEqual(tampered["_rc"], 1)
+
+            # intact artifact + wrong expect hash -> expect-mismatch refusal
+            vpath.write_text(original, encoding="utf-8")
+            wrong = self._verdict(root, "--recheck", str(vpath), "--expect", "0" * 64)
+            self.assertEqual(wrong["status"], "REFUSED_EXPECT_MISMATCH")
+            self.assertEqual(wrong["_rc"], 1)
+
+            # recheck without --expect -> usage error (rc 2)
+            noexpect = self._verdict(root, "--recheck", str(vpath))
+            self.assertEqual(noexpect["_rc"], 2)
+
+            # missing artifact file -> usage error (rc 2)
+            missing = self._verdict(
+                root, "--recheck", str(root / ".attic" / "runtime" / "nope.json"),
+                "--expect", vhash,
+            )
+            self.assertEqual(missing["_rc"], 2)
+
+    # -- (e) G3: moved ref -> stale-ref refusal (re-plan, never re-pin) -----
+
+    def test_g3_recheck_stale_ref(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/first.md", "# First\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: first")
+            self._git(root, "push", "-q", "origin", "main")
+            self._git(root, "fetch", "-q", "origin")
+            self._clean_workspace(root, "experience/second.md", "# Second\n")
+            self._git(root, "add", "-A")
+            sha_b = self._commit(root, "commit B: second")
+            # policy lands after the commits, UNTRACKED (verdict lane reads git
+            # objects only; the push-gate reads the file from disk)
+            self._write_access_policy(root, push_policy="enabled")
+
+            payload = self._verdict(root, "--remote", "origin", "--ref", "main")
+            self.assertEqual(payload["status"], "ALLOWED")
+            self.assertEqual(payload["range_kind"], "transfer")
+            self.assertEqual(payload["commit_sha"], sha_b)
+            vpath, vhash = payload["verdict_path"], payload["verdict_hash"]
+
+            # the ref moves after sealing -> stale-ref refusal (re-plan)
+            self._clean_workspace(root, "experience/third.md", "# Third\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit C: third")
+            stale = self._verdict(root, "--recheck", vpath, "--expect", vhash)
+            self.assertEqual(stale["status"], "REFUSED_STALE_REV")
+            self.assertEqual(stale["_rc"], 1)
+
+    # -- (e) G3: composition drift -> re-plan refusal -----------------------
+
+    def test_g3_recheck_composition_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/first.md", "# First\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: first")
+            self._git(root, "push", "-q", "origin", "main")
+            self._git(root, "fetch", "-q", "origin")
+            self._clean_workspace(root, "experience/second.md", "# Second\n")
+            self._git(root, "add", "-A")
+            sha_b = self._commit(root, "commit B: second")
+            # policy lands after the commits, UNTRACKED (verdict lane reads git
+            # objects only; the push-gate reads the file from disk)
+            self._write_access_policy(root, push_policy="enabled")
+
+            payload = self._verdict(root, "--remote", "origin", "--ref", "main")
+            self.assertEqual(payload["status"], "ALLOWED")
+            vpath, vhash = payload["verdict_path"], payload["verdict_hash"]
+
+            # tracking moves forward onto the pinned ref -> the recomputed
+            # range collapses to empty; composition != sealed map -> re-plan.
+            # HEAD is untouched, so the pin check passes and the drift leg is
+            # isolated.
+            self._git(root, "update-ref", "refs/remotes/origin/main", sha_b)
+            drift = self._verdict(root, "--recheck", vpath, "--expect", vhash)
+            self.assertEqual(drift["status"], "REFUSED_STALE_COMPOSITION")
+            self.assertEqual(drift["_rc"], 1)
+
+    # -- (f) G5: allowlist refusal + operator-declared additions ------------
+
+    def test_g5_allowlist_unknown_path_refuses_then_declared_addition_admits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/clean.md", "# Clean\n")
+            self._clean_workspace(root, "docs/readme.md", "# Docs\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: mixed tree")
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "REFUSED_UNKNOWN_COMPOSITION")
+            self.assertEqual(payload["_rc"], 1)
+            self.assertIn("docs/readme.md", payload["outside_allowlist"])
+
+            # operator-declared addition admits the path
+            allowed = self._verdict(
+                root, "--remote", "origin", "--first-push", "--allow", "docs"
+            )
+            self.assertEqual(allowed["status"], "ALLOWED")
+            self.assertEqual(allowed["_rc"], 0)
+            self.assertRegex(allowed["composition_map"]["docs/readme.md"],
+                             r"^[0-9a-f]{64}$")
+
+            # push-excluded prefixes are NEVER admissible, even when declared
+            self._clean_workspace(root, "inbox/note.md", "raw capture\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit B: inbox note")
+            refused = self._verdict(
+                root, "--remote", "origin", "--first-push",
+                "--allow", "docs", "--allow", "inbox",
+            )
+            self.assertEqual(refused["status"], "REFUSED_UNKNOWN_COMPOSITION")
+            self.assertIn("inbox/note.md", refused["outside_allowlist"])
+
+    def test_g5_base_prefixes_admitted_drafts_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/clean.md", "# Clean\n")
+            self._clean_workspace(root, "knowledge/topic.md", "# Topic\n")
+            self._clean_workspace(root, "workflows/step.md", "# Step\n")
+            self._clean_workspace(root, "tools/scripts/helper.py", "print('ok')\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: base-prefix tree")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "ALLOWED")
+            self.assertEqual(
+                sorted(payload["composition_map"]),
+                ["experience/clean.md", "knowledge/topic.md",
+                 "tools/scripts/helper.py", "workflows/step.md"],
+            )
+            # tools/drafts is NOT part of the tools/ publication base
+            self._clean_workspace(root, "tools/drafts/wip.py", "# status: draft\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit B: draft script")
+            refused = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(refused["status"], "REFUSED_UNKNOWN_COMPOSITION")
+            self.assertIn("tools/drafts/wip.py", refused["outside_allowlist"])
+
+    # -- (f) G5: composition map carries per-file blob hashes ---------------
+
+    def test_g5_composition_map_carries_per_file_blob_hashes(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "knowledge/topic.md", "# Topic v1\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: v1")
+            self._clean_workspace(root, "knowledge/topic.md", "# Topic v2\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit B: v2")
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "ALLOWED")
+            cmap = payload["composition_map"]
+            self.assertEqual(list(cmap), ["knowledge/topic.md"])
+            # the map binds the TIP version's blob BYTES (sha256), not git's
+            # blob sha — the hash is the content binding recheck verifies
+            tip_blob = self._blob_bytes(root, "HEAD:knowledge/topic.md")
+            self.assertEqual(
+                cmap["knowledge/topic.md"], hashlib.sha256(tip_blob).hexdigest()
+            )
+            # both historical versions were scanned (versions >= blobs deduped)
+            self.assertGreaterEqual(payload["versions_scanned"], 2)
+
+    # -- (g) R2: rename ambiguity scans BOTH old and new paths --------------
+
+    def test_r2_rename_scans_both_old_and_new_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/old-name.md",
+                                  "# Old name\n\n" + self._SECRET_LINE + "\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: old name with marker")
+            self._git(root, "mv", "experience/old-name.md", "experience/new-name.md")
+            self._commit(root, "commit B: rename")
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "BLOCK")
+            self.assertEqual(payload["_rc"], 1)
+            files = {f["file"] for f in payload["findings"]}
+            # fail-closed R2: the OLD path's historical version is scanned too
+            self.assertIn("experience/old-name.md", files)
+            # the published composition carries the NEW path (tip state)
+            self.assertIn("experience/new-name.md", payload["composition_map"])
+
+    # -- (g) R4: message BLOCK refuses, NO override path ---------------------
+
+    def test_r4_message_block_refuses_with_no_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, "experience/clean.md", "# Clean\n")
+            self._git(root, "add", "-A")
+            self._commit(root, "release notes: " + self._SECRET_LINE)
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "BLOCK")
+            self.assertEqual(payload["_rc"], 1)
+            self.assertTrue(payload["message_findings"])
+            self.assertIn("commit", payload["message_findings"][0])
+            # file content is clean — only the MESSAGE carries the secret
+            self.assertEqual(payload["findings"], [])
+            # R4: no override path — allowlist declarations change nothing
+            forced = self._verdict(
+                root, "--remote", "origin", "--first-push", "--allow", "experience"
+            )
+            self.assertEqual(forced["status"], "BLOCK")
+
+    # -- (g) R5: binary in range refuses in verdict mode ---------------------
+
+    def test_r5_binary_in_range_refuses_in_verdict_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            blob = root / "experience" / "data.bin"
+            blob.parent.mkdir(parents=True)
+            blob.write_bytes(b"\x00\x01\x02 opaque fixture binary \x00\xfe\xff")
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: binary asset")
+
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            self.assertEqual(payload["status"], "REFUSED_BINARY")
+            self.assertEqual(payload["_rc"], 1)
+            self.assertIn("experience/data.bin", payload["binary_paths"])
+
+            # boundary attestation: local audit still SKIPS binaries (unchanged)
+            proc = self._run_cli("--profile", "hive-push", "--root", str(root),
+                                 "--audit-tree", "--json")
+            local = json.loads(proc.stdout)
+            self.assertEqual(local["status"], "CLEAN")
+            self.assertTrue(
+                any(s["file"] == "experience/data.bin" and s["reason"] == "BINARY"
+                    for s in local["skipped"])
+            )
+
+    # -- usage fail-closed legs ----------------------------------------------
+
+    def test_usage_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            # the verdict lane is hive-push only (disclosed judgment call:
+            # portable-export verdicts are meaningless for a send)
+            proc = self._run_cli("--profile", "portable-export", "--root", str(root),
+                                 "--push-verdict", "--json")
+            self.assertEqual(proc.returncode, 2)
+            # --remote is mandatory (the addressee is part of the sealed verdict)
+            proc2 = self._run_cli("--profile", "hive-push", "--root", str(root),
+                                  "--push-verdict", "--first-push", "--json")
+            self.assertEqual(proc2.returncode, 2)
+            # --push-verdict outside a git repo -> usage error
+            plain = Path(tmp) / "plain"
+            plain.mkdir()
+            proc3 = self._run_cli("--profile", "hive-push", "--root", str(plain),
+                                  "--push-verdict", "--remote", "origin",
+                                  "--first-push", "--json")
+            self.assertEqual(proc3.returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

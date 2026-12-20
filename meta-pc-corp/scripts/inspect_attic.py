@@ -80,6 +80,7 @@ STRUCTURAL_COMPONENTS = (
 MIGRATION_GITIGNORE_LINES = (
     "workspace/",
     ".attic/runtime/",
+    ".attic/reports/",
     "tasks/",
     "personalization/",
     ".env",
