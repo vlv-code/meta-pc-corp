@@ -1,0 +1,93 @@
+# =============================================================================
+# INERT ARTIFACT (E1/D1, packet h-def9be0a1ba9, F3-(ii)/X2) — this workflow is
+# TEXT ONLY until activation. It performs NO pushes and NO network calls today.
+#
+# ACTIVATION CONDITION (both required — a documented stub, never a silent skip):
+#   1. the repository remote appears (git remote add ...), AND
+#   2. the operator word for push machinery.
+# Until then the sync machinery runs LOCALLY (dry-run is the default):
+#   python meta-pc-corp/scripts/sync_dist_branch.py --source <pinned-rev>
+# The PENDING leg (real-address download + live update) stays honestly PENDING
+# — see the script docstring and the skipped acceptance test
+# test_f1_pending_real_address_download_and_live_update.
+#
+# Wrapper-layer deviation: a hand-added root component in the engine-managed
+# wrapper layer. Documented in .agents/project_knowledge/architecture.md
+# (component map; the framework lock cannot record it — protected-manual-
+# component class) and covered minimally in .agents/project_knowledge/
+# boundaries.md (.github/workflows/** — Red Zone; contact pre-authorized by
+# the operator adjudication h-def9be0a1ba9).
+#
+# Pattern study: meta-project .github/workflows/sync-dist.yml (READ-ONLY
+# reference — adapted, not copied: push-on-work-branch trigger, battery on the
+# dist content, push skipped when identical). Work branch = main (this repo
+# works on main; F1-a2: the dist branch sits ALONGSIDE main — no dev branch
+# here; dist receives ONLY sync commits, never merges).
+# =============================================================================
+name: Sync dist branch
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '.agents/**'
+      - 'meta-pc-corp/docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-dist
+  cancel-in-progress: false
+
+jobs:
+  sync-dist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout dist with full history
+        uses: actions/checkout@v4
+        with:
+          ref: dist
+          fetch-depth: 0
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Mirror the dist set from the pinned rev
+        shell: bash
+        run: |
+          set -eu
+          git config user.name "sync-dist-bot"
+          git config user.email "sync-dist-bot@localhost"
+          python meta-pc-corp/scripts/sync_dist_branch.py \
+            --source "${GITHUB_SHA}" \
+            --target dist \
+            --execute --commit
+      - name: Battery on the FULL pinned-rev composition
+        # F2 semantics (disclosed): the docs/+tests/ exclusion applies to the
+        # DIST set only — the CI battery composes from the FULL pinned-rev
+        # tree (the decision parenthetical: «при выключении — тесты в CI на
+        # том же составе»). X1: the -c core.autocrlf=false LF binding.
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p /tmp/full-rev
+          git -c core.autocrlf=false archive "${GITHUB_SHA}" meta-pc-corp \
+            | tar -x -C /tmp/full-rev --strip-components=1
+          python -B -m unittest discover -s /tmp/full-rev/tests -t /tmp/full-rev -p "test_*.py"
+      - name: Push synced dist (INERT until a remote + operator word exist)
+        shell: bash
+        run: |
+          set -eu
+          if [ -z "$(git remote)" ]; then
+            echo "sync-dist: push leg PENDING — no remote (activation: remote + operator word)."
+            exit 0
+          fi
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/dist 2>/dev/null || echo none)" ]; then
+            echo "sync-dist: nothing to push (already in sync)."
+          else
+            git push origin dist
+            echo "sync-dist: pushed synced dist."
+          fi

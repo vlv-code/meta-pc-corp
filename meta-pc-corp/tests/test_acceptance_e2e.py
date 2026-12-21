@@ -59,9 +59,13 @@ Adversarial negatives (same phase, per the TDD obligation):
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -427,6 +431,474 @@ class TestAcceptanceNegatives(unittest.TestCase):
             [entry["path"] for entry in payload["sections"]["RELEVANT TOOLS"]],
             [_TOOL_REL],
         )
+
+
+class TestDistSyncAcceptance(unittest.TestCase):
+    """E1/D1 Phase-2 (packet h-def9be0a1ba9, operator adjudication VERBATIM):
+    sync-dist publication channel — acceptance families (a)–(g).
+
+    Scope/security: OS-temp fixtures only; the --execute mechanics run against
+    a TEMP git-repo fixture — the REAL repo is touched read-only (dry-run +
+    git archive/rev-parse/status only); NO network; NO push machinery against
+    the real repo (the --push path is inert until a remote + operator word);
+    NO YAML library (structural pins, stdlib-only discipline).
+    """
+
+    WRAPPER_ROOT = Path(__file__).resolve().parents[2]
+    SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync_dist_branch.py"
+
+    # -- helpers ---------------------------------------------------------------
+
+    def _git(self, *args: str, cwd: Path, binary: bool = False):
+        if binary:
+            # encoding/errors would force TEXT mode — the binary path omits them
+            # (the X1 raw-parity pin compares git-object bytes).
+            return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True)
+        return subprocess.run(
+            ["git", *args], cwd=str(cwd), capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
+        )
+
+    def _head(self, repo: Path | None = None) -> str:
+        return self._git("rev-parse", "HEAD", cwd=repo or self.WRAPPER_ROOT).stdout.strip()
+
+    def _build(self, rev: str | None = None, repo_root: Path | None = None):
+        from scripts.sync_dist_branch import build_archive
+
+        return build_archive(rev or self._head(), repo_root=repo_root or self.WRAPPER_ROOT)
+
+    def _extract_map(self, mapping: dict[str, bytes], dest: Path) -> Path:
+        for rel, data in mapping.items():
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return dest
+
+    def _py(self, args: list[str], cwd: Path) -> tuple[int, dict]:
+        proc = subprocess.run(
+            [sys.executable, *args], cwd=str(cwd), capture_output=True,
+            text=True, encoding="utf-8", errors="replace",
+        )
+        try:
+            data = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        except json.JSONDecodeError:
+            data = {"_raw": proc.stdout[:300], "_stderr": proc.stderr[:300]}
+        return proc.returncode, data
+
+    def _cr_member_count(self, tar_bytes: bytes) -> int:
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tf:
+            return sum(
+                1 for m in tf.getmembers()
+                if m.isfile() and b"\r" in tf.extractfile(m).read()
+            )
+
+    def _make_fixture_repo(self, root: Path) -> str:
+        """TEMP repo fixture mirroring the two-layer layout (archive source)."""
+        prod = root / "meta-pc-corp"
+        (prod / "scripts").mkdir(parents=True)
+        (prod / "docs").mkdir()
+        (prod / "plugin.json").write_text('{"name": "meta-pc-corp"}\n', encoding="utf-8")
+        (prod / "scripts" / "tool.py").write_text("# committed tool\n", encoding="utf-8")
+        (prod / "note.md").write_text("# committed note\n", encoding="utf-8")
+        (prod / "scratch_ignored.txt").write_text("ignored\n", encoding="utf-8")
+        (root / ".gitignore").write_text("scratch_ignored.txt\n", encoding="utf-8")
+        self._git("init", "-q", cwd=root)
+        self._git("add", "-A", cwd=root)
+        self._git("-c", "user.name=fixture", "-c", "user.email=fixture@localhost",
+                  "commit", "-q", "-m", "fixture", cwd=root)
+        # The external-doc residue is created AFTER the commit — a file on
+        # disk that was never committed (the real-repo audit-doc shape).
+        (prod / "docs" / "external-audit.md").write_text("# UNTRACKED residue\n", encoding="utf-8")
+        return self._head(repo=root)
+
+    def _scoped_status(self) -> str:
+        """Repo-status snapshot scoped to the paths the script could touch."""
+        proc = self._git("status", "--porcelain", "--", "meta-pc-corp", ".github",
+                         cwd=self.WRAPPER_ROOT)
+        return proc.stdout
+
+    # -- (a) archive-build leg: LF binding, parity, residues, mechanics ------
+
+    def test_a1_archive_build_lf_binding_and_raw_parity(self) -> None:
+        """(a) X1 BINDING: the -c core.autocrlf=false build is CR-free AND
+        raw-identical to the git objects (byte-equality pin)."""
+        full, dist = self._build()
+        self.assertGreater(len(full), 50)
+        self.assertEqual(
+            [rel for rel, data in full.items() if b"\r" in data], [],
+            "LF binding violation: CR bytes in the pinned-rev build",
+        )
+        self.assertEqual([rel for rel, data in dist.items() if b"\r" in data], [])
+        rev = self._head()
+        mismatches = [
+            rel for rel, data in sorted(full.items())
+            if self._git("show", f"{rev}:meta-pc-corp/{rel}",
+                         cwd=self.WRAPPER_ROOT, binary=True).stdout != data
+        ]
+        self.assertEqual(mismatches, [], "raw-parity vs git objects broken")
+
+    def test_a2_plain_archive_counterexample_environment_honest(self) -> None:
+        """(a) X1 counterexample — environment-honest, BOTH branches asserted
+        (no silent skip): plain `git archive` diverges to CRLF exactly when
+        core.autocrlf=true; the LF-flag build is CR-free unconditionally."""
+        rev = self._head()
+        cfg = self._git("config", "--get", "core.autocrlf", cwd=self.WRAPPER_ROOT).stdout.strip()
+        plain_cr = self._cr_member_count(
+            subprocess.run(["git", "archive", f"{rev}:meta-pc-corp"],
+                           cwd=str(self.WRAPPER_ROOT), capture_output=True).stdout
+        )
+        full, _dist = self._build(rev)
+        lf_cr = sum(1 for data in full.values() if b"\r" in data)
+        self.assertEqual(lf_cr, 0)
+        if cfg == "true":
+            self.assertGreater(
+                plain_cr, 0,
+                "counterexample: plain archive should diverge (CRLF) on autocrlf=true",
+            )
+        else:
+            self.assertEqual(plain_cr, 0, "plain archive is LF when autocrlf is not true")
+
+    def test_a3_residue_absence_and_worktree_extras_shape(self) -> None:
+        """(a) residue-absence pin: untracked/gitignored files NEVER enter the
+        archive build (the external-doc shape as the fixture)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "fixture-repo"
+            repo.mkdir()
+            rev = self._make_fixture_repo(repo)
+            full, _dist = self._build(rev, repo_root=repo)
+            self.assertIn("plugin.json", full)
+            self.assertIn("scripts/tool.py", full)
+            self.assertIn("note.md", full)
+            self.assertNotIn("docs/external-audit.md", full)  # untracked
+            self.assertNotIn("scratch_ignored.txt", full)     # gitignored
+            prod = repo / "meta-pc-corp"
+            disk = {p.relative_to(prod).as_posix() for p in prod.rglob("*") if p.is_file()}
+            extras = sorted(disk - set(full))
+            self.assertEqual(extras, ["docs/external-audit.md", "scratch_ignored.txt"])
+
+    def test_a4_dry_run_default_and_execute_mechanics(self) -> None:
+        """(a/F1) dry-run is the DEFAULT against the real repo (read-only
+        proof); --execute refuses without the target branch (F1: branch
+        creation = operator-word topology); the execute mechanics run on a
+        TEMP fixture repo — never the real repo."""
+        self.assertTrue(self.SYNC_SCRIPT.is_file(), "sync script absent")
+        rev = self._head()
+        before = self._scoped_status()
+        rc, d = self._py([str(self.SYNC_SCRIPT), "--source", rev, "--json"], REPO_ROOT)
+        self.assertEqual(rc, 0, d)
+        self.assertEqual(d.get("status"), "OK")
+        self.assertIn("dist_set_files", d)
+        self.assertEqual(self._scoped_status(), before, "dry-run mutated the real repo")
+        # --execute without the dist branch -> honest refusal, zero mutations
+        rc, d = self._py(
+            [str(self.SYNC_SCRIPT), "--source", rev, "--execute", "--commit", "--json"],
+            REPO_ROOT,
+        )
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(d.get("status"), "REFUSED_NO_TARGET_BRANCH")
+        self.assertIn("operator word", json.dumps(d))
+        self.assertEqual(self._scoped_status(), before)
+        # fixture-repo execute mechanics (temp repo ONLY — the fixture carries
+        # the REAL product tree so the fail-closed validation passes; an
+        # ignored stray proves the precise staging keeps it out of the synced
+        # tree). The real repo is NEVER executed against.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "fixture-repo"
+            repo.mkdir()
+            shutil.copytree(
+                REPO_ROOT, repo / "meta-pc-corp",
+                ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"),
+            )
+            (repo / ".gitignore").write_text("scratch_ignored.txt\n", encoding="utf-8")
+            (repo / "scratch_ignored.txt").write_text("ignored stray\n", encoding="utf-8")
+            self._git("init", "-q", cwd=repo)
+            self._git("add", "-A", cwd=repo)
+            self._git("-c", "user.name=fixture", "-c", "user.email=fixture@localhost",
+                      "commit", "-q", "-m", "fixture", cwd=repo)
+            fixture_rev = self._head(repo=repo)
+            self._git("checkout", "-q", "-b", "dist", cwd=repo)
+            rc, d = self._py(
+                [str(self.SYNC_SCRIPT), "--source", fixture_rev, "--target", "dist",
+                 "--execute", "--commit", "--repo-root", str(repo), "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("status"), "SYNCED")
+            _full, dist_set = self._build(fixture_rev, repo_root=repo)
+            tracked = sorted(self._git("ls-files", cwd=repo).stdout.splitlines())
+            self.assertEqual(tracked, sorted(dist_set))
+            msg = self._git("log", "-1", "--format=%B", cwd=repo).stdout
+            self.assertIn(fixture_rev, msg, "sync commit must pin the source SHA (F5)")
+            # push leg: inert until a remote exists (refuses BEFORE any mutation)
+            rc, d = self._py(
+                [str(self.SYNC_SCRIPT), "--source", fixture_rev, "--target", "dist",
+                 "--execute", "--commit", "--push", "--repo-root", str(repo), "--json"],
+                REPO_ROOT,
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(d.get("status"), "REFUSED_NO_REMOTE")
+            self.assertIn("operator word", json.dumps(d))
+            tracked_after = sorted(self._git("ls-files", cwd=repo).stdout.splitlines())
+            self.assertEqual(tracked_after, sorted(dist_set), "push refusal mutated the repo")
+
+    # -- (b) list allow/deny family -------------------------------------------
+
+    def test_b1_dist_set_list_checks_and_exclusion_filter(self) -> None:
+        """(b) allow/deny list family — live arithmetic (X5), never hardcoded:
+        F2 exclusion, skill census vs the product floor, managed floor, no
+        .agents service roles, no traversal, plugin identity at root."""
+        full, dist = self._build()
+        self.assertFalse(
+            [r for r in dist if r.startswith(("docs/", "tests/"))],
+            "F2 exclusion leaked into the dist set",
+        )
+        self.assertTrue(any(r.startswith("docs/") for r in full))
+        self.assertTrue(any(r.startswith("tests/") for r in full))
+        self.assertLess(len(dist), len(full))
+        from scripts.update_attic import EXPECTED_MANAGED_SCRIPTS, EXPECTED_MANAGED_SKILLS
+
+        skills = {
+            r.split("/")[1] for r in dist
+            if r.startswith("skills/") and r.endswith("SKILL.md")
+        }
+        self.assertEqual(skills, set(EXPECTED_MANAGED_SKILLS))
+        managed = {
+            r[len("scripts/"):] for r in dist
+            if r.startswith("scripts/") and r.endswith(".py")
+        }
+        self.assertTrue(
+            set(EXPECTED_MANAGED_SCRIPTS) <= managed,
+            "managed floor incomplete in the dist set",
+        )
+        self.assertFalse([r for r in dist if r.startswith(".agents/")])
+        self.assertFalse([r for r in dist if r.startswith("/") or ".." in Path(r).parts])
+        for name in ("plugin.json", "gemini-extension.json", ".claude-plugin/marketplace.json",
+                     ".cursor-plugin/marketplace.json", "hooks/hooks.json"):
+            self.assertIn(name, dist)
+        pj = json.loads(dist["plugin.json"].decode("utf-8"))
+        self.assertEqual(pj.get("name"), "meta-pc-corp")
+        self.assertIn("$schema", pj)
+        for m in (".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json"):
+            manifest = json.loads(dist[m].decode("utf-8"))
+            self.assertEqual(manifest["plugins"][0]["source"], "./")
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}", dist["hooks/hooks.json"].decode("utf-8"))
+
+    # -- (c) clean-root legs ----------------------------------------------------
+
+    def test_c1_clean_root_chain_on_dist_set(self) -> None:
+        """(c) the clean-root chain on the F2-excluded dist tree (the actual
+        published artifact): init -> HEALTHY_ACTIVE, inspect, privacy walk
+        CLEAN (live count), hooks install + verify PASS (C30 identity)."""
+        _full, dist = self._build()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            root = self._extract_map(dist, tmp_path / "dist-root")
+            ws = tmp_path / "workspace"
+            rc, d = self._py(
+                ["scripts/init_attic.py", "--target", str(ws), "--harness", "codex", "--json"],
+                root,
+            )
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("status"), "OK")
+            self.assertEqual(d.get("state_after"), "HEALTHY_ACTIVE")
+            rc, d = self._py(["scripts/inspect_attic.py", "--target", str(ws), "--json"], root)
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("state"), "HEALTHY_ACTIVE")
+            rc, d = self._py(
+                ["scripts/check_privacy.py", "--profile", "portable-export",
+                 "--audit-tree", "--root", ".", "--json"],
+                root,
+            )
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("status"), "CLEAN")
+            self.assertEqual(d.get("scanned_files"), len(dist), "live count vs dist set")
+            rc, d = self._py(
+                ["hooks/install.py", "install", "--harness", "codex", "--target", str(ws), "--json"],
+                root,
+            )
+            self.assertEqual(rc, 0, d)
+            rc, d = self._py(
+                ["hooks/install.py", "verify", "--harness", "codex", "--target", str(ws), "--json"],
+                root,
+            )
+            self.assertEqual(rc, 0, d)
+            h = d.get("harnesses", {}).get("codex", {})
+            self.assertTrue(h.get("ok"), h)
+            self.assertTrue(h.get("checks", {}).get("config"))
+            self.assertTrue(h.get("checks", {}).get("identity"))
+
+    # -- (d) update/rollback + refusals ------------------------------------------
+
+    def test_d1_update_from_dist_and_rollback_roundtrip(self) -> None:
+        """(d/F5) update-from-dist + rollback via the EXISTING update_attic
+        machinery — the dist tree (excluded set) as the update source."""
+        _full, dist = self._build()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            dist1 = self._extract_map(dist, tmp_path / "dist-rev1")
+            ws = tmp_path / "ws"
+            rc, _d = self._py(
+                ["scripts/init_attic.py", "--target", str(ws), "--harness", "codex", "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(rc, 0)
+            rc, d = self._py(
+                ["scripts/update_attic.py", "check", "--source", str(dist1),
+                 "--target", str(ws), "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("status"), "UP_TO_DATE")
+            dist2 = self._extract_map(dist, tmp_path / "dist-rev2")
+            marker = "# sync-dist fixture rev2 marker\n"
+            recall = dist2 / "scripts" / "recall.py"
+            recall.write_text(marker + recall.read_text(encoding="utf-8"), encoding="utf-8")
+            rc, d = self._py(
+                ["scripts/update_attic.py", "check", "--source", str(dist2),
+                 "--target", str(ws), "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(d.get("status"), "UPDATE_AVAILABLE")
+            rc, d = self._py(
+                ["scripts/update_attic.py", "apply", "--source", str(dist2),
+                 "--target", str(ws), "--confirm-write", "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("status"), "UPDATED")
+            journal = d.get("journal_path")
+            self.assertTrue(journal)
+            deployed = ws / ".attic" / "scripts" / "recall.py"
+            self.assertTrue(deployed.read_text(encoding="utf-8").startswith(marker))
+            rc, d = self._py(
+                ["scripts/update_attic.py", "restore", "--journal", str(ws / journal),
+                 "--target", str(ws), "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(rc, 0, d)
+            self.assertEqual(d.get("status"), "RESTORED")
+            self.assertFalse(
+                deployed.read_text(encoding="utf-8").startswith(marker),
+                "rollback did not remove the rev2 marker",
+            )
+
+    def test_d2_refusals_corrupted_partial_and_version_drift(self) -> None:
+        """(d/F5) refusal shapes: partial/corrupted source -> composition
+        refusal; version drift under --check-report -> REFUSED_STALE_CHECK
+        with zero mutations; junk source -> source refusal family."""
+        _full, dist = self._build()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ws = tmp_path / "ws"
+            self._py(
+                ["scripts/init_attic.py", "--target", str(ws), "--harness", "codex", "--json"],
+                REPO_ROOT,
+            )
+            partial = self._extract_map(dist, tmp_path / "dist-partial")
+            (partial / "scripts" / "recall.py").unlink()
+            rc, d = self._py(
+                ["scripts/update_attic.py", "apply", "--source", str(partial),
+                 "--target", str(ws), "--confirm-write", "--json"],
+                REPO_ROOT,
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(d.get("status"), "REFUSED_SOURCE_COMPOSITION")
+            # version drift: stale check report vs mutated source -> zero mutations
+            dist1 = self._extract_map(dist, tmp_path / "dist-rev1")
+            rc, chk = self._py(
+                ["scripts/update_attic.py", "check", "--source", str(dist1),
+                 "--target", str(ws), "--json"],
+                REPO_ROOT,
+            )
+            self.assertEqual(chk.get("status"), "UP_TO_DATE")
+            report = tmp_path / "check-report.json"
+            report.write_text(json.dumps(chk), encoding="utf-8")
+            drift = self._extract_map(dist, tmp_path / "dist-drift")
+            marker = "# drift marker\n"
+            r2 = drift / "scripts" / "recall.py"
+            r2.write_text(marker + r2.read_text(encoding="utf-8"), encoding="utf-8")
+            rc, d = self._py(
+                ["scripts/update_attic.py", "apply", "--source", str(drift),
+                 "--target", str(ws), "--confirm-write", "--check-report", str(report), "--json"],
+                REPO_ROOT,
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(d.get("status"), "REFUSED_STALE_CHECK")
+            deployed = ws / ".attic" / "scripts" / "recall.py"
+            self.assertFalse(
+                deployed.read_text(encoding="utf-8").startswith(marker),
+                "stale-check refusal mutated the workspace",
+            )
+            # junk source -> source refusal family
+            junk = tmp_path / "junk-source"
+            junk.mkdir()
+            (junk / "plugin.json").write_text('{"name": "meta-pc-corp"}\n', encoding="utf-8")
+            rc, d = self._py(
+                ["scripts/update_attic.py", "check", "--source", str(junk),
+                 "--target", str(ws), "--json"],
+                REPO_ROOT,
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertIn(d.get("status"), ("REFUSED_SOURCE", "REFUSED_SOURCE_COMPOSITION"))
+
+    # -- (e) dist README pins ----------------------------------------------------
+
+    def test_e1_dist_readme_pins(self) -> None:
+        """(e/F6) dist README pins — presence + installation section + no
+        wrapper badge (META-PROJECT:ENTRY never inside the product archive)."""
+        _full, dist = self._build()
+        self.assertIn("README.md", dist)
+        self.assertIn("README.ru.md", dist)
+        readme = dist["README.md"].decode("utf-8")
+        self.assertIn("## Multi-Harness Installation", readme)
+        self.assertIn("hooks/install.py", readme)
+        self.assertNotIn("META-PROJECT:ENTRY", readme)
+        self.assertNotIn("Built with Meta-Project", readme)
+
+    # -- (f) PENDING stub — double surface ---------------------------------------
+
+    @unittest.skip(
+        "PENDING (E1/F4, packet h-def9be0a1ba9): real-address download + live "
+        "update scenario — unblock condition: repository remote appears + "
+        "operator word (activation); never a silent skip"
+    )
+    def test_f1_pending_real_address_download_and_live_update(self) -> None:
+        """Honest PENDING stub — double surface #1 (the skip reason string)."""
+        raise AssertionError("PENDING stub EXECUTED — activation without the operator word")
+
+    def test_f2_pending_doc_line_in_sync_script(self) -> None:
+        """(f) double surface #2 — the sync script documents the PENDING leg
+        (docstring + module constant), matching the skip reason."""
+        import scripts.sync_dist_branch as sync_dist
+
+        doc = sync_dist.__doc__ or ""
+        self.assertIn("PENDING", doc)
+        self.assertIn("remote", doc)
+        self.assertIn("operator word", doc)
+        self.assertEqual(
+            sync_dist.PENDING_UNBLOCK_CONDITION,
+            "repository remote appears + operator word (activation)",
+        )
+
+    # -- (g) inert workflow artifact ---------------------------------------------
+
+    def test_g1_inert_workflow_structural_pins(self) -> None:
+        """(g/F3-(ii)/X2) the inert workflow artifact — structural pins, NO
+        YAML library (stdlib-only discipline); activation condition documented
+        in the header."""
+        yaml_path = self.WRAPPER_ROOT / ".github" / "workflows" / "sync-dist.yml"
+        self.assertTrue(yaml_path.is_file(), "inert workflow artifact absent (F3-(ii))")
+        text = yaml_path.read_text(encoding="utf-8")
+        self.assertNotIn("\t", text, "YAML forbids tabs")
+        self.assertIn("INERT ARTIFACT", text)
+        self.assertIn("ACTIVATION CONDITION", text)
+        first_key = next(
+            ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")
+        )
+        self.assertTrue(first_key.startswith("name:"), first_key)
+        for needle in ("on:", "push:", "workflow_dispatch:", "jobs:", "sync-dist:", "runs-on:",
+                       "actions/checkout", "meta-pc-corp/scripts/sync_dist_branch.py"):
+            self.assertIn(needle, text)
 
 
 if __name__ == "__main__":
