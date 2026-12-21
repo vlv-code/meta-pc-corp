@@ -215,7 +215,7 @@ def export_artifact(
     try:
         rel = normalize_relpath(source_relpath, root_res)
     except ValueError as exc:
-        return {"status": "REFUSED_PATH", "reason": f"invalid source path: {exc}"}
+        return {"status": "REFUSED_PATH", "reason": _refused_path_reason(exc)}
 
     src_path = root_res / rel
     if not src_path.is_file():
@@ -237,8 +237,8 @@ def export_artifact(
     except OSError as exc:
         return {
             "status": "ERROR",
-            "source": rel,
-            "reason": _scrub_root(f"cannot read source: {exc}", root_res),
+            "source": _response_alias(rel),
+            "reason": _scrubbed_source_reason("cannot read source", exc, rel, root_res),
         }
     if _is_binary(raw_bytes):
         return {
@@ -251,8 +251,8 @@ def export_artifact(
     except UnicodeDecodeError as exc:
         return {
             "status": "ERROR",
-            "source": rel,
-            "reason": _scrub_root(f"cannot decode source as UTF-8: {exc}", root_res),
+            "source": _response_alias(rel),
+            "reason": _scrubbed_source_reason("cannot decode source as UTF-8", exc, rel, root_res),
         }
 
     try:
@@ -421,7 +421,7 @@ def export_context_pack(
             try:
                 rel = normalize_relpath(raw, root_res)
             except ValueError as exc:
-                return {"status": "REFUSED_PATH", "reason": f"invalid source path: {exc}"}
+                return {"status": "REFUSED_PATH", "reason": _refused_path_reason(exc)}
             if rel in seen:
                 continue
             seen.add(rel)
@@ -435,23 +435,29 @@ def export_context_pack(
                 }
             # F2 (guardian h-fdefd3705ccc): scrub OS exception text through the
             # same root scrubbing applied to emitted reports (see export_artifact).
+            # Bug 4 (h-31050a5808cf): the emitted source is ALIASED and the
+            # exception-text residue alias-substitutes the rel spellings.
             try:
                 data = src.read_bytes()
             except OSError as exc:
                 return {
                     "status": "ERROR",
-                    "source": rel,
-                    "reason": _scrub_root(f"cannot read source: {exc}", root_res),
+                    "source": _response_alias(rel),
+                    "reason": _scrubbed_source_reason("cannot read source", exc, rel, root_res),
                 }
             if _is_binary(data):
-                return {"status": "REFUSED_BINARY", "source": rel, "reason": _BINARY_REASON}
+                return {
+                    "status": "REFUSED_BINARY",
+                    "source": _response_alias(rel),
+                    "reason": _BINARY_REASON,
+                }
             try:
                 text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             except UnicodeDecodeError as exc:
                 return {
                     "status": "ERROR",
-                    "source": rel,
-                    "reason": _scrub_root(f"cannot decode source: {exc}", root_res),
+                    "source": _response_alias(rel),
+                    "reason": _scrubbed_source_reason("cannot decode source", exc, rel, root_res),
                 }
             pages.append((rel, text))
     elif query and query.strip():
@@ -563,6 +569,40 @@ def _scrub_root(message: str, root: Path) -> str:
         if variant:
             message = message.replace(variant, _REPORT_PATH_PLACEHOLDER)
     return message
+
+
+def _scrubbed_source_reason(prefix: str, exc: BaseException, rel: str, root_res: Path) -> str:
+    """F2 root-scrub + Bug 4 aliasing of an emitted read/decode reason.
+
+    OS exception text can carry the source path itself; after the root is
+    replaced, every spelling of ``rel`` is routed through the response
+    alias — an identifier-class filename must not survive as a
+    root-scrubbed residue (h-31050a5808cf). Clean paths alias-pass-through:
+    the substitution is skipped entirely, keeping the F2 text byte-identical.
+    """
+    text = _scrub_root(f"{prefix}: {exc}", root_res)
+    alias = _response_alias(rel)
+    if alias != rel:
+        for variant in (rel.replace("/", "\\\\"), rel.replace("/", "\\"), rel):
+            if variant:
+                text = text.replace(variant, alias)
+    return text
+
+
+def _refused_path_reason(exc: ValueError) -> str:
+    """REFUSED_PATH reason WITHOUT echoing the exception text.
+
+    Bug 4 audit (h-31050a5808cf, same-class extension): ``Path.relative_to``'s
+    ValueError embeds the resolved ABSOLUTE path (LOCAL_USER_PATH class);
+    export responses never carry it (backlog §5 report hygiene). The NUL
+    rejection is our own static text — it stays diagnosable.
+    """
+    if "NUL byte" in str(exc):
+        return "invalid source path: path contains NUL byte"
+    return (
+        "invalid source path: traversal or malformed input "
+        "(exception text withheld from export responses)"
+    )
 
 
 def _emit_error(message: str, *, as_json: bool, rc: int = 2) -> int:

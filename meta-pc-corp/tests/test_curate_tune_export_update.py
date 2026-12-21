@@ -2400,6 +2400,154 @@ class TestExportOSErrorScrubbing(unittest.TestCase):
         self.assertNotIn(raw_root, res_pack["reason"])
 
 
+class TestExportRawIdentifierLeak(unittest.TestCase):
+    """Bug 4 (h-31050a5808cf): PII-class file names must never leak raw.
+
+    v1.3 E1 aliased the not-found/query/success legs, but the ERROR legs
+    still emitted the RAW ``rel`` (OSError / REFUSED_BINARY /
+    UnicodeDecodeError — in BOTH export_artifact and export_context_pack),
+    and the F2-era exception text carried the raw file name as a
+    root-scrubbed residue. Invariant: every emitted ``source`` routes
+    through ``_response_alias``; exception-text residues alias-substitute
+    the rel spellings; REFUSED_PATH never echoes ValueError text
+    (``Path.relative_to`` embeds the resolved ABSOLUTE path — audit-found
+    same-class extension, disclosed in the report).
+    """
+
+    MARKER = "decoy.person" + "@sampleunit." + "corp"  # split-concatenation (gate discipline)
+
+    def setUp(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        init_workspace(self.root, harness="codex")
+        (self.root / "knowledge" / "organization").mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _pii_doc(self, suffix: str = ".md") -> tuple[str, Path]:
+        rel = "knowledge/organization/" + self.MARKER + suffix
+        doc = self.root / rel
+        doc.write_text("Clean text\n", encoding="utf-8")
+        return rel, doc
+
+    def test_oserror_branch_aliases_source_and_reason_residue(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        rel, doc = self._pii_doc()
+        abs_doc = str(doc.resolve())
+
+        with mock.patch.object(
+            Path, "read_bytes", side_effect=OSError(13, "Permission denied", abs_doc)
+        ):
+            res_art = exp_mod.export_artifact(self.root, rel)
+            res_pack = exp_mod.export_context_pack(
+                self.root, relpaths=[rel]
+            )
+
+        for res in (res_art, res_pack):
+            with self.subTest(status=res["status"]):
+                self.assertEqual(res["status"], "ERROR")
+                self.assertNotIn(self.MARKER, str(res["source"]), "raw PII name in source")
+                self.assertTrue(str(res["source"]).startswith("export-page-"), res["source"])
+                self.assertNotIn(self.MARKER, res["reason"], "PII residue in reason")
+                # F2 semantics preserved: root-scrubbed reason, prefix intact
+                self.assertIn("cannot read source", res["reason"])
+                self.assertIn("<SANITIZED_PATH>", res["reason"])
+
+        # CLI leg: rc != 0 and the emitted report carries the alias, never the raw name
+        buf = io.StringIO()
+        with mock.patch.object(
+            Path, "read_bytes", side_effect=OSError(13, "Permission denied", abs_doc)
+        ), redirect_stdout(buf):
+            rc = exp_mod.main(
+                ["artifact", "--root", str(self.root), "--path", rel, "--json"]
+            )
+        self.assertEqual(rc, 2)
+        self.assertNotIn(self.MARKER, buf.getvalue())
+        self.assertIn("export-page-", buf.getvalue())
+
+    def test_binary_branch_aliases_source_pii_and_binary(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        # adversarial (packet §2): a name that is PII AND binary
+        rel = "knowledge/organization/" + self.MARKER + ".bin"
+        doc = self.root / rel
+        doc.write_bytes(b"\x00\x01\x02\x03opaque fixture binary\x00\xfe\xff")
+
+        res_art = exp_mod.export_artifact(self.root, rel)
+        res_pack = exp_mod.export_context_pack(self.root, relpaths=[rel])
+
+        self.assertEqual(res_art["status"], "REFUSED_BINARY")
+        self.assertEqual(res_pack["status"], "REFUSED_BINARY")
+        for res in (res_art, res_pack):
+            with self.subTest(status=res["status"]):
+                self.assertNotIn(self.MARKER, str(res["source"]), "raw PII name in source")
+                self.assertTrue(str(res["source"]).startswith("export-page-"), res["source"])
+                self.assertTrue(str(res["source"]).endswith(".bin"))
+
+    def test_decode_branch_aliases_source(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        rel, _doc = self._pii_doc()
+
+        # The decode leg is defense-in-depth behind the binary sniff (invalid
+        # UTF-8 counts as binary): neutralize the sniff so the invalid bytes
+        # reach the decode handler — the F2 model.
+        with mock.patch.object(exp_mod, "_is_binary", return_value=False), mock.patch.object(
+            Path, "read_bytes", return_value=b"\xff\xfe bad bytes"
+        ):
+            res_art = exp_mod.export_artifact(self.root, rel)
+            res_pack = exp_mod.export_context_pack(
+                self.root, relpaths=[rel]
+            )
+
+        legs = ((res_art, "cannot decode source as UTF-8"), (res_pack, "cannot decode source"))
+        for res, prefix in legs:
+            with self.subTest(prefix=prefix):
+                self.assertEqual(res["status"], "ERROR")
+                self.assertNotIn(self.MARKER, str(res["source"]), "raw PII name in source")
+                self.assertTrue(str(res["source"]).startswith("export-page-"), res["source"])
+                self.assertIn(prefix, res["reason"])
+
+    def test_not_found_branch_pii_no_regression(self) -> None:
+        import scripts.export_sanitized as exp_mod
+
+        rel = "knowledge/organization/" + self.MARKER + "-missing.md"  # never created
+
+        res_art = exp_mod.export_artifact(self.root, rel)
+        res_pack = exp_mod.export_context_pack(self.root, relpaths=[rel])
+
+        for res in (res_art, res_pack):
+            with self.subTest(status=res["status"]):
+                self.assertEqual(res["status"], "ERROR")
+                self.assertTrue(str(res["source"]).startswith("export-page-"), res["source"])
+                self.assertNotIn(self.MARKER, json.dumps(res))
+                self.assertIn("source file not found", res["reason"])
+
+    def test_refused_path_reason_withholds_absolute_path_text(self) -> None:
+        # Audit-found (same-class extension, disclosed): Path.relative_to's
+        # ValueError embeds the resolved ABSOLUTE path (LOCAL_USER_PATH class)
+        # — export responses never echo it.
+        import scripts.export_sanitized as exp_mod
+
+        res_art = exp_mod.export_artifact(self.root, "../outside.md")
+        res_pack = exp_mod.export_context_pack(self.root, relpaths=["../outside.md"])
+
+        for res in (res_art, res_pack):
+            with self.subTest(status=res["status"]):
+                self.assertEqual(res["status"], "REFUSED_PATH")
+                self.assertIn("invalid source path", res["reason"])
+                self.assertNotIn("is not in the subpath", res["reason"])
+
+        # The NUL leg stays diagnosable (our own static text — safe to name)
+        res_nul = exp_mod.export_artifact(self.root, "knowledge/\x00bad.md")
+        self.assertEqual(res_nul["status"], "REFUSED_PATH")
+        self.assertIn("NUL byte", res_nul["reason"])
+
+
 def _canon_hash(data: bytes) -> str:
     """Contract hash: canonical line endings (CRLF/CR -> LF), then SHA-256."""
     import hashlib

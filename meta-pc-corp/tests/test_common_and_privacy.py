@@ -1743,6 +1743,71 @@ class TestPushVerdictLane(unittest.TestCase):
                                   "--first-push", "--json")
             self.assertEqual(proc3.returncode, 2)
 
+    # -- Bug 1 (h-31050a5808cf): non-ASCII (Cyrillic) paths in the lane ----
+
+    def test_bug1_nonascii_paths_resolve_in_verdict_lane(self):
+        # The G1 enumeration reads paths from `git log -M --name-status`;
+        # WITHOUT core.quotepath=false git C-quotes non-ASCII paths, the
+        # `<sha>:<path>` blob spec never resolves and the whole lane
+        # fail-closes REFUSED_READ_ERROR. The product ships RU docs: this
+        # broke the hive-push lane for real content.
+        cyr = "experience/отчёт-заметок.md"
+        cyr2 = "experience/новая-запись.md"
+        ascii_rel = "experience/clean-notes.md"
+        clean = "# Clean knowledge\n\nNothing sensitive here.\n"
+
+        # (a) pure-Cyrillic path, first-push full-history range
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, cyr, clean)
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: cyrillic notes")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="cyrillic"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+                artifact = json.loads(
+                    Path(payload["verdict_path"]).read_text(encoding="utf-8")
+                )
+                self.assertIn(cyr, artifact["composition_map"])
+
+        # (b) adversarial: mixed ASCII + Cyrillic in ONE commit
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, ascii_rel, clean)
+            self._clean_workspace(root, cyr, clean)
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: mixed ASCII + Cyrillic")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="mixed"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+                artifact = json.loads(
+                    Path(payload["verdict_path"]).read_text(encoding="utf-8")
+                )
+                self.assertIn(ascii_rel, artifact["composition_map"])
+                self.assertIn(cyr, artifact["composition_map"])
+
+        # (c) adversarial: non-ASCII AND renamed inside the range (-M line)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            self._clean_workspace(root, cyr, clean)
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: cyrillic original")
+            self._git(root, "mv", cyr, cyr2)
+            self._commit(root, "commit B: rename")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="renamed"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+                artifact = json.loads(
+                    Path(payload["verdict_path"]).read_text(encoding="utf-8")
+                )
+                # the old path is deleted at the tip -> absent from the
+                # composition; the new path binds the tip blob
+                self.assertIn(cyr2, artifact["composition_map"])
+                self.assertNotIn(cyr, artifact["composition_map"])
+
 
 # ---------------------------------------------------------------------------
 # D2/R2 PHASE-2 (adjudicated packet h-c21f0e2eb3b5, H1-A/H2-B/H3/H8): the

@@ -2224,6 +2224,109 @@ class TestRepairAttic(unittest.TestCase):
             self.assertEqual(payload["status"], "OK")
             self.assertTrue((root / ".attic" / "index.md").is_file())
 
+    # -- Bug 5c (h-31050a5808cf; A4 RE-ADJUDICATION): the .attic/scripts/
+    # redeployment path is the file's ONLY Red-Zone write — Write-Policy gated
+    # (general scope, the A4 vocabulary); the index rebuild + report write stay
+    # UNGATED (restorative/idempotent — operator disposition). The fixture's
+    # init deploys the deny-default work.md -> the gate is ACTIVE here. ----
+
+    def test_bug5c_bare_repair_refused_without_confirm(self):
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            recall = root / ".attic" / "scripts" / "recall.py"
+            self.assertFalse(recall.is_file(), "the fixture deletes the module")
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+                res = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+            self.assertEqual(res["rc"], 1)
+            # the refusal names BOTH authorization paths (A4 invariant)
+            self.assertIn("--confirm-write", res["reason"])
+            self.assertIn("ATTIC_ALLOW_WRITE", res["reason"])
+            # fail-closed: zero mutations — nothing redeployed, no index, no report
+            self.assertFalse(recall.is_file())
+            self.assertFalse((root / ".attic" / "index.md").exists())
+            reports_dir = root / ".attic" / "reports"
+            written = (
+                list(reports_dir.glob("repair-*.json")) if reports_dir.is_dir() else []
+            )
+            self.assertEqual(written, [], "refusal must not write a report")
+
+    def test_bug5c_confirm_flag_authorizes_without_env(self):
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+                res = repair_workspace(root, source_repo=REPO_ROOT, confirm=True)
+            self.assertEqual(res["status"], "OK", res)
+            self.assertTrue((root / ".attic" / "scripts" / "recall.py").is_file())
+            # honest visibility: the write-log fragment rides result AND report
+            self.assertEqual(res.get("write_authorization"), "flag")
+            self.assertEqual(res.get("write_override"), True)
+            report = json.loads((root / res["report_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(report.get("write_authorization"), "flag")
+
+    def test_bug5c_env_only_authorizes_general_scope(self):
+        # Adversarial (packet §2 Bug 5c): general scope is env-valid — the
+        # adjudicated A4 vocabulary (flag OR exact-value env).
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+                res = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertEqual(res["status"], "OK", res)
+            self.assertEqual(res.get("write_authorization"), "env")
+
+    def test_bug5c_no_missing_modules_gate_not_engaged(self):
+        # Adversarial (packet §2): a target with NO missing modules — the gate
+        # does not engage; the no-op repair proceeds byte-identical (pins the
+        # chosen behavior: the gate scopes the redeployment path only).
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            first = repair_workspace(root, source_repo=REPO_ROOT, confirm=True)
+            self.assertTrue(first["redeployed"])
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+                second = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertEqual(second["status"], "OK")
+            self.assertEqual(second["redeployed"], [])
+            # gate never engaged -> no write-log fragment (byte-identical no-op)
+            self.assertNotIn("write_authorization", second)
+
+    def test_bug5c_cli_confirm_write_flag(self):
+        from scripts.repair_attic import main as repair_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}), redirect_stdout(out):
+                rc_bare = repair_main(
+                    ["--target", str(root), "--source", str(REPO_ROOT), "--json"]
+                )
+            payload = json.loads(out.getvalue())
+            self.assertEqual(rc_bare, 1)
+            self.assertEqual(payload["status"], "REFUSED_WRITE_POLICY")
+            self.assertFalse((root / ".attic" / "scripts" / "recall.py").is_file())
+
+            out2 = io.StringIO()
+            with redirect_stdout(out2):
+                rc_flag = repair_main(
+                    ["--target", str(root), "--source", str(REPO_ROOT),
+                     "--confirm-write", "--json"]
+                )
+            self.assertEqual(rc_flag, 0)
+            self.assertEqual(json.loads(out2.getvalue())["status"], "OK")
+            self.assertTrue((root / ".attic" / "scripts" / "recall.py").is_file())
+
 
 class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
     """Assignment 4 s4 (library enforcement; h-a4a3426c8e96 / A1 h-5254293b255a).
