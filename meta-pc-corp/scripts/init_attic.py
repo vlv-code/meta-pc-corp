@@ -18,6 +18,7 @@ try:
         SCHEMA_VERSION,
         atomic_write_text,
         normalize_relpath,
+        parse_frontmatter,
         today_iso,
         utc_now_iso,
         workspace_lock,
@@ -37,6 +38,7 @@ except ImportError:
         SCHEMA_VERSION,
         atomic_write_text,
         normalize_relpath,
+        parse_frontmatter,
         today_iso,
         utc_now_iso,
         workspace_lock,
@@ -91,7 +93,12 @@ _PROBE_TOOLS = (
     "python",
 )
 
-_CUSTOM_NOTES_HEADING = "## Custom Notes"
+# D3/O1 (adjudicated F4-A, packet h-adea16f97d7b): the managed-block markers
+# for knowledge/environment/host-profile.md — refresh regenerates ONLY the
+# block; everything outside is preserved VERBATIM (the Fact-2 data-loss
+# class is dead by construction).
+_HOST_MANAGED_BEGIN = "<!-- HOST-MANAGED:BEGIN -->"
+_HOST_MANAGED_END = "<!-- HOST-MANAGED:END -->"
 
 
 def probe_host_environment() -> dict[str, object]:
@@ -110,11 +117,18 @@ def probe_host_environment() -> dict[str, object]:
 
 
 def _render_host_profile(host_info: dict[str, object], existing_text: str | None) -> str:
+    """D3/O1 (adjudicated F4-A): managed-block rendering — the frontmatter +
+    the HOST-MANAGED block are regenerated; the OUTSIDE region (free-text,
+    notes, migrated legacy content) is preserved BYTE-EXACTLY. Migration for
+    pre-block pages is NON-DESTRUCTIVE: the whole legacy body rides below
+    the fresh block as the outside region (markers inserted, nothing
+    discarded, no silent re-render). Same-day same-host re-runs are
+    byte-stable (the date fields change daily — disclosed)."""
     today = today_iso()
     tools = host_info.get("available_tools", [])
     tools_str = ", ".join(f"`{t}`" for t in tools) if isinstance(tools, list) and tools else "(none detected)"
 
-    lines = [
+    head = [
         "---",
         "title: Host Environment Profile",
         "kind: source-recipe",
@@ -125,6 +139,7 @@ def _render_host_profile(host_info: dict[str, object], existing_text: str | None
         f"last_verified: {today}",
         "---",
         "",
+        _HOST_MANAGED_BEGIN,
         "# Host Environment Profile",
         "",
         "> Auto-generated read-only `source-recipe` by `.attic/scripts/init_attic.py --probe-host`.",
@@ -136,16 +151,27 @@ def _render_host_profile(host_info: dict[str, object], existing_text: str | None
         f"| Python | `{host_info.get('python_version', '')}` |",
         f"| Shell | `{host_info.get('shell', 'unknown')}` |",
         f"| Available tools | {tools_str} |",
-        "",
+        _HOST_MANAGED_END,
     ]
 
-    if existing_text and _CUSTOM_NOTES_HEADING in existing_text:
-        idx = existing_text.index(_CUSTOM_NOTES_HEADING)
-        custom_tail = existing_text[idx:].rstrip("\r\n") + "\n"
-        lines.append(custom_tail.rstrip("\n"))
-        lines.append("")
-
-    return "\n".join(lines)
+    outside_tail = ""
+    if existing_text:
+        normalized = existing_text.replace("\r\n", "\n").replace("\r", "\n")
+        end_key = _HOST_MANAGED_END + "\n"
+        if end_key in normalized:
+            # Marked page: the outside region rides BELOW the END line verbatim.
+            outside_tail = normalized.split(end_key, 1)[1]
+        elif _HOST_MANAGED_END in normalized:
+            # END marker at EOF without a trailing newline.
+            outside_tail = normalized.split(_HOST_MANAGED_END, 1)[1].lstrip("\n")
+        else:
+            # Migration (non-destructive): the whole legacy body — generated
+            # table, user edits, notes — becomes the outside region.
+            _legacy_meta, legacy_body = parse_frontmatter(existing_text)
+            outside_tail = legacy_body.lstrip("\n")
+    if outside_tail:
+        head.append(outside_tail.rstrip("\n"))
+    return "\n".join(head) + "\n"
 
 
 def _walk_sorted_files(directory: Path) -> list[tuple[Path, str]]:
@@ -272,7 +298,7 @@ def _sync_text_or_bytes(
 def _init_write_phase(
     target_path: Path,
     *,
-    harness_name: str,
+    harness_name: str | None,
     templates_dir: Path,
     scripts_src_dir: Path,
     skills_src_dir: Path,
@@ -280,6 +306,7 @@ def _init_write_phase(
     state_before: str,
     dry_run: bool,
     probe_host: bool,
+    nonempty_confirmed: bool,
     write_log: dict[str, object] | None,
     write_confirm: bool | None,
 ) -> dict[str, object]:
@@ -423,7 +450,14 @@ def _init_write_phase(
         if isinstance(raw_harnesses, list)
         else []
     )
-    merged_harnesses = sorted({*existing_harnesses, harness_name})
+    # D3/O1 (adjudicated F4-A sentinel): the merge fires ONLY on an
+    # EXPLICIT harness — --probe-host alone never registers (the generic
+    # placeholder no longer sticks at the mechanism level).
+    merged_harnesses = (
+        sorted({*existing_harnesses, harness_name})
+        if harness_name
+        else sorted(existing_harnesses)
+    )
 
     attic_payload = {
         **existing_attic,
@@ -507,6 +541,8 @@ def _init_write_phase(
         "updated": updated_files,
         "skipped": skipped_existing,
         "warnings": list(after.get("issues", [])),  # type: ignore[arg-type]
+        # D3/O1 (adjudicated F3): the deliberate-deployment consent log.
+        "nonempty_target_confirmed": bool(nonempty_confirmed),
         # v1.2 §B (s2): Write-Policy authorization log (empty when the gate
         # is inactive or no authorization was exercised via the CLI surface).
         **(write_log or {}),
@@ -533,16 +569,25 @@ def _init_write_phase(
 def init_workspace(
     target: Path,
     *,
-    harness: str = "generic",
+    harness: str | None = None,
     probe_host: bool = False,
     dry_run: bool = False,
     force_foreign: bool = False,
+    nonempty_consent: bool = False,
     source_repo: Path | None = None,
     access_profile: str = DEFAULT_ACCESS_PROFILE,
     write_log: dict[str, object] | None = None,
     write_confirm: bool | None = None,
 ) -> dict[str, object]:
     """Initialize or idempotently update a meta-pc-corp attic workspace.
+
+    D3/O1 (adjudicated F4-A/F3-B+A, packet h-adea16f97d7b): ``harness``
+    defaults to the None sentinel — the registration merge fires ONLY on an
+    EXPLICIT harness (the generic placeholder never sticks on re-runs;
+    FIRST-init behavior: nothing is registered without an explicit name —
+    disclosed). ``nonempty_consent`` is the deliberate-deployment consent
+    for a NON-EMPTY unmarked NONE target (absent → REFUSED_NONEMPTY_TARGET;
+    given → deploys and the consent is logged in the init report).
 
     ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
     fragment merged into the init report for honest visibility. The Write-Policy
@@ -558,7 +603,9 @@ def init_workspace(
     historical library contract (gate stays CLI-side).
     """
     target_path = Path(target).resolve()
-    harness_name = harness.strip() if isinstance(harness, str) and harness.strip() else "generic"
+    # D3/O1 (F4-A sentinel): None stays None — nothing is registered absent
+    # an EXPLICIT harness name.
+    harness_name = harness.strip() if isinstance(harness, str) and harness.strip() else None
 
     # Fail closed on unknown access profiles BEFORE any workspace write.
     try:
@@ -605,6 +652,33 @@ def init_workspace(
             "reason": "foreign workspace markers detected; pass force_foreign=True / --force-foreign to proceed",
             "rc": 1,
         }
+
+    # D3/O1 (adjudicated F3-B+A, packet h-adea16f97d7b): NONE + NON-EMPTY +
+    # unmarked target → deliberate deployment REQUIRES explicit consent
+    # (shape mirrors the --force-foreign/--confirm-write family — H8
+    # precedent: reuse primitive shapes, no new machinery). The marked-foreign
+    # path above and the empty-target path stay UNTOUCHED.
+    nonempty_confirmed = False
+    if state_before == "NONE" and target_path.is_dir():
+        try:
+            target_nonempty = any(target_path.iterdir())
+        except OSError:
+            target_nonempty = False
+        if target_nonempty and not nonempty_consent:
+            return {
+                "status": "REFUSED_NONEMPTY_TARGET",
+                "target": target_path.as_posix(),
+                "harness": harness_name,
+                "state_before": state_before,
+                "issues": before["issues"],
+                "reason": (
+                    "target directory is non-empty without attic markers; "
+                    "deliberate deployment requires explicit consent "
+                    "(pass nonempty_consent=True / --confirm-nonempty)"
+                ),
+                "rc": 1,
+            }
+        nonempty_confirmed = target_nonempty
 
     repo_root = (
         Path(source_repo).resolve()
@@ -667,6 +741,7 @@ def init_workspace(
         state_before=state_before,
         dry_run=dry_run,
         probe_host=probe_host,
+        nonempty_confirmed=nonempty_confirmed,
         write_log=write_log,
         write_confirm=write_confirm,
     )
@@ -678,7 +753,19 @@ def main(argv: list[str] | None = None) -> int:
         description="Non-destructive initializer for meta-pc-corp attic workspaces.",
     )
     parser.add_argument("--target", default=".", help="Target workspace directory (default: .)")
-    parser.add_argument("--harness", default="generic", help="Harness identifier (default: generic)")
+    parser.add_argument(
+        "--harness",
+        default=None,
+        help="Harness identifier — registered ONLY when explicitly passed "
+        "(D3/O1 F4-A sentinel: absent → nothing is registered; the generic "
+        "placeholder never sticks on re-runs)",
+    )
+    parser.add_argument(
+        "--confirm-nonempty",
+        action="store_true",
+        help="D3/O1 (F3): explicit consent to deploy into a NON-EMPTY target "
+        "without attic markers (deliberate deployment; logged in the init report)",
+    )
     parser.add_argument(
         "--probe-host",
         action="store_true",
@@ -748,6 +835,7 @@ def main(argv: list[str] | None = None) -> int:
             probe_host=bool(args.probe_host),
             dry_run=bool(args.dry_run),
             force_foreign=bool(args.force_foreign),
+            nonempty_consent=bool(args.confirm_nonempty),
             access_profile=args.access_profile,
             write_log=write_log or None,
             # v1.3 U2 JC3: CLI-surface consent fragment — the mutation phase
@@ -767,7 +855,8 @@ def main(argv: list[str] | None = None) -> int:
     status = str(result.get("status", "ERROR"))
     if status in ("OK", "DRY_RUN"):
         rc = 0
-    elif status == "REFUSED_FOREIGN_WORKSPACE":
+    elif status in ("REFUSED_FOREIGN_WORKSPACE", "REFUSED_NONEMPTY_TARGET"):
+        # D3/O1 (F3): the non-empty-target refusal mirrors the foreign family.
         rc = 1
     else:
         rc = 2

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,8 @@ try:
     from scripts.build_index import collect_book_state
     from scripts.check_access import parse_access_policy
     from scripts.check_boundaries import parse_boundaries
+    # D3/O1 (adjudicated F6-A): the sanctioned read path for the agent book.
+    from scripts.task_ledger import read_entries
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION
@@ -36,6 +39,8 @@ except ImportError:
     from scripts.build_index import collect_book_state
     from scripts.check_access import parse_access_policy
     from scripts.check_boundaries import parse_boundaries
+    # D3/O1 (adjudicated F6-A): the sanctioned read path for the agent book.
+    from scripts.task_ledger import read_entries
 
 CANONICAL_STATES = (
     "NONE",
@@ -108,6 +113,7 @@ def _empty_metrics() -> dict[str, object]:
         "workflows_count": 0,
         "open_tasks": 0,
         "open_probes": 0,
+        "agent_tasks": None,
     }
 
 
@@ -138,6 +144,28 @@ def _collect_metrics(target: Path, issues: list[str]) -> dict[str, object]:
             f"catalog mark [{item['real_state']}]: {item['path']} "
             f"(declares {item['declared_status']})"
         )
+    # D3/O1 (adjudicated F6-A, packet h-adea16f97d7b): the agent task book
+    # enters diagnostics through the SANCTIONED read path (one read path, two
+    # projections — the count feeds build_index F5; the detail lives here and
+    # in the recovery projection). A MALFORMED/ERROR book is consumed
+    # best-effort as an honest issue (structural-drift R5 discipline — never
+    # raises). The USER book is NEVER read here (privacy boundary R6).
+    agent_book = read_entries(target, book="agent")
+    agent_tasks: dict[str, Any] | None
+    if isinstance(agent_book, dict) and agent_book.get("status") == "OK":
+        counts = agent_book.get("counts") or {}
+        agent_tasks = {
+            "open": int(counts.get("open", 0)),
+            "in_flight": int(counts.get("in-flight", 0)),
+            "done": int(counts.get("done", 0)),
+            "total": int(counts.get("total", 0)),
+            "checkpoint": _agent_checkpoint_projection(agent_book),
+        }
+    else:
+        reason = str(agent_book.get("reason", "unreadable")) if isinstance(agent_book, dict) else "unreadable"
+        status_name = str(agent_book.get("status", "ERROR")) if isinstance(agent_book, dict) else "ERROR"
+        issues.append(f"agent task book {status_name}: {reason}")
+        agent_tasks = None
     return {
         "knowledge_count": len(book.get("knowledge", [])),  # type: ignore[arg-type]
         "stale_recipes": list(book.get("stale_recipes", [])),  # type: ignore[arg-type]
@@ -149,6 +177,7 @@ def _collect_metrics(target: Path, issues: list[str]) -> dict[str, object]:
         "workflows_count": len(book.get("workflows", [])),  # type: ignore[arg-type]
         "open_tasks": int(book.get("open_tasks", 0)),  # type: ignore[arg-type]
         "open_probes": int(book.get("open_probes", 0)),  # type: ignore[arg-type]
+        "agent_tasks": agent_tasks,
     }
 
 
@@ -170,6 +199,119 @@ def _has_attic_scripts(target: Path) -> bool:
         return any(p.is_file() and p.suffix == ".py" for p in scripts_dir.iterdir())
     except OSError:
         return False
+
+
+def _agent_checkpoint_projection(agent_book: dict[str, Any]) -> dict[str, str | None] | None:
+    """D3/O1 (adjudicated F6-A/F2-A): the checkpoint projection — goal/next
+    of the MOST RECENT open row (timestamp order; ties → later book
+    position). Shared by the inspect metrics and the repair report (one
+    projection, two consumers). ``None`` when no open row carries a
+    checkpoint. The USER book is never a projection source (privacy R6)."""
+    rows = agent_book.get("rows") or []
+    latest: dict[str, Any] | None = None
+    for row in rows:
+        if row.get("status") != "open":
+            continue
+        if latest is None or str(row.get("timestamp", "")) >= str(latest.get("timestamp", "")):
+            latest = row
+    if latest is None or not latest.get("checkpoint"):
+        return None
+    cp = latest["checkpoint"]
+    return {"goal": cp.get("goal"), "next": cp.get("next")}
+
+
+def _workability_assessment(
+    target_res: Path,
+    source_repo: Path | None,
+    local_run: bool,
+) -> dict[str, Any]:
+    """D3/O1 (adjudicated F1-C, packet h-adea16f97d7b): the ORTHOGONAL
+    workability dimension — required module set completeness vs the source
+    product tree, index reachability (the index is GENERATED — absence is
+    detectable and rebuildable), and the OPT-IN local run smoke. The 6-state
+    verdict stays BYTE-COMPATIBLE; this dimension never changes it (the R2
+    H2-B architectural precedent). NEVER executes deployed content unless
+    ``local_run`` is explicitly True (the H3 never-execute doctrine governs
+    inspection: no default execution, ever)."""
+    checks: dict[str, Any] = {}
+    missing: list[str] = []
+
+    # modules — required set completeness vs the source product tree (the
+    # presence-only _has_attic_scripts is NOT sufficient; hash-drift depth
+    # stays flagged F7 — not consumed here per the adjudicated wording).
+    source_scripts: Path | None = None
+    if source_repo is not None:
+        candidate = Path(source_repo) / "scripts"
+        if candidate.is_dir():
+            source_scripts = candidate
+    deployed_dir = target_res / ATTIC_DIR / "scripts"
+    if source_scripts is None:
+        checks["modules"] = {"state": "unknown", "missing": []}
+    else:
+        required = {p.name for p in source_scripts.glob("*.py") if p.is_file()}
+        present = (
+            {p.name for p in deployed_dir.glob("*.py") if p.is_file()}
+            if deployed_dir.is_dir()
+            else set()
+        )
+        missing_modules = sorted(required - present)
+        checks["modules"] = {
+            "state": "missing" if missing_modules else "ok",
+            "missing": missing_modules,
+        }
+        missing.extend(missing_modules)
+
+    # index — .attic/index.md is GENERATED: absence is a recovery finding,
+    # never a verdict change.
+    index_ok = (target_res / ATTIC_DIR / "index.md").is_file()
+    checks["index"] = {"state": "ok" if index_ok else "missing"}
+    if not index_ok:
+        missing.append(f"{ATTIC_DIR}/index.md")
+
+    # local_run — OPT-IN smoke ONLY (the H3 doctrine: inspection never runs
+    # deployed code by default).
+    if not local_run:
+        checks["local_run"] = {"state": "not_probed", "reason": None}
+    else:
+        entry = deployed_dir / "inspect_attic.py"
+        if not entry.is_file():
+            checks["local_run"] = {"state": "not_probed", "reason": "deployed entry absent"}
+        else:
+            try:
+                proc = subprocess.run(  # noqa: S603 — opt-in adjudicated smoke
+                    [sys.executable, str(entry), "--help"],
+                    capture_output=True,
+                    timeout=30,
+                )
+                checks["local_run"] = {
+                    "state": "ok" if proc.returncode == 0 else "failed",
+                    "reason": None if proc.returncode == 0 else f"exit {proc.returncode}",
+                }
+            except (OSError, subprocess.SubprocessError) as exc:
+                checks["local_run"] = {"state": "error", "reason": str(exc)}
+
+    negatives = (
+        checks["index"]["state"] == "missing"
+        or checks["modules"]["state"] == "missing"
+        or checks["local_run"]["state"] in ("failed", "error")
+    )
+    affirmatives = (
+        checks["modules"]["state"] == "ok" or checks["local_run"]["state"] == "ok"
+    )
+    state = "degraded" if negatives else ("workable" if affirmatives else "unknown")
+    recovery_hint = (
+        "repair_attic.py --target <workspace> "
+        "(rebuilds the index and redeploys missing .attic/scripts modules; "
+        "never overwrites user pages)"
+        if state == "degraded"
+        else None
+    )
+    return {
+        "state": state,
+        "checks": checks,
+        "missing": missing,
+        "recovery_hint": recovery_hint,
+    }
 
 
 def _sha256_file(path: Path) -> str:
@@ -343,8 +485,21 @@ def structural_drift_inventory(
     }
 
 
-def inspect_workspace(target: Path, *, harness: str | None = None) -> dict[str, object]:
-    """Inspect ``target`` without performing any filesystem writes."""
+def inspect_workspace(
+    target: Path,
+    *,
+    harness: str | None = None,
+    source_repo: Path | None = None,
+    local_run: bool = False,
+) -> dict[str, object]:
+    """Inspect ``target`` without performing any filesystem writes.
+
+    D3/O1 (adjudicated F1-C/F3/F6-A, packet h-adea16f97d7b): the result
+    carries the ORTHOGONAL ``workability`` dimension (the 6-state verdict
+    stays byte-compatible), the ``agent_tasks`` metrics block, and the
+    read-only non-empty-target note. ``source_repo`` enables the module
+    completeness check; ``local_run`` is the OPT-IN execution smoke (the
+    H3 never-execute doctrine governs the default path)."""
     target_res = Path(target).resolve()
     attic_dir = target_res / ATTIC_DIR
     attic_json_path = attic_dir / "attic.json"
@@ -453,6 +608,45 @@ def inspect_workspace(target: Path, *, harness: str | None = None) -> dict[str, 
             else:
                 state = "NONE"
 
+    # D3/O1 (adjudicated F1-C): the orthogonal workability dimension —
+    # findings land in the issues lane (the R2 lane-shape precedent); the
+    # verdict string itself is NEVER composed from it. Lane findings are
+    # suppressed for NON-attic targets (NONE / FOREIGN_WORKSPACE — the
+    # dimension is about a workspace's workability, not about random
+    # folders); the workability dict itself stays honest for every target.
+    workability = _workability_assessment(target_res, source_repo, local_run)
+    if workability["state"] == "degraded" and state not in ("NONE", "FOREIGN_WORKSPACE"):
+        if workability["checks"]["index"]["state"] == "missing":
+            issues.append(
+                "workability: .attic/index.md missing (generated surface — "
+                "rebuildable via repair_attic)"
+            )
+        missing_modules = workability["checks"]["modules"]["missing"]
+        if missing_modules:
+            issues.append(
+                "workability: missing deployed module(s): " + ", ".join(missing_modules)
+            )
+        local_run_check = workability["checks"]["local_run"]
+        if local_run_check["state"] in ("failed", "error"):
+            issues.append(
+                f"workability: local run smoke {local_run_check['state']}: "
+                f"{local_run_check['reason']}"
+            )
+
+    # D3/O1 (adjudicated F3): the read-only non-empty-target note — state
+    # and rc stay unchanged (NONE for an unmarked target, markers or not).
+    try:
+        nonempty_unmarked = (
+            state == "NONE" and target_res.is_dir() and any(target_res.iterdir())
+        )
+    except OSError:
+        nonempty_unmarked = False
+    if nonempty_unmarked:
+        issues.append(
+            "non-empty target without attic markers — deliberate deployment "
+            "requires init consent (--confirm-nonempty)"
+        )
+
     return {
         "state": state,
         "target": target_res.as_posix(),
@@ -462,6 +656,8 @@ def inspect_workspace(target: Path, *, harness: str | None = None) -> dict[str, 
         "readiness": readiness,
         "metrics": metrics,
         "issues": issues,
+        # D3/O1 (adjudicated F1-C): orthogonal workability dimension.
+        "workability": workability,
         # v1.3 U2 F6: read-only structural drift inventory (best-effort,
         # lock-free, never raises — orthogonal to the state verdict).
         "structural_drift": structural_drift_inventory(target_res),
@@ -484,6 +680,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", default=".", help="Target workspace directory (default: .)")
     parser.add_argument("--harness", default=None, help="Active harness name")
     parser.add_argument(
+        "--source-repo",
+        default=None,
+        help="D3/O1 (F1-C): product tree for the module completeness check "
+        "(absent → the modules check is honestly 'unknown')",
+    )
+    parser.add_argument(
+        "--check-local-run",
+        action="store_true",
+        help="D3/O1 (F1-C): OPT-IN local run smoke (executes the deployed "
+        "entry with --help). NEVER probed without this flag (H3 doctrine).",
+    )
+    parser.add_argument(
         "--read-only",
         action="store_true",
         help="Read-only flag (inspect_attic is always strictly read-only)",
@@ -501,7 +709,12 @@ def main(argv: list[str] | None = None) -> int:
     if not target_path.is_dir():
         return _emit_error(f"target directory does not exist: {target_path.as_posix()}", as_json=args.json, rc=2)
 
-    result = inspect_workspace(target_path, harness=args.harness)
+    result = inspect_workspace(
+        target_path,
+        harness=args.harness,
+        source_repo=Path(args.source_repo) if args.source_repo else None,
+        local_run=bool(args.check_local_run),
+    )
     rc = _EXIT_CODES.get(str(result["state"]), 2)
 
     if args.json:

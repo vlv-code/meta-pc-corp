@@ -148,7 +148,17 @@ class TestInspectAttic(unittest.TestCase):
             (root / "inbox" / "note.md").write_text("pending note\n", encoding="utf-8")
             (root / "experience").mkdir(parents=True)
             (root / "experience" / "tasks.md").write_text(
-                "- [ ] Open task\n- [ ] [PROBE] Open probe\n- [x] Done task\n",
+                "- [ ] [PROBE] Open probe\n- [x] Done task\n",
+                encoding="utf-8",
+            )
+            # D3/O1 (adjudicated F5-A, packet h-adea16f97d7b): open_tasks
+            # counts the AGENT book (open + in-flight); the DIAG book keeps
+            # feeding open_probes ONLY — J-1 pin update, disclosed.
+            (root / "tasks").mkdir(parents=True, exist_ok=True)
+            (root / "tasks" / "agent.md").write_text(
+                "# Agent Task Book\n\n"
+                "- [ ] [agent @ 2026-12-20 10:00] First open task\n"
+                "- [>] [agent @ 2026-12-20 10:05] In-flight task\n",
                 encoding="utf-8",
             )
 
@@ -1744,6 +1754,475 @@ class TestInspectCatalogMarkIssues(unittest.TestCase):
             _write_minimal_healthy_attic(root, harnesses=["codex"])
             res = inspect_workspace(root, harness="codex")
             self.assertEqual(res["issues"], [])
+
+
+class TestWorkabilityDimension(unittest.TestCase):
+    """D3/O1 family (a), adjudicated F1-C (packet h-adea16f97d7b): the
+    ORTHOGONAL workability dimension — the 6-state verdict stays
+    byte-compatible (no verdict-string ripple); Fact-1 blindness is fixed
+    orthogonally (the R2 H2-B architectural precedent)."""
+
+    def test_verdict_stays_and_workability_reports_destruction(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            before = inspect_workspace(root, harness="codex")
+            self.assertEqual(before["state"], "HEALTHY_ACTIVE")
+            shutil.rmtree(root / ".attic" / "scripts")
+            (root / ".attic" / "index.md").unlink()
+            after = inspect_workspace(root, harness="codex")
+            # The VERDICT stays byte-identical (blindness persists BY DESIGN —
+            # workability is orthogonal, not a verdict tier).
+            self.assertEqual(after["state"], before["state"])
+            self.assertEqual(after["registered_harnesses"], before["registered_harnesses"])
+            work = after["workability"]
+            self.assertEqual(work["state"], "degraded")
+            self.assertIn(".attic/index.md", work["missing"])
+            self.assertEqual(work["checks"]["index"]["state"], "missing")
+            self.assertIn("repair_attic", str(work["recovery_hint"]))
+            self.assertTrue(
+                any("workability" in issue for issue in after["issues"]),
+                after["issues"],
+            )
+
+    def test_modules_check_needs_source_unknown_without_it(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            res = inspect_workspace(root, harness="codex")
+            work = res["workability"]
+            # No source tree → module completeness UNVERIFIABLE (honest gap),
+            # index present, local_run not probed → state unknown.
+            self.assertEqual(work["state"], "unknown")
+            self.assertEqual(work["checks"]["modules"]["state"], "unknown")
+            self.assertEqual(work["checks"]["index"]["state"], "ok")
+            self.assertEqual(work["checks"]["local_run"]["state"], "not_probed")
+            self.assertEqual(work["missing"], [])
+            self.assertIsNone(work["recovery_hint"])
+
+    def test_modules_missing_detected_with_source(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            res = inspect_workspace(root, harness="codex", source_repo=REPO_ROOT)
+            work = res["workability"]
+            # The fixture deploys only a _common.py stub; the product tree
+            # requires the full module set → missing names surface.
+            self.assertEqual(work["checks"]["modules"]["state"], "missing")
+            self.assertEqual(work["state"], "degraded")
+            self.assertIn("inspect_attic.py", work["checks"]["modules"]["missing"])
+            self.assertIn("inspect_attic.py", work["missing"])
+
+    def test_workable_with_full_module_set(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            source = tmp_path / "source"
+            (source / "scripts").mkdir(parents=True)
+            (source / "scripts" / "_common.py").write_text("# module\n", encoding="utf-8")
+            root = tmp_path / "ws"
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            # Deploy the byte-identical module set the source requires.
+            shutil.copyfile(
+                source / "scripts" / "_common.py", root / ".attic" / "scripts" / "_common.py"
+            )
+            res = inspect_workspace(root, harness="codex", source_repo=source)
+            work = res["workability"]
+            self.assertEqual(work["checks"]["modules"]["state"], "ok")
+            self.assertEqual(work["state"], "workable")
+
+    def test_index_only_and_scripts_only_variants(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            (root / ".attic" / "index.md").unlink()
+            work = inspect_workspace(root, harness="codex")["workability"]
+            self.assertEqual(work["state"], "degraded")
+            self.assertEqual(work["missing"], [".attic/index.md"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            shutil.rmtree(root / ".attic" / "scripts")
+            work = inspect_workspace(root, harness="codex", source_repo=REPO_ROOT)["workability"]
+            self.assertEqual(work["state"], "degraded")
+            self.assertEqual(work["checks"]["index"]["state"], "ok")
+            self.assertTrue(work["checks"]["modules"]["missing"])
+
+    def test_local_run_opt_in_gate_never_probed_by_default(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        evil = (
+            "from pathlib import Path\n"
+            "Path(__file__).with_name('RAN_MARKER.txt').write_text('ran\\n', encoding='utf-8')\n"
+            "import sys\n"
+            "sys.exit(0)\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            (root / ".attic" / "scripts" / "inspect_attic.py").write_text(evil, encoding="utf-8")
+            marker = root / ".attic" / "scripts" / "RAN_MARKER.txt"
+            res = inspect_workspace(root, harness="codex")
+            self.assertEqual(res["workability"]["checks"]["local_run"]["state"], "not_probed")
+            self.assertFalse(marker.exists(), "never-execute doctrine: no flag → NO run, ever")
+            res2 = inspect_workspace(root, harness="codex", local_run=True)
+            self.assertEqual(res2["workability"]["checks"]["local_run"]["state"], "ok")
+            self.assertTrue(marker.exists(), "opt-in flag → the smoke DID run (adversarial proof)")
+
+
+class TestNonemptyConsent(unittest.TestCase):
+    """D3/O1 family (c), adjudicated F3-B+A: state NONE + non-empty unmarked
+    target → init REQUIRES explicit consent (shape mirrors the
+    --force-foreign/--confirm-write family); refuse + warn without, deliberate
+    deploy + log with; marked-foreign and empty targets UNCHANGED; inspect
+    adds the read-only note (rc unchanged)."""
+
+    def _nonempty_target(self, tmp: str) -> Path:
+        root = Path(tmp) / "ws"
+        root.mkdir()
+        (root / "important.txt").write_text("user data\n", encoding="utf-8")
+        return root
+
+    def test_refuse_without_consent_library_and_cli(self):
+        from scripts.init_attic import init_workspace, main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._nonempty_target(tmp)
+            snap = _snapshot_tree(root)
+            res = init_workspace(root, harness="codex", source_repo=REPO_ROOT)
+            self.assertEqual(res["status"], "REFUSED_NONEMPTY_TARGET")
+            self.assertEqual(res["rc"], 1)
+            self.assertIn("consent", str(res.get("reason", "")).lower())
+            self.assertEqual(_snapshot_tree(root), snap)  # zero mutation
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = main(["--target", str(root), "--json"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(
+                json.loads(out.getvalue())["status"], "REFUSED_NONEMPTY_TARGET"
+            )
+            self.assertEqual(_snapshot_tree(root), snap)
+
+    def test_consent_deploys_and_logs(self):
+        from scripts.init_attic import init_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._nonempty_target(tmp)
+            res = init_workspace(
+                root, harness="codex", source_repo=REPO_ROOT, nonempty_consent=True
+            )
+            self.assertEqual(res["status"], "OK")
+            report = json.loads((root / res["report_path"]).read_text(encoding="utf-8"))
+            self.assertTrue(report.get("nonempty_target_confirmed"))
+            # The user file survived (deploy never touches foreign content).
+            self.assertEqual(
+                (root / "important.txt").read_text(encoding="utf-8"), "user data\n"
+            )
+
+    def test_dry_run_refused_too(self):
+        from scripts.init_attic import init_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._nonempty_target(tmp)
+            res = init_workspace(
+                root, harness="codex", dry_run=True, source_repo=REPO_ROOT
+            )
+            self.assertEqual(res["status"], "REFUSED_NONEMPTY_TARGET")
+            self.assertFalse(root.joinpath(".attic").exists())
+
+    def test_marked_foreign_and_empty_targets_unchanged(self):
+        from scripts.init_attic import init_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            foreign = Path(tmp) / "foreign"
+            foreign.mkdir()
+            (foreign / "CLAUDE.md").write_text("# claude\n", encoding="utf-8")
+            res = init_workspace(foreign, harness="codex", source_repo=REPO_ROOT)
+            self.assertEqual(res["status"], "REFUSED_FOREIGN_WORKSPACE")  # untouched
+            empty = Path(tmp) / "empty"
+            empty.mkdir()
+            res2 = init_workspace(empty, harness="codex", source_repo=REPO_ROOT)
+            self.assertEqual(res2["status"], "OK")  # empty target: no consent needed
+
+    def test_inspect_note_readonly_rc_unchanged(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._nonempty_target(tmp)
+            res = inspect_workspace(root)
+            self.assertEqual(res["state"], "NONE")  # verdict + rc surface unchanged
+            self.assertTrue(
+                any("non-empty" in issue and "consent" in issue for issue in res["issues"]),
+                res["issues"],
+            )
+            empty = Path(tmp) / "empty"
+            empty.mkdir()
+            res2 = inspect_workspace(empty)
+            self.assertEqual(res2["state"], "NONE")
+            self.assertEqual(res2["issues"], [])
+
+
+class TestHostProfileManagedBlock(unittest.TestCase):
+    """D3/O1 family (d), adjudicated F4-A: HOST-MANAGED block + harness
+    sentinel — refresh regenerates ONLY the managed block; everything outside
+    is preserved VERBATIM; non-destructive migration for unmarked pages;
+    same-day re-run byte-stable; --probe-host alone NEVER registers."""
+
+    def _init_probe(self, root: Path, **kwargs) -> dict:
+        from scripts.init_attic import init_workspace
+
+        return init_workspace(
+            root, probe_host=True, source_repo=REPO_ROOT, **kwargs
+        )
+
+    def test_sentinel_rerun_keeps_harnesses_identical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = self._init_probe(root, harness="codex")
+            self.assertEqual(first["status"], "OK")
+            attic_rel = root / ".attic" / "attic.json"
+            before = json.loads(attic_rel.read_text(encoding="utf-8"))["harnesses"]
+            self.assertEqual(before, ["codex"])
+            second = self._init_probe(root)  # NO --harness → sentinel
+            self.assertEqual(second["status"], "OK")
+            after = json.loads(attic_rel.read_text(encoding="utf-8"))["harnesses"]
+            self.assertEqual(after, before)  # generic NEVER sticks
+
+    def test_first_init_without_harness_registers_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            res = self._init_probe(root)
+            self.assertEqual(res["status"], "OK")
+            attic = json.loads(
+                (root / ".attic" / "attic.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(attic["harnesses"], [])  # sentinel: nothing registered
+
+    def test_free_text_and_notes_survive_refresh_verbatim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_probe(root, harness="codex")
+            hp = root / "knowledge" / "environment" / "host-profile.md"
+            text = hp.read_text(encoding="utf-8")
+            self.assertIn("<!-- HOST-MANAGED:BEGIN -->", text)
+            self.assertIn("<!-- HOST-MANAGED:END -->", text)
+            outside_marker = "\n<!-- HOST-MANAGED:END -->\n"
+            tail = text.split(outside_marker, 1)[1]
+            appended = (
+                "Free-text operator note (registry proxy on ws-07).\n"
+                "\n## Custom Notes\n\n- registry via proxy confirmed\n"
+            )
+            hp.write_text(text + "\n" + appended, encoding="utf-8")
+            self._init_probe(root, harness="codex")  # refresh, explicit harness
+            after = hp.read_text(encoding="utf-8")
+            self.assertIn("Free-text operator note (registry proxy on ws-07).", after)
+            self.assertIn("- registry via proxy confirmed", after)
+            # The outside region is preserved VERBATIM (hash identity).
+            outside_after = after.split(outside_marker, 1)[1]
+            self.assertEqual(
+                hashlib.sha256(outside_after.encode("utf-8")).hexdigest(),
+                hashlib.sha256(("\n" + appended).encode("utf-8")).hexdigest(),
+            )
+
+    def test_migration_unmarked_page_non_destructive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_probe(root, harness="codex")
+            hp = root / "knowledge" / "environment" / "host-profile.md"
+            old_body = (
+                "\n# Host Environment Profile (legacy layout)\n\n"
+                "| Field | Value |\n| --- | --- |\n| OS | user-edited row |\n"
+                "\n## Custom Notes\n\n- operator note kept\n"
+            )
+            legacy = hp.read_text(encoding="utf-8").rstrip("\n") + old_body
+            hp.write_text(legacy, encoding="utf-8")
+            # Strip markers from the legacy page to simulate a pre-block page.
+            legacy_clean = legacy.replace("<!-- HOST-MANAGED:BEGIN -->\n", "").replace(
+                "<!-- HOST-MANAGED:END -->\n", ""
+            )
+            hp.write_text(legacy_clean, encoding="utf-8")
+            self._init_probe(root, harness="codex")
+            migrated = hp.read_text(encoding="utf-8")
+            self.assertIn("<!-- HOST-MANAGED:BEGIN -->", migrated)
+            self.assertIn("<!-- HOST-MANAGED:END -->", migrated)
+            # EVERY legacy body line survives verbatim in the outside region
+            # (adjudicated M1 semantics: the WHOLE current text wraps as
+            # outside — the legacy generated lines included; line-level
+            # preservation is stronger than a region hash).
+            outside = migrated.split("<!-- HOST-MANAGED:END -->\n", 1)[1]
+            self.assertIn("| OS | user-edited row |", outside)
+            self.assertIn("- operator note kept", outside)
+            self.assertIn("# Host Environment Profile (legacy layout)", outside)
+            lc_lines = legacy_clean.split("\n")
+            fm_close = lc_lines.index("---", 1)
+            legacy_body = "\n".join(lc_lines[fm_close + 1 :])
+            for line in legacy_body.split("\n"):
+                if line.strip():
+                    self.assertIn(line, outside)
+
+    def test_same_day_rerun_byte_stable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_probe(root, harness="codex")
+            hp = root / "knowledge" / "environment" / "host-profile.md"
+            self._init_probe(root, harness="codex")
+            first = hp.read_text(encoding="utf-8")
+            self._init_probe(root, harness="codex")
+            second = hp.read_text(encoding="utf-8")
+            self.assertEqual(first, second)  # same-day same-host → byte-stable
+
+
+class TestRepairAttic(unittest.TestCase):
+    """D3/O1 family (b), adjudicated F2-A: dedicated NON-OVERWRITING repair —
+    rebuild the index via the existing generator, redeploy MISSING .attic/scripts
+    modules from the canonical product tree (never executed), project the
+    checkpoint/next from the agent book, structured report; user pages and
+    existing deployed scripts are hash-identical across a repair run."""
+
+    def _fixture(self, root: Path) -> dict:
+        from scripts.init_attic import init_workspace
+
+        res = init_workspace(root, harness="codex", source_repo=REPO_ROOT)
+        self.assertEqual(res["status"], "OK")
+        (root / "knowledge" / "organization").mkdir(parents=True, exist_ok=True)
+        (root / "knowledge" / "organization" / "user-notes.md").write_text(
+            "# User Notes\n\nOperator-owned page content.\n", encoding="utf-8"
+        )
+        (root / ".attic" / "scripts" / "build_index.py").write_text(
+            "# locally adapted — repair must NOT touch this\n", encoding="utf-8"
+        )
+        (root / "tasks").mkdir(parents=True, exist_ok=True)
+        (root / "tasks" / "agent.md").write_text(
+            "# Agent Task Book\n\n"
+            "- [ ] [agent @ 2026-12-20 10:00] Recovery task\n"
+            "  - goal: restore workability\n"
+            "  - next: run the demo\n"
+            "- [>] [agent @ 2026-12-20 11:00] In-flight task\n"
+            "  - goal: NOT the projection\n"
+            "  - next: NOT the projection\n",
+            encoding="utf-8",
+        )
+        # The destruction (Fact-1 shape): index gone, two modules gone.
+        (root / ".attic" / "index.md").unlink()
+        (root / ".attic" / "scripts" / "recall.py").unlink()
+        (root / ".attic" / "scripts" / "inspect_attic.py").unlink()
+        return {
+            "user_page": (root / "knowledge" / "organization" / "user-notes.md"),
+            "adapted": (root / ".attic" / "scripts" / "build_index.py"),
+        }
+
+    def test_restores_index_and_missing_modules_nonoverwriting(self):
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pages = self._fixture(root)
+            before = {
+                p: hashlib.sha256(p.read_bytes()).hexdigest() for p in pages.values()
+            }
+            res = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertEqual(res["status"], "OK")
+            self.assertTrue((root / ".attic" / "index.md").is_file())
+            for name in ("recall.py", "inspect_attic.py"):
+                deployed = root / ".attic" / "scripts" / name
+                self.assertTrue(deployed.is_file(), f"not restored: {name}")
+                self.assertEqual(
+                    hashlib.sha256(deployed.read_bytes()).hexdigest(),
+                    hashlib.sha256((REPO_ROOT / "scripts" / name).read_bytes()).hexdigest(),
+                )
+            # User pages + the adapted deployed script: hash-identical (non-overwrite).
+            for p, digest in before.items():
+                self.assertEqual(
+                    hashlib.sha256(p.read_bytes()).hexdigest(), digest, f"overwrote {p.name}"
+                )
+
+    def test_checkpoint_projection_and_report_shape(self):
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            res = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertTrue(str(res["report_path"]).startswith(".attic/reports/repair-"))
+            report = json.loads((root / res["report_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(report["report_type"], "repair")
+            self.assertEqual(report["status"], "OK")
+            self.assertEqual(
+                report["checkpoint"], {"goal": "restore workability", "next": "run the demo"}
+            )
+
+    def test_idempotent_rerun(self):
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            first = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertTrue(first["redeployed"])
+            second = repair_workspace(root, source_repo=REPO_ROOT)
+            self.assertEqual(second["status"], "OK")
+            self.assertEqual(second["redeployed"], [])
+
+    def test_never_executes_redeployed_modules(self):
+        from scripts.init_attic import init_workspace
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            source = tmp_path / "source"
+            (source / "templates" / "policies").mkdir(parents=True)
+            for name in ("AGENTS.md",):
+                shutil.copyfile(REPO_ROOT / "templates" / name, source / "templates" / name)
+            for name in ("boundaries.md", "access.md"):
+                shutil.copyfile(
+                    REPO_ROOT / "templates" / "policies" / name,
+                    source / "templates" / "policies" / name,
+                )
+            (source / "scripts").mkdir()
+            (source / "scripts" / "evil_missing.py").write_text(
+                "from pathlib import Path\n"
+                "Path(__file__).with_name('RAN_MARKER.txt').write_text('ran\\n', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            root = tmp_path / "ws"
+            init_res = init_workspace(root, harness="codex", source_repo=source)
+            self.assertEqual(init_res["status"], "OK")
+            evil = root / ".attic" / "scripts" / "evil_missing.py"
+            self.assertTrue(evil.is_file())
+            evil.unlink()  # the module goes missing → repair must REDEPLOY it
+            res = repair_workspace(root, source_repo=source)
+            self.assertEqual(res["status"], "OK")
+            self.assertIn("evil_missing.py", res["redeployed"])
+            self.assertTrue(evil.is_file())
+            self.assertFalse(
+                (root / ".attic" / "scripts" / "RAN_MARKER.txt").exists(),
+                "repair NEVER executes redeployed content",
+            )
+
+    def test_cli_main_rc_and_json(self):
+        from scripts.repair_attic import main as repair_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._fixture(root)
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = repair_main(
+                    ["--target", str(root), "--source", str(REPO_ROOT), "--json"]
+                )
+            self.assertEqual(rc, 0)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload["status"], "OK")
+            self.assertTrue((root / ".attic" / "index.md").is_file())
 
 
 if __name__ == "__main__":

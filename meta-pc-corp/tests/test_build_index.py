@@ -227,9 +227,18 @@ class TestBuildIndex(unittest.TestCase):
             (root / "experience" / "tasks.md").write_text(
                 "# Tasks\n\n"
                 "- [ ] [PROBE] Check directory timeout\n"
-                "- [ ] [fix] Update printer guide\n"
                 "- [x] [CLOSED] Done item\n"
                 "```markdown\n- [ ] [PROBE] Example inside fence\n```\n",
+                encoding="utf-8",
+            )
+            # D3/O1 (adjudicated F5-A, packet h-adea16f97d7b): open_tasks
+            # counts the AGENT book (open + in-flight); the DIAG book keeps
+            # feeding open_probes ONLY — J-1 pin update, disclosed.
+            (root / "tasks").mkdir(parents=True, exist_ok=True)
+            (root / "tasks" / "agent.md").write_text(
+                "# Agent Task Book\n\n"
+                "- [ ] [agent @ 2026-12-17 09:00] Recovery surface task\n"
+                "- [>] [agent @ 2026-12-17 09:30] In-flight verification\n",
                 encoding="utf-8",
             )
 
@@ -781,6 +790,93 @@ class TestCatalogRealStateMarks(unittest.TestCase):
             index_md = render_index_markdown(state)
             self.assertNotIn("of which", index_md)
             self.assertNotIn("Tool Integrity", index_md)
+
+
+class TestAgentBookOpenTasks(unittest.TestCase):
+    """D3/O1 family (e), adjudicated F5-A (packet h-adea16f97d7b): open_tasks
+    counts the AGENT book (open + in-flight) via the sanctioned read_entries;
+    the DIAG book keeps open_probes ONLY; the user book NEVER reaches the
+    counter (privacy boundary — the adversarial pin lives in
+    test_common_and_privacy.TestUserBookPrivacyBoundary)."""
+
+    def _root(self, tmp: str) -> Path:
+        root = Path(tmp)
+        (root / "experience").mkdir(parents=True)
+        return root
+
+    def _write_agent_book(self, root: Path, rows: str) -> None:
+        (root / "tasks").mkdir(parents=True, exist_ok=True)
+        (root / "tasks" / "agent.md").write_text(
+            "# Agent Task Book\n\n" + rows, encoding="utf-8"
+        )
+
+    def test_open_plus_in_flight_count(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            self._write_agent_book(
+                root,
+                "- [ ] [agent @ 2026-12-20 10:00] Open one\n"
+                "- [>] [agent @ 2026-12-20 10:05] In-flight one\n"
+                "- [x] [agent @ 2026-12-20 10:06] Done one\n"
+                "- [x] [agent @ 2026-12-20 10:07] Done two\n",
+            )
+            state = collect_book_state(root)
+            self.assertEqual(state["open_tasks"], 2)  # open + in-flight
+            self.assertEqual(state["open_probes"], 0)
+
+    def test_missing_book_self_seeds_zero(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            state = collect_book_state(root)
+            self.assertEqual(state["open_tasks"], 0)
+            self.assertFalse((root / "tasks" / "agent.md").exists())  # read never writes
+
+    def test_malformed_book_best_effort_zero(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            self._write_agent_book(root, "- [ ] [malformed row without bracket]\n")
+            state = collect_book_state(root)  # never raises
+            self.assertEqual(state["open_tasks"], 0)
+
+    def test_diag_book_feeds_probes_only(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            (root / "experience" / "tasks.md").write_text(
+                "- [ ] [PROBE] Hypothesis one\n"
+                "- [ ] [FIX] Remediation two\n"
+                "- [x] [CLOSED] Done three\n",
+                encoding="utf-8",
+            )
+            state = collect_book_state(root)
+            self.assertEqual(state["open_tasks"], 0)  # DIAG rows no longer counted
+            self.assertEqual(state["open_probes"], 1)  # [PROBE] only
+
+    def test_user_book_never_counts(self):
+        from scripts.build_index import collect_book_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            self._write_agent_book(
+                root, "- [ ] [agent @ 2026-12-20 10:00] Agent task\n"
+            )
+            (root / "tasks" / "user.md").write_text(
+                "# User Task Book\n\n"
+                + "".join(
+                    f"- [ ] [user @ 2026-12-20 11:0{i}] Personal item {i}\n"
+                    for i in range(3)
+                ),
+                encoding="utf-8",
+            )
+            state = collect_book_state(root)
+            self.assertEqual(state["open_tasks"], 1)  # user rows leak nowhere
 
 
 if __name__ == "__main__":

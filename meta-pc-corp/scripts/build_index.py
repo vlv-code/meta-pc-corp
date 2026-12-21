@@ -34,6 +34,8 @@ try:
         today_iso,
     )
     from scripts._toolcards import collect_catalog_marks, collect_tool_integrity
+    # D3/O1 (adjudicated F5-A): the sanctioned read path for the agent book.
+    from scripts.task_ledger import read_entries
     # v1.3 G4: single-source push-exclusion vocabulary — the index render and
     # the hive-push refusal layer must never drift apart (ID-coupling lesson).
     from scripts.check_privacy import _is_push_excluded
@@ -49,6 +51,8 @@ except ImportError:
         today_iso,
     )
     from scripts._toolcards import collect_catalog_marks, collect_tool_integrity
+    # D3/O1 (adjudicated F5-A): the sanctioned read path for the agent book.
+    from scripts.task_ledger import read_entries
     from scripts.check_privacy import _is_push_excluded
 
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -294,17 +298,31 @@ def _collect_simple_list(directory: Path, root: Path, *, md_only: bool = False) 
     return items
 
 
-def _count_tasks_and_probes(tasks_path: Path) -> tuple[int, int]:
+def _count_probes(tasks_path: Path) -> int:
+    """D3/O1 (adjudicated F5-A, packet h-adea16f97d7b): the DIAG book keeps
+    feeding open_probes ONLY — the PROBE/FIX separation is preserved."""
     if not tasks_path.is_file():
-        return 0, 0
-    open_tasks = 0
+        return 0
     open_probes = 0
     for line in _iter_unfenced_lines(tasks_path.read_text(encoding="utf-8")):
-        if _UNCHECKED_TASK_RE.match(line):
-            open_tasks += 1
-            if "[probe]" in line.lower():
-                open_probes += 1
-    return open_tasks, open_probes
+        if _UNCHECKED_TASK_RE.match(line) and "[probe]" in line.lower():
+            open_probes += 1
+    return open_probes
+
+
+def _count_agent_tasks(root: Path) -> int:
+    """D3/O1 (adjudicated F5-A): open_tasks counts the AGENT book
+    (tasks/agent.md) — open + in-flight rows — through the SANCTIONED read
+    path (task_ledger.read_entries; the single-validating-CLI doctrine).
+    A missing book self-seeds to zero; a malformed/unreadable book is
+    best-effort zero HERE (the index never crashes over a book) — the honest
+    diagnostics lane lives in inspect_attic (F6). The USER book NEVER reaches
+    this counter (privacy boundary R6)."""
+    result = read_entries(root, book="agent")
+    if not isinstance(result, dict) or result.get("status") != "OK":
+        return 0
+    counts = result.get("counts") or {}
+    return int(counts.get("open", 0)) + int(counts.get("in-flight", 0))
 
 
 def collect_book_state(
@@ -322,7 +340,10 @@ def collect_book_state(
     draft_scripts = _collect_simple_list(root_res / "tools" / "drafts", root_res)
     inbox_items = _collect_simple_list(root_res / "inbox", root_res)
     workflows = _collect_simple_list(root_res / "workflows", root_res, md_only=True)
-    open_tasks, open_probes = _count_tasks_and_probes(root_res / "experience" / "tasks.md")
+    # D3/O1 (adjudicated F5-A): open_tasks = AGENT book (open + in-flight);
+    # open_probes = DIAG book (semantics unchanged). Source shift disclosed.
+    open_tasks = _count_agent_tasks(root_res)
+    open_probes = _count_probes(root_res / "experience" / "tasks.md")
     unverified_tools, invalid_tool_cards = collect_tool_integrity(root_res, verified_tools)
     # D2/R2 (adjudicated H7-A, packet h-c21f0e2eb3b5): catalog real-state
     # marks — detection rides H1 (_realstate via _toolcards); the Verified

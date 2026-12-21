@@ -1950,5 +1950,89 @@ class TestRealStateUnits(unittest.TestCase):
         )
 
 
+class TestUserBookPrivacyBoundary(unittest.TestCase):
+    """D3/O1 family (e) privacy pin (R6 HARD boundary, adjudicated F5-A/F6-A,
+    packet h-adea16f97d7b): user-book content NEVER reaches shared surfaces
+    (index render, inspect metrics/issues, repair report/checkpoint).
+    Synthetic literals, split-concatenated per the privacy fixture discipline."""
+
+    # Decoy literals — neutral names + synthetic values (the CREDENTIAL rule
+    # fires on SECRET_*-style NAMES; split-concatenation discipline kept).
+    DECOY_TITLE = "synthetic-" + "operator-note"
+    DECOY_GOAL = "synthetic-" + "plan-goal"
+
+    def _books_root(self, root: Path) -> None:
+        (root / "tasks").mkdir(parents=True, exist_ok=True)
+        (root / "tasks" / "agent.md").write_text(
+            "# Agent Task Book\n\n"
+            "- [ ] [agent @ 2026-12-20 10:00] Agent recovery task\n"
+            "  - goal: ship the recovery surface\n"
+            "  - next: run the demo\n",
+            encoding="utf-8",
+        )
+        (root / "tasks" / "user.md").write_text(
+            "# User Task Book\n\n"
+            f"- [ ] [user @ 2026-12-20 11:00] {self.DECOY_TITLE}\n"
+            f"  - goal: {self.DECOY_GOAL}\n"
+            f"  - next: {self.DECOY_GOAL}\n"
+            "- [ ] [user @ 2026-12-20 11:05] Personal item two\n"
+            "- [>] [user @ 2026-12-20 11:10] Personal item three\n",
+            encoding="utf-8",
+        )
+
+    def test_index_render_has_no_user_content(self):
+        from scripts.build_index import collect_book_state, render_index_markdown
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._books_root(root)
+            state = collect_book_state(root)
+            self.assertEqual(state["open_tasks"], 1)  # agent row only
+            text = render_index_markdown(state)
+            self.assertNotIn(self.DECOY_TITLE, text)
+            self.assertNotIn(self.DECOY_GOAL, text)
+            self.assertNotIn("Personal item", text)
+
+    def test_inspect_surfaces_have_no_user_content(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._books_root(root)
+            res = inspect_workspace(root)
+            dumped = json.dumps(res, ensure_ascii=False)
+            self.assertNotIn(self.DECOY_TITLE, dumped)
+            self.assertNotIn(self.DECOY_GOAL, dumped)
+            self.assertNotIn("Personal item", dumped)
+            agent = res["metrics"]["agent_tasks"]
+            self.assertEqual(agent["open"], 1)  # user rows leak nowhere
+            self.assertEqual(agent["in_flight"], 0)
+            self.assertEqual(
+                agent["checkpoint"],
+                {"goal": "ship the recovery surface", "next": "run the demo"},
+            )
+
+    def test_repair_report_checkpoint_is_agent_only(self):
+        from scripts.repair_attic import repair_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._books_root(root)
+            source = Path(tmp) / "source"
+            (source / "scripts").mkdir(parents=True)
+            (source / "scripts" / "_common.py").write_text("# stub\n", encoding="utf-8")
+            res = repair_workspace(root, source_repo=source)
+            self.assertEqual(res["status"], "OK")
+            report_text = (root / res["report_path"]).read_text(encoding="utf-8")
+            self.assertNotIn(self.DECOY_TITLE, report_text)
+            self.assertNotIn(self.DECOY_GOAL, report_text)
+            self.assertNotIn("Personal item", report_text)
+            report = json.loads(report_text)
+            self.assertEqual(
+                report["checkpoint"],
+                {"goal": "ship the recovery surface", "next": "run the demo"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
