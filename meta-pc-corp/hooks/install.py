@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import py_compile
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -417,6 +418,166 @@ def _expected_red_outcome(harness: str, effective_policy: str) -> tuple[int, str
     return 2, "deny"  # cursor
 
 
+# ---------------------------------------------------------------------------
+# O2/D4 (packet h-ca29ae0db7af, operator-adjudicated VERBATIM): verify
+# config-shape depth (G1-C+B-lite), liveness honest FAIL (G2-B), and identity
+# disclosure (G3-A+D-lite). Parse-only discipline: stored command text is
+# tokenized and compared against the installer grammar — NEVER executed.
+#
+# claude-code and zcode share one settings surface AND one protocol family
+# (parity at _extract_decision_from_probe), so stored-identity matching on the
+# shared surface accepts either family member: `install --harness all`
+# populates it under the canonical claude-code identity (zcode is deduped),
+# and `verify --harness all` checks zcode against that same file.
+# ---------------------------------------------------------------------------
+
+SHARED_IDENTITY_FAMILY = ("claude-code", "zcode")
+CANONICAL_SHARED_IDENTITY = "claude-code"
+
+# Expected --event sets per harness, mirroring install_harness() exactly —
+# a stored event outside the set is drift (version-replacement residue).
+_EXPECTED_EVENTS: dict[str, tuple[str, ...]] = {
+    "claude-code": ("session-start", "pre-tool-use", "post-tool-use-failure", "pre-compact"),
+    "zcode": ("session-start", "pre-tool-use", "post-tool-use-failure", "pre-compact"),
+    "antigravity": ("session-start", "pre-tool-use", "post-tool-use", "pre-invocation"),
+    "codex": ("session-start", "pre-tool-use", "post-tool-use-failure", "pre-compact"),
+    "gemini": ("session-start", "pre-tool-use", "post-tool-use"),
+    "cursor": ("session-start", "pre-tool-use", "post-tool-use"),
+    "copilot": ("session-start", "pre-tool-use"),
+}
+
+_STORED_COMMAND_KEYS = ("command", "bash", "powershell")
+_KNOWN_FLAGS = ("--harness", "--event", "--red-policy")
+_REINSTALL_HINT = "re-install (idempotent, rewrites at current location)"
+
+
+def _stored_owned_commands(data: Any) -> list[tuple[str, str]]:
+    """Collect (command-key, text) of every OWNED hook entry — parse-only."""
+    found: list[tuple[str, str]] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if _is_our_hook(node):
+                for key in _STORED_COMMAND_KEYS:
+                    value = node.get(key)
+                    if isinstance(value, str):
+                        found.append((key, value))
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(data)
+    return found
+
+
+def _analyze_stored_shape(data: Any, harness: str) -> tuple[bool, list[str], list[str]]:
+    """G1-C+B-lite + G2-B: parse-only shape/liveness analysis of OWNED entries.
+
+    Returns (ok, errors, stored_identities). The stored command text is
+    tokenized and compared against the installer grammar
+    ``BIN "PATH" --harness H --event E [--red-policy P]`` — the text is NEVER
+    executed (treatment: «не исполнять произвольный текст из конфигурации»).
+    Whole-string equality is deliberately avoided (legit variation:
+    python/python3/sys.executable naming, path casing, copilot bash/powershell
+    dual keys). A dangling stored dispatch path FAILs naming the path with the
+    re-install remediation — verify itself stays READ-ONLY (never repairs).
+    The red-policy expectation uses the adjudicated _extract_cli_red_policy
+    reference applied to OWNED command text ONLY, so foreign hook text sharing
+    the config can never pollute the expectation.
+    """
+    errors: list[str] = []
+    identities: list[str] = []
+    commands = _stored_owned_commands(data)
+    allowed_harnesses = (
+        SHARED_IDENTITY_FAMILY if harness in SHARED_IDENTITY_FAMILY else (harness,)
+    )
+    expected_events = _EXPECTED_EVENTS.get(harness, ())
+    pre_policies: list[tuple[str, str]] = []
+
+    for key, text in commands:
+        label = f"stored entry ({key})"
+        try:
+            tokens = shlex.split(text, posix=False)
+        except ValueError as exc:
+            errors.append(f"{label}: unparseable command text: {exc}")
+            continue
+        if len(tokens) < 2:
+            errors.append(f"{label}: no dispatch-path token after the interpreter word")
+            continue
+        path_token = tokens[1].strip("\"'")
+        try:
+            alive = Path(path_token).is_file()
+        except OSError:
+            alive = False
+        if not alive:
+            # G2-B liveness — the moved-path / cache-dir-move class (Fact 1/2).
+            errors.append(f"dangling stored dispatch path '{path_token}' — {_REINSTALL_HINT}")
+        flags: dict[str, str] = {}
+        i = 2
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok not in _KNOWN_FLAGS:
+                errors.append(
+                    f"{label}: unexpected token '{tok}' — stored text must stay"
+                    " within the installer grammar"
+                )
+                break
+            if i + 1 >= len(tokens):
+                errors.append(f"{label}: flag {tok} without a value")
+                break
+            if tok in flags:
+                errors.append(f"{label}: duplicate flag {tok}")
+            flags[tok] = tokens[i + 1]
+            i += 2
+
+        stored_harness = flags.get("--harness")
+        if stored_harness is None:
+            errors.append(f"{label}: missing --harness")
+        else:
+            identities.append(stored_harness)
+            if stored_harness not in allowed_harnesses:
+                errors.append(
+                    f"stored --harness '{stored_harness}' drifted — expected one of"
+                    f" {list(allowed_harnesses)} for harness '{harness}'"
+                )
+
+        stored_event = flags.get("--event")
+        if stored_event is None:
+            errors.append(f"{label}: missing --event")
+        elif stored_event not in expected_events:
+            errors.append(
+                f"stored --event '{stored_event}' drifted — expected one of"
+                f" {list(expected_events)} for harness '{harness}'"
+            )
+
+        stored_rp = flags.get("--red-policy")
+        if stored_event == "pre-tool-use":
+            if stored_rp is None:
+                errors.append(f"{label}: pre-tool-use entry is missing --red-policy")
+            elif stored_rp not in RED_POLICIES:
+                errors.append(f"stored --red-policy '{stored_rp}' is not a known policy")
+            else:
+                pre_policies.append((label, stored_rp))
+        elif stored_rp is not None:
+            errors.append(
+                f"{label}: --red-policy on a non pre-tool-use entry —"
+                " installer grammar violation"
+            )
+
+    owned_text = "\n".join(text for _, text in commands)
+    expected_rp = _extract_cli_red_policy(owned_text)
+    for label, rp in pre_policies:
+        if rp != expected_rp:
+            errors.append(
+                f"{label}: stored --red-policy '{rp}' drifted — installer text"
+                f" scan expects '{expected_rp}'"
+            )
+
+    return (not errors), errors, identities
+
+
 def _run_probe(
     dispatch_path: Path,
     harness: str,
@@ -468,8 +629,9 @@ def _verify_result(
     has_attic: bool,
     checks: dict[str, bool],
     errors: list[str],
+    identity_info: dict[str, Any] | None = None,
 ) -> dict[str, object]:
-    return {
+    result: dict[str, object] = {
         "harness": h,
         "ok": all(checks.values()),
         "config": cfg_path.as_posix(),
@@ -477,10 +639,15 @@ def _verify_result(
         "checks": checks,
         "errors": errors,
     }
+    if identity_info is not None:
+        # O2/D4 G3: additive identity-disclosure payload (absent when the
+        # config was missing/unparseable — nothing was analyzed).
+        result["identity"] = identity_info
+    return result
 
 
 def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
-    """Verify syntax, installed config marker, and 5 live dry-run probes for ``harness``.
+    """Verify syntax, installed config shape/marker, and 5 live dry-run probes for ``harness``.
 
     Profile-awareness (Step 21): a preflight parses the DEPLOYED access policy and
     checks probe legitimacy under it — a malformed policy, or an allowlist that
@@ -489,6 +656,28 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
     the declared probe identity so the boundary verdicts surface as intended.
     Verify is a configuration sanity check for cooperative agents, not a security
     perimeter.
+
+    O2/D4 (packet h-ca29ae0db7af): the ``config`` check gained parse-only
+    config-shape depth (G1-C+B-lite) — every OWNED entry's stored dispatch path
+    must EXIST and its stored ``--harness``/``--event``/``--red-policy`` args
+    must match the installer grammar for the installed harness; stored command
+    text is NEVER executed. A dangling path (moved installation, cache-dir
+    move, version replacement) FAILs honestly naming the path — remediation is
+    the idempotent re-install; verify itself stays READ-ONLY (never repairs).
+    The probe layer is KEPT as the functional fallback: the config-shape layer
+    asserts stored truth, the probes prove the dispatch+policy stack works.
+
+    Identity disclosure (G3-A+D-lite): the additive ``identity`` check + result
+    payload reports which stored ``--harness`` identity/identities the config
+    actually carries. claude-code and zcode share ``.claude/settings.json``;
+    under ``install --harness all`` the canonical shared identity is
+    claude-code (zcode is deduped — no double execution). The stored
+    ``--harness`` string drives the runtime allowed-client evaluation
+    (dispatch → evaluate_session_access against ``allowed_harnesses``), so an
+    operator-customized allowlist must cover the identity family actually
+    installed — the shipped template default allows both claude-code and
+    zcode. This family documentation lives here and in the init-attic skill
+    (NOT in policies/access.md — Red Zone).
     """
     h = harness.strip().lower()
     dispatch_path = _dispatch_script_path()
@@ -504,19 +693,46 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
 
     cfg_path = _config_path(target_root, h)
     cli_policy = "ask"
+    identity_info: dict[str, Any] | None = None
     if not cfg_path.is_file():
         checks["config"] = False
         errors.append(f"missing config file: {cfg_path}")
     else:
         try:
             text = cfg_path.read_text(encoding="utf-8")
-            json.loads(text)
+            data = json.loads(text)
             if OWNER_MARKER not in text:
                 checks["config"] = False
                 errors.append(f"marker '{OWNER_MARKER}' absent from {cfg_path}")
             else:
-                checks["config"] = True
                 cli_policy = _extract_cli_red_policy(text)
+                # O2/D4 G1-C+B-lite + G2-B: parse-only config-shape depth —
+                # stored dispatch paths must EXIST and stored args must match
+                # the installer grammar; a dangling path FAILs honestly with
+                # the re-install remediation (verify never repairs).
+                shape_ok, shape_errors, stored_identities = _analyze_stored_shape(data, h)
+                errors.extend(shape_errors)
+                checks["config"] = shape_ok
+                # O2/D4 G3-A+D-lite: additive identity disclosure — which
+                # --harness identity/identities the config actually carries
+                # (registration-side truth). Never touches the evaluation
+                # logic; MIXED identities FAIL (double-execution surface).
+                identities = sorted(set(stored_identities))
+                checks["identity"] = len(identities) <= 1
+                identity_info = {
+                    "shared_surface": h in SHARED_IDENTITY_FAMILY,
+                    "stored_identities": identities,
+                    "carried_identity": identities[0] if len(identities) == 1 else None,
+                    "canonical_shared_identity": (
+                        CANONICAL_SHARED_IDENTITY if h in SHARED_IDENTITY_FAMILY else None
+                    ),
+                }
+                if len(identities) > 1:
+                    errors.append(
+                        f"shared settings surface carries MIXED stored harness"
+                        f" identities {identities} — double-execution risk; keep"
+                        f" ONE identity ({_REINSTALL_HINT})"
+                    )
         except Exception as exc:
             checks["config"] = False
             errors.append(f"invalid config JSON in {cfg_path}: {exc}")
@@ -556,7 +772,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
                 f"deployed access policy is malformed or missing: {policy.parse_error}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info)
         access_probe = evaluate_session_access(policy, harness=h, model=_PROBE_MODEL)
         if str(access_probe.get("decision")) != "allow":
             checks["access_policy"] = False
@@ -565,7 +781,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
                 f"by the deployed access policy: {access_probe.get('reason')}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info)
         checks["access_policy"] = True
 
         # Probe 1: session-start
@@ -636,7 +852,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
         if not checks["bash_git_push_block"]:
             errors.append(f"bash git push expected (rc={exp_rc5}, {exp_dec5!r}), got (rc={rc5}, {dec5!r}) {err5}")
 
-    return _verify_result(h, cfg_path, has_attic, checks, errors)
+    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info)
 
 
 def _reconfigure_streams() -> None:

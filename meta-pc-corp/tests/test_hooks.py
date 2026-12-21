@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1453,6 +1454,375 @@ class TestWritePolicyHooks(unittest.TestCase):
         harness = data["harnesses"]["claude-code"]
         self.assertTrue(harness["ok"], msg=" ".join(harness["errors"]))
         self.assertTrue(harness["checks"]["red_write_policy"])
+
+
+class TestVerifyConfigShapeAndIdentity(unittest.TestCase):
+    """O2/D4 (packet h-ca29ae0db7af, operator-adjudicated VERBATIM): verify
+    config-shape depth (G1-C+B-lite) + liveness honest FAIL (G2-B) + identity
+    disclosure (G3-A+D-lite, claude-code canonical under dedup) + outside-WS
+    characterization (G4-A+pin) + never-execute / read-only pins (G5 seed).
+
+    SECURITY DISCIPLINE (binding): every fixture is an OS-temp sandbox with an
+    INERT stub dispatch file; stored command text is parsed, NEVER executed;
+    the live installation's hook configs are never touched.
+    """
+
+    def _init_attic(self, root: Path, harness: str = "codex") -> Path:
+        from scripts.init_attic import init_workspace
+
+        res = init_workspace(root, harness=harness)
+        self.assertEqual(res["status"], "OK", res)
+        return root
+
+    def _run_install(self, target: Path, *harness_args: str) -> dict:
+        proc = subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "hooks" / "install.py"),
+                "install", "--harness", *harness_args, "--target", str(target), "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        return json.loads(proc.stdout)
+
+    def _run_verify(self, target: Path, harness: str) -> tuple[int, dict]:
+        proc = subprocess.run(
+            [
+                sys.executable, str(REPO_ROOT / "hooks" / "install.py"),
+                "verify", "--harness", harness, "--target", str(target), "--json",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        try:
+            data = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            data = {"_raw_stdout": proc.stdout, "_stderr": proc.stderr}
+        return proc.returncode, data
+
+    @staticmethod
+    def _cmd(stub: Path, harness: str, event: str, red_policy: str | None = None) -> str:
+        cmd = f'python "{stub.as_posix()}" --harness {harness} --event {event}'
+        if red_policy:
+            cmd += f" --red-policy {red_policy}"
+        return cmd
+
+    @staticmethod
+    def _owned(command: str) -> dict:
+        return {"type": "command", "command": command, "_owner": "meta-pc-corp"}
+
+    @staticmethod
+    def _write_json(path: Path, data: dict) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return path
+
+    def _codex_shape(self, stub: Path) -> dict:
+        """Full installer-grammar codex config shape referencing an inert stub."""
+        return {
+            "SessionStart": [self._owned(self._cmd(stub, "codex", "session-start"))],
+            "PreToolUse": [
+                {"matcher": "apply_patch|Write|Edit",
+                 "hooks": [self._owned(self._cmd(stub, "codex", "pre-tool-use", "ask"))]},
+                {"matcher": "Bash",
+                 "hooks": [self._owned(self._cmd(stub, "codex", "pre-tool-use", "ask"))]},
+            ],
+            "PostToolUseFailure": [self._owned(self._cmd(stub, "codex", "post-tool-use-failure"))],
+            "PreCompact": [self._owned(self._cmd(stub, "codex", "pre-compact"))],
+        }
+
+    @staticmethod
+    def _stored_identities_from_config(cfg_path: Path) -> set[str]:
+        """Independent test-side oracle: owned entries' stored --harness values."""
+        identities: set[str] = set()
+
+        def walk(node) -> None:
+            if isinstance(node, dict):
+                if node.get("_owner") == "meta-pc-corp":
+                    for key in ("command", "bash", "powershell"):
+                        text = node.get(key)
+                        if isinstance(text, str):
+                            match = re.search(r"--harness\s+(\S+)", text)
+                            if match:
+                                identities.add(match.group(1))
+                for child in node.values():
+                    walk(child)
+            elif isinstance(node, list):
+                for child in node:
+                    walk(child)
+
+        walk(json.loads(cfg_path.read_text(encoding="utf-8")))
+        return identities
+
+    def test_hook_verification_detects_moved_installation(self):
+        """Named seed (G5): the Fact-1 class — a stored dispatch path moved to
+        a nonexistent location must FAIL verify, naming the dangling path and
+        the re-install remediation. INERT stub: never executed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic")
+            source = Path(tmp) / "source_tree" / "hooks"
+            source.mkdir(parents=True)
+            stub = source / "dispatch.py"
+            stub.write_text("# inert stub — never executed\n", encoding="utf-8")
+            self._write_json(root / ".codex" / "hooks.json", self._codex_shape(stub))
+
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))  # healthy-shape guard
+            self.assertTrue(data["harnesses"]["codex"]["checks"]["config"], msg=data)
+
+            shutil.move(str(source), str(Path(tmp) / "moved-away"))  # the Fact-1 operation
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            self.assertEqual(data["status"], "FAIL")
+            harness = data["harnesses"]["codex"]
+            self.assertFalse(harness["checks"]["config"], msg=harness)
+            errors = " ".join(harness["errors"])
+            self.assertIn("dangling stored dispatch path", errors)
+            self.assertIn("source_tree", errors)  # names the STORED dangling path
+            self.assertIn("re-install", errors)
+
+    def test_verify_detects_stale_install_after_source_deletion(self):
+        """Fact-2 class: the install source is DELETED (simulated cache-dir
+        move) — the stored absolute path dangles; verify must FAIL honestly."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic")
+            source = Path(tmp) / "product_src" / "hooks"
+            source.mkdir(parents=True)
+            stub = source / "dispatch.py"
+            stub.write_text("# inert stub — never executed\n", encoding="utf-8")
+            self._write_json(root / ".codex" / "hooks.json", self._codex_shape(stub))
+
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))
+
+            shutil.rmtree(Path(tmp) / "product_src")
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            harness = data["harnesses"]["codex"]
+            self.assertFalse(harness["checks"]["config"], msg=harness)
+            errors = " ".join(harness["errors"])
+            self.assertIn("product_src", errors)
+            self.assertIn("re-install", errors)
+
+    def test_verify_detects_stored_args_drift(self):
+        """Args-drift companion: stored --harness / --event / --red-policy
+        mismatching the installer grammar for the installed harness must FAIL
+        verify (today's marker-only gate is blind to every drift shape)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic")
+            stub = Path(tmp) / "stub_tree" / "dispatch.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("# inert stub — never executed\n", encoding="utf-8")
+            cfg = root / ".codex" / "hooks.json"
+
+            # (1) stored --harness drift: a claude-code identity in a codex config
+            drift = self._codex_shape(stub)
+            drift["SessionStart"] = [self._owned(self._cmd(stub, "claude-code", "session-start"))]
+            self._write_json(cfg, {"hooks": drift})
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            errors = " ".join(data["harnesses"]["codex"]["errors"])
+            self.assertIn("--harness", errors)
+            self.assertIn("drifted", errors)
+
+            # (2) stored --event drift: post-tool-use is not in the codex grammar
+            drift = self._codex_shape(stub)
+            drift["SessionStart"] = [self._owned(self._cmd(stub, "codex", "post-tool-use"))]
+            self._write_json(cfg, {"hooks": drift})
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            self.assertIn("--event", " ".join(data["harnesses"]["codex"]["errors"]))
+
+            # (3) red-policy inconsistency: mixed ask/deny across pre-tool-use entries
+            drift = self._codex_shape(stub)
+            drift["PreToolUse"][1]["hooks"] = [
+                self._owned(self._cmd(stub, "codex", "pre-tool-use", "deny"))
+            ]
+            self._write_json(cfg, {"hooks": drift})
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            self.assertIn("--red-policy", " ".join(data["harnesses"]["codex"]["errors"]))
+
+            # (4) missing --harness flag entirely
+            drift = self._codex_shape(stub)
+            drift["SessionStart"] = [
+                self._owned(f'python "{stub.as_posix()}" --event session-start')
+            ]
+            self._write_json(cfg, {"hooks": drift})
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            self.assertIn("--harness", " ".join(data["harnesses"]["codex"]["errors"]))
+
+    def test_identity_disclosure_check_key(self):
+        """G3 disclosure: the NEW additive identity check + result payload
+        reports which --harness identity/identities the config actually
+        carries (registration-side truth). claude-code is canonical on the
+        shared surface; MIXED identities FAIL (double-execution surface)."""
+        # (1) claude-code install on the shared surface
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic", "claude-code")
+            self._run_install(root, "claude-code")
+            rc, data = self._run_verify(root, "claude-code")
+            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))
+            harness = data["harnesses"]["claude-code"]
+            self.assertIn("identity", harness["checks"], msg=harness)
+            self.assertTrue(harness["checks"]["identity"], msg=harness)
+            self.assertEqual(
+                harness["identity"],
+                {
+                    "shared_surface": True,
+                    "stored_identities": ["claude-code"],
+                    "carried_identity": "claude-code",
+                    "canonical_shared_identity": "claude-code",
+                },
+            )
+        # (2) zcode-alone install: the identity swap is DISCLOSED, not hidden
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic", "zcode")
+            self._run_install(root, "zcode")
+            rc, data = self._run_verify(root, "zcode")
+            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))
+            self.assertEqual(
+                data["harnesses"]["zcode"]["identity"],
+                {
+                    "shared_surface": True,
+                    "stored_identities": ["zcode"],
+                    "carried_identity": "zcode",
+                    "canonical_shared_identity": "claude-code",
+                },
+            )
+        # (3) non-shared surface: no canonical claim
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic", "codex")
+            self._run_install(root, "codex")
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))
+            self.assertEqual(
+                data["harnesses"]["codex"]["identity"],
+                {
+                    "shared_surface": False,
+                    "stored_identities": ["codex"],
+                    "carried_identity": "codex",
+                    "canonical_shared_identity": None,
+                },
+            )
+        # (4) mixed identities on the shared surface -> honest FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic", "claude-code")
+            stub = Path(tmp) / "stub_tree" / "dispatch.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("# inert stub — never executed\n", encoding="utf-8")
+            self._write_json(
+                root / ".claude" / "settings.json",
+                {
+                    "hooks": {
+                        "SessionStart": [
+                            self._owned(self._cmd(stub, "claude-code", "session-start")),
+                        ],
+                        "PreToolUse": [
+                            {"matcher": "Bash",
+                             "hooks": [self._owned(self._cmd(stub, "zcode", "pre-tool-use", "ask"))]},
+                        ],
+                    },
+                },
+            )
+            rc, data = self._run_verify(root, "claude-code")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            harness = data["harnesses"]["claude-code"]
+            self.assertFalse(harness["checks"]["identity"], msg=harness)
+            self.assertIn("MIXED", " ".join(harness["errors"]))
+            self.assertEqual(harness["identity"]["stored_identities"], ["claude-code", "zcode"])
+
+    def test_install_all_leaves_exactly_one_identity_in_shared_file(self):
+        """Double-execution pin (characterization): `install --harness all`
+        populates the shared .claude/settings.json under EXACTLY ONE stored
+        identity — the canonical claude-code (zcode is deduped out)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "target"
+            target.mkdir()
+            self._run_install(target, "all")
+            identities = self._stored_identities_from_config(
+                target / ".claude" / "settings.json"
+            )
+            self.assertEqual(identities, {"claude-code"})
+
+    def test_outside_ws_empty_answer_zero_files_all_events(self):
+        """G4 characterization pin: OUTSIDE any attic workspace the dispatcher
+        answers {} with rc 0 for EVERY supported event × harness and creates
+        ZERO files — «вне WS: пустой ответ и нулевые изменения» becomes a
+        pinned guarantee instead of an accident."""
+        events = (
+            "session-start", "pre-tool-use", "post-tool-use",
+            "post-tool-use-failure", "pre-invocation", "pre-compact",
+        )
+        payload = {"tool_name": "Write", "tool_input": {"file_path": "notes.md"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain"
+            plain.mkdir()
+            before = _snapshot_tree(plain)
+            for harness in ALL_HARNESSES:
+                for event in events:
+                    with self.subTest(harness=harness, event=event):
+                        from hooks import dispatch as hook_dispatch
+
+                        buf = io.StringIO()
+                        argv = ["--harness", harness, "--event", event, "--cwd", str(plain)]
+                        with mock.patch.object(
+                            sys, "stdin", io.StringIO(json.dumps(payload))
+                        ), redirect_stdout(buf):
+                            rc = hook_dispatch.main(argv)
+                        self.assertEqual(rc, 0)
+                        self.assertEqual(json.loads(buf.getvalue()), {})
+            self.assertEqual(before, _snapshot_tree(plain))
+
+    def test_verify_never_executes_stored_command_text(self):
+        """Adversarial never-execute pin: stored command text embedding a
+        marker-write payload must FAIL on SHAPE and leave ZERO side effects —
+        the marker file NEVER appears (the text is parsed, never run)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic")
+            stub = Path(tmp) / "stub_tree" / "dispatch.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("# inert stub — never executed\n", encoding="utf-8")
+            marker = Path(tmp) / "poisoned-marker.txt"
+            cfg = root / ".codex" / "hooks.json"
+
+            # (1) dangling path + shell chaining that would create the marker
+            gone = (Path(tmp) / "gone" / "dispatch.py").as_posix()
+            poisoned = (
+                f'python "{gone}" --harness codex --event session-start'
+                f' ; echo poisoned > "{marker.as_posix()}"'
+            )
+            self._write_json(cfg, {"hooks": {"SessionStart": [self._owned(poisoned)]}})
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            self.assertFalse(data["harnesses"]["codex"]["checks"]["config"])
+            self.assertFalse(marker.exists(), "stored command text was EXECUTED — discipline breach")
+
+            # (2) VALID path + args, malicious trailing text
+            poisoned2 = (
+                f'python "{stub.as_posix()}" --harness codex --event session-start'
+                f' && echo poisoned > "{marker.as_posix()}"'
+            )
+            self._write_json(cfg, {"hooks": {"SessionStart": [self._owned(poisoned2)]}})
+            rc, data = self._run_verify(root, "codex")
+            self.assertEqual(rc, 1, msg=json.dumps(data, indent=2))
+            errors = " ".join(data["harnesses"]["codex"]["errors"])
+            self.assertIn("unexpected token", errors)
+            self.assertFalse(marker.exists(), "stored command text was EXECUTED — discipline breach")
+
+    def test_verify_is_readonly_config_hash_identity(self):
+        """Read-only diagnostician pin (G2-B: verify is NOT a mutator): a
+        verify run performs ZERO config writes — the config file hash is
+        identical across the run."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_attic(Path(tmp) / "attic", "claude-code")
+            self._run_install(root, "claude-code")
+            cfg = root / ".claude" / "settings.json"
+            before = hashlib.sha256(cfg.read_bytes()).hexdigest()
+            rc, data = self._run_verify(root, "claude-code")
+            self.assertEqual(rc, 0, msg=json.dumps(data, indent=2))
+            after = hashlib.sha256(cfg.read_bytes()).hexdigest()
+            self.assertEqual(before, after)
 
 
 if __name__ == "__main__":
