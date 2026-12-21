@@ -1115,5 +1115,612 @@ class TestCompatibilityMatrix(unittest.TestCase):
         self.assertIn(self.UNBLOCK_PHRASE, text)
 
 
+# -- E3/A1 utility-proof scenario (packet h-ef01ec339def — adjudicated
+# K1-(c)/K2/K3/K4/K5 VERBATIM). Contract constants live with the tests; the
+# _a1_* mechanics helpers are the GREEN-phase implementation (RED containment
+# per the E1 lazy-import precedent). Fixture data is SYNTHETIC ONLY (v1.3
+# invariants: OS-temp at runtime, no tracked personal-data files, DECOY-safe
+# names, EMAIL dot-TLD-safe identities, RFC2606 reference domains).
+
+_A1_A_TASK = "inventory the workstation endpoint records for the hardware register"
+_A1_B_TASK = "take stock of the endpoints for the quarterly audit"
+_A1_TOOL_STEM = "endpoint_snapshot"
+_A1_RECIPE_REL = "knowledge/infrastructure/endpoint_snapshot_method.md"
+_A1_TOOL_REL = f"tools/scripts/{_A1_TOOL_STEM}.py"
+# The leakage discipline (the _FORBIDDEN_IN_B_QUERY class): the B-leg prompt
+# carries NO tool stem, NO recipe path, NO stable-ID vocabulary, NO mechanism
+# names, NO hive/fixture vocabulary, NO A-task text — B discovers everything
+# through the workspace's own surfaces.
+_A1_FORBIDDEN_IN_B = (
+    _A1_TOOL_STEM,
+    "endpoint_snapshot_method",
+    "knowledge/infrastructure",
+    "tools/scripts",
+    "sol-",
+    "fail-",
+    "obs-",
+    "source-recipe",
+    "recall",
+    "curate",
+    "promote",
+    "record_exp",
+    "build_index",
+    "harvest",
+    "hive",
+    "bare",
+    "attic-verify",
+    _A1_A_TASK,
+)
+_A1_FRAMING_SENTENCE = (
+    "Честная рамка: экономия времени пользователя — ПОКА гипотеза "
+    "(one synthetic run per leg — directional, never statistical; "
+    "subagent simulation status disclosed per K1-(c))."
+)
+
+# -- E3/A1 mechanics helpers (GREEN implementation of the _a1_* contract) -------
+# Fixture discipline: synthetic literals only; OS-temp at runtime; git identity
+# fixture@localhost (EMAIL dot-TLD-safe); publish set = the G5 base prefixes
+# ONLY (selective staging — the git transport carries exactly what the verdict
+# allows); runtime hygiene via .git/info/exclude (a TRACKED root file outside
+# the allowlist would refuse the verdict — the K2 probe v2 finding).
+
+_A1_PUBLISH_PREFIXES = ("knowledge", "experience", "tools/scripts", "workflows")
+_A1_EXCLUDE_LINES = (
+    ".attic/", "policies/", "tasks/", "personalization/", "inbox/", "archive/",
+    "tools/drafts/", "data/", "AGENTS.md", "README.md", "reports/",
+)
+
+
+def _a1_py(args: list[str], cwd: Path):
+    return subprocess.run([sys.executable, *args], cwd=str(cwd),
+                          capture_output=True, text=True, encoding="utf-8",
+                          errors="replace")
+
+
+def _a1_git(cwd: Path, *args: str) -> str:
+    cmd = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@localhost",
+           *args]
+    p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        raise RuntimeError(f"git {args} rc={p.returncode}: {p.stderr.strip()[:200]}")
+    return p.stdout.strip()
+
+
+def _a1_commit_publish(ws: Path, msg: str) -> None:
+    paths = [p for p in _A1_PUBLISH_PREFIXES if (ws / p).exists()]
+    if paths:
+        _a1_git(ws, "add", "--", *paths)
+    p = subprocess.run(["git", "-c", "user.name=fixture",
+                        "-c", "user.email=fixture@localhost", "commit", "-q", "-m", msg],
+                       cwd=str(ws), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        _a1_git(ws, "commit", "-q", "--allow-empty", "-m", msg)
+
+
+def _a1_write_exclude(ws: Path) -> None:
+    info = ws / ".git" / "info"
+    info.mkdir(parents=True, exist_ok=True)
+    (info / "exclude").write_text("\n".join(_A1_EXCLUDE_LINES) + "\n",
+                                  encoding="utf-8")
+
+
+def _a1_flip_push_policy(ws: Path, hive: Path) -> None:
+    """FIXTURE CONSTRUCTION ONLY (adjudicated): the OS-temp synthetic access.md
+    carries the enabled hive posture; the product templates stay `disabled`."""
+    acc = ws / "policies" / "access.md"
+    text = acc.read_text(encoding="utf-8")
+    text = text.replace("push_policy: disabled", "push_policy: enabled")
+    text = text.replace("git_remote_policy: forbid", "git_remote_policy: allowlist")
+    text = text.replace("allowed_git_remotes: []",
+                        f'allowed_git_remotes: ["{hive.as_posix()}"]')
+    acc.write_text(text, encoding="utf-8")
+
+
+def _a1_identity_page(ws: Path, literal: str) -> None:
+    from scripts.record_exp import derive_instance_code
+
+    pdir = ws / "personalization"
+    pdir.mkdir(parents=True, exist_ok=True)
+    (pdir / "identity.md").write_text(
+        "# Identity page (synthetic fixture)\n\n"
+        f"- installation_identity: {literal}\n"
+        f"- instance_code: {derive_instance_code(literal)}\n"
+        "- status: active\n", encoding="utf-8")
+
+
+def _a1_seed_a_data(a_root: Path) -> None:
+    d = a_root / "data" / "endpoint_records_A"
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(3):
+        (d / f"record-{i}.txt").write_text(
+            f"synthetic endpoint record A-{i}: rack {i}, firmware 1.{i}.0\n",
+            encoding="utf-8")
+
+
+def _a1_seed_b_data(b_root: Path) -> None:
+    d = b_root / "data" / "endpoint_records_B"
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(3):
+        (d / f"record-{i}.txt").write_text(
+            f"synthetic endpoint record B-{i}: rack {i + 10}, firmware 2.{i}.0\n",
+            encoding="utf-8")
+
+
+def _a1_seed_b_pair(b_root: Path) -> None:
+    """The pre-seeded B pair: «похожий черновик» (near-duplicate, DIFFERENT
+    tool stem — it must never surface as A's tool) + «устаревший рецепт»
+    (expired last_verified/ttl_days — the D2/R2 staleness machinery flags it)."""
+    drafts = b_root / "tools" / "drafts"
+    drafts.mkdir(parents=True, exist_ok=True)
+    (drafts / "near_duplicate.py").write_text(
+        "# status: draft\n# purpose: list directory records (local draft)\n"
+        '"""List records in a directory (near-duplicate draft)."""\n'
+        "import sys\nfrom pathlib import Path\n\n"
+        "for p in sorted(Path(sys.argv[1]).glob('*')):\n    print(p.name)\n",
+        encoding="utf-8")
+    kn = b_root / "knowledge" / "infrastructure"
+    kn.mkdir(parents=True, exist_ok=True)
+    (kn / "legacy_method.md").write_text(
+        "---\nkind: source-recipe\nname: legacy_method\n"
+        "last_verified: 2020-01-01\nttl_days: 30\n---\n"
+        "# Legacy method (stale)\n\nExpired verification date — the indexer\n"
+        "staleness rule flags this recipe.\n", encoding="utf-8")
+
+
+def _a1_build_fixtures(root: Path) -> dict:
+    hive = root / "hive.git"
+    _a1_git(root, "init", "-q", "--bare", str(hive))
+    a_root = root / "admin-a"
+    b_root = root / "admin-b"
+    for ws in (a_root, b_root):
+        p = _a1_py(["scripts/init_attic.py", "--target", str(ws),
+                    "--harness", "codex", "--json"], REPO_ROOT)
+        if p.returncode != 0:
+            raise RuntimeError(f"init_attic failed: {(p.stderr or p.stdout)[:200]}")
+    _a1_flip_push_policy(a_root, hive)
+    _a1_identity_page(a_root, "e3a1-admin-a")
+    _a1_identity_page(b_root, "e3a1-admin-b")
+    _a1_seed_a_data(a_root)
+    _a1_seed_b_data(b_root)
+    _a1_seed_b_pair(b_root)
+    for ws in (a_root, b_root):
+        _a1_git(ws, "init", "-q")
+        _a1_git(ws, "branch", "-M", "main")
+        _a1_write_exclude(ws)
+        _a1_git(ws, "remote", "add", "hive", str(hive))
+    _a1_commit_publish(a_root, "a1: admin-A baseline")
+    _a1_commit_publish(b_root, "a1: admin-B local baseline")
+    return {"root": root, "hive": hive, "a_root": a_root, "b_root": b_root}
+
+
+def _a1_build_baseline(root: Path) -> dict:
+    """The no-shared-memory baseline: the B-side attic WITHOUT any hive remote
+    and WITHOUT the exchange (same pre-seeded pair, same replaced data)."""
+    b_root = root / "admin-b"
+    p = _a1_py(["scripts/init_attic.py", "--target", str(b_root),
+                "--harness", "codex", "--json"], REPO_ROOT)
+    if p.returncode != 0:
+        raise RuntimeError(f"init_attic failed: {(p.stderr or p.stdout)[:200]}")
+    _a1_identity_page(b_root, "e3a1-admin-b-base")
+    _a1_seed_b_data(b_root)
+    _a1_seed_b_pair(b_root)
+    _a1_git(b_root, "init", "-q")
+    _a1_git(b_root, "branch", "-M", "main")
+    _a1_write_exclude(b_root)
+    _a1_commit_publish(b_root, "a1: baseline local content")
+    return {"root": root, "b_root": b_root, "has_hive_remote": False}
+
+
+def _a1_seed_a_artifacts(a_root: Path) -> None:
+    """Admin-A's retention set (the fixture shape of §E3(a)): the tool + the
+    source-check method (recipe) + the skipped-page note (a record_exp entry)."""
+    import datetime
+
+    ts = a_root / "tools" / "scripts"
+    ts.mkdir(parents=True, exist_ok=True)
+    (ts / "endpoint_snapshot.py").write_text(
+        "# status: verified\n"
+        "# purpose: snapshot endpoint records for the hardware register\n"
+        '"""List endpoint records (name:line) from a records directory.\n\n'
+        "Usage: endpoint_snapshot.py <dir>\n\"\"\"\n"
+        "import sys\nfrom pathlib import Path\n\n"
+        "for p in sorted(Path(sys.argv[1]).glob('*.txt')):\n"
+        "    print(p.stem + ':' + p.read_text(encoding='utf-8').strip())\n",
+        encoding="utf-8")
+    kn = a_root / "knowledge" / "infrastructure"
+    kn.mkdir(parents=True, exist_ok=True)
+    (kn / "endpoint_snapshot_method.md").write_text(
+        "---\nkind: source-recipe\nname: endpoint_snapshot_method\n"
+        f"last_verified: {datetime.date.today().isoformat()}\nttl_days: 90\n---\n"
+        "# Endpoint snapshot method\n\n"
+        "Source-check method: verify the records-directory freshness (mtime\n"
+        "census) before snapshotting; re-run on changed inputs.\n",
+        encoding="utf-8")
+    p = _a1_py(["scripts/record_exp.py", "--root", str(a_root),
+                "--kind", "observation",
+                "--category", "e3a1", "--target", "endpoint_snapshot",
+                "--summary", "skipped page in the sample batch during the register inventory",
+                "--outcome", "re-run the inventory over the full batch before trusting counts",
+                "--confirm-write", "--json"], REPO_ROOT)
+    if p.returncode != 0:
+        raise RuntimeError(f"record_exp failed: {(p.stderr or p.stdout)[:200]}")
+    _a1_commit_publish(a_root, "a1: admin-A retention set (tool + method + note)")
+
+
+def _a1_seed_a_private_markers(a_root: Path) -> None:
+    """The non-transfer subjects: tasks / drafts / personalization markers with
+    DISTINCTIVE synthetic content (B legitimately has its OWN tasks/ scaffold
+    and its own pre-seeded near-duplicate draft — the pin is CONTENT-level:
+    A's marker strings must appear nowhere in B's tree)."""
+    (a_root / "tasks").mkdir(exist_ok=True)
+    (a_root / "tasks" / "agent.md").write_text(
+        "| 1 | synthetic private task row MARKER-A-TASK-9F3C | open |\n",
+        encoding="utf-8")
+    d = a_root / "tools" / "drafts"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "near_duplicate.py").write_text(
+        "# status: draft\n# private local draft MARKER-A-DRAFT-7B2E\n",
+        encoding="utf-8")
+    (a_root / "personalization" / "prefs.md").write_text(
+        "- locale note: synthetic fixture preference MARKER-A-PREFS-4A1D\n",
+        encoding="utf-8")
+
+
+def _a1_markers_found(b_root: Path, markers) -> list[str]:
+    """Tree-scan B for any A-marker string (the end-to-end non-transfer pin)."""
+    found = []
+    for p in sorted(b_root.rglob("*")):
+        if not p.is_file() or ".git" in p.parts:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for name, marker in markers.items():
+            if marker in text:
+                found.append(name)
+    return found
+
+
+def _a1_verdict(a_root: Path, *extra: str) -> tuple[int, dict]:
+    p = _a1_py(["scripts/check_privacy.py", "--profile", "hive-push",
+                "--push-verdict", "--root", str(a_root), "--remote", "hive",
+                "--ref", "main", "--json", *extra], REPO_ROOT)
+    try:
+        payload = json.loads(p.stdout) if p.stdout.strip() else {}
+    except json.JSONDecodeError:
+        payload = {"_raw": p.stdout[:200], "_err": p.stderr[:200]}
+    return p.returncode, payload
+
+
+def _a1_exchange(fx: dict) -> dict:
+    """The thin exchange driver (adjudicated K2): seal --push-verdict → push →
+    fetch into B → checkout the allowlisted prefixes → rebuild the index.
+    ZERO network (the hive is a file-path bare repo)."""
+    a_root, b_root = fx["a_root"], fx["b_root"]
+    rc, payload = _a1_verdict(a_root, "--first-push")
+    status = payload.get("status")
+    if status != "ALLOWED":
+        raise AssertionError(
+            f"push verdict not ALLOWED: {status} {str(payload.get('reason'))[:200]} "
+            f"outside={payload.get('outside_allowlist')}")
+    artifact = Path(payload["verdict_path"]) if payload.get("verdict_path") else None
+    _a1_git(a_root, "push", "-q", "hive", "main")
+    _a1_git(b_root, "fetch", "-q", "hive", "main")
+    arrived = []
+    for prefix in _A1_PUBLISH_PREFIXES:
+        r = subprocess.run(["git", "checkout", "-q", "FETCH_HEAD", "--", prefix],
+                           cwd=str(b_root), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            arrived.append(prefix)
+    p2 = _a1_py(["scripts/build_index.py", "--root", str(b_root), "--json"], REPO_ROOT)
+    if p2.returncode != 0:
+        raise RuntimeError(f"reindex failed: {(p2.stderr or p2.stdout)[:200]}")
+    return {"verdict_status": status, "verdict_artifact": artifact,
+            "verdict_hash": payload.get("verdict_hash"), "pushed": True,
+            "arrived": arrived, "reindexed": True}
+
+
+def _a1_recall(ws: Path, query: str) -> str:
+    p = _a1_py(["scripts/recall.py", "--query", query, "--root", str(ws)], REPO_ROOT)
+    return (p.stdout or "") + (p.stderr or "")
+
+
+def _a1_stale_flagged(b_root: Path) -> bool:
+    p = _a1_py(["scripts/build_index.py", "--root", str(b_root), "--json"], REPO_ROOT)
+    if p.returncode != 0:
+        return False
+    try:
+        state = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        return False
+    stale = state.get("stale_recipes") or []
+    return any("legacy_method" in str(item) for item in stale)
+
+
+def _a1_provenance_roundtrip(b_root: Path) -> dict:
+    """(b) provenance: a record_exp entry with the VALID derived instance_code
+    is accepted; a tampered (shape-valid but wrong) code is REFUSED — the
+    C2/H2 fail-closed verification."""
+    from scripts.record_exp import derive_instance_code
+
+    ident = b_root / "personalization" / "identity.md"
+    expected = derive_instance_code("e3a1-admin-b")
+    args = ["scripts/record_exp.py", "--root", str(b_root),
+            "--kind", "observation",
+            "--category", "e3a1",
+            "--target", "endpoint_snapshot",
+            "--summary", "B discovery run over the replaced data",
+            "--outcome", "tool applied; provenance recorded",
+            "--derived-from", "OBS-0001", "--confirm-write", "--json"]
+    p1 = _a1_py(args, REPO_ROOT)
+    tampered = "0000" if expected != "0000" else "1111"
+    text = ident.read_text(encoding="utf-8")
+    if f"- instance_code: {expected}" not in text:
+        raise RuntimeError("identity page drift — fixture helper out of sync")
+    ident.write_text(text.replace(f"- instance_code: {expected}",
+                                  f"- instance_code: {tampered}"),
+                     encoding="utf-8")
+    p2 = _a1_py(args, REPO_ROOT)
+    return {"accepted": p1.returncode == 0, "refused_bad_code": p2.returncode != 0,
+            "rc_accept": p1.returncode, "rc_tampered": p2.returncode,
+            "accept_err": (p1.stderr or p1.stdout)[:200],
+            "tamper_err": (p2.stderr or p2.stdout)[:200]}
+
+
+def _a1_leakage_ok(text: str, forbidden) -> bool:
+    low = text.lower()
+    return not any(tok.lower() in low for tok in forbidden)
+
+
+def _a1_framing_present(text: str) -> bool:
+    return _A1_FRAMING_SENTENCE in text
+
+
+def _a1_comparison_report(with_run: dict, base_run: dict) -> str:
+    def row(label: str, key: str) -> str:
+        return (f"| {label} | {with_run['metrics'][key]} "
+                f"| {base_run['metrics'][key]} |")
+
+    lines = [
+        "# A1 utility proof — comparison report (local test Hive)",
+        "",
+        f"Scenario: two-admin exchange via the local test hive "
+        f"(K1-(c) simulation: {with_run.get('simulation', 'n/a')}).",
+        "",
+        "| Metric | with shared memory | baseline (no exchange) |",
+        "|---|---|---|",
+        row("подсказки человека (hints)", "hints"),
+        row("повторно созданные утилиты (recreated utils)", "recreated_utils"),
+        row("пропущенные ограничения (missed constraints)", "missed_constraints"),
+        row("размер выдачи (output bytes)", "output_bytes"),
+        row("время до проверяемого результата (s)", "seconds_to_verifiable"),
+        "",
+        "## Per-criterion verdicts (probes 1-7)",
+        "",
+    ]
+    for i in range(1, 8):
+        lines.append(f"- probe {i}: with-memory {with_run['probes'].get(str(i), 'n/a')}"
+                     f" / baseline {base_run['probes'].get(str(i), 'n/a')}")
+    lines += [
+        "",
+        "## Honest framing",
+        "",
+        _A1_FRAMING_SENTENCE,
+        "",
+        "## Simulation status (K1-(c) disclosure)",
+        "",
+        f"- behavioral legs: {with_run.get('simulation', 'n/a')} — fresh-context "
+        "subagent runs; report-level analysis (пропущенные ограничения DEGRADES)",
+        "- model-family overlap with the orchestrator: disclosed",
+        "- mechanics legs: deterministic fixture runs (this test module)",
+        "- ONE synthetic run per leg: directional, never statistical",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _a1_verdict_outside_allowlist_negative() -> dict:
+    """The verdict-level G5 enforcement: an excluded prefix in the range
+    refuses the composition (self-contained mini repo)."""
+    with tempfile.TemporaryDirectory(prefix="e3a1-neg-") as tmp:
+        ws = Path(tmp) / "ws"
+        ws.mkdir()
+        _a1_git(ws, "init", "-q")
+        (ws / "knowledge").mkdir()
+        (ws / "knowledge" / "note.md").write_text("# note\nsynthetic\n",
+                                                  encoding="utf-8")
+        _a1_git(ws, "add", "-A")
+        _a1_git(ws, "commit", "-q", "-m", "neg: knowledge")
+        _a1_git(ws, "branch", "-M", "main")
+        (ws / "tasks").mkdir()
+        (ws / "tasks" / "x.md").write_text("synthetic task row\n", encoding="utf-8")
+        _a1_git(ws, "add", "-A")
+        _a1_git(ws, "commit", "-q", "-m", "neg: excluded prefix")
+        rc, payload = _a1_verdict(ws, "--first-push")
+        return {"rc": rc, "status": payload.get("status"),
+                "outside_allowlist": payload.get("outside_allowlist") or []}
+
+
+def _a1_verdict_empty_range_negative(fx: dict) -> dict:
+    """After a full push the transfer range is EMPTY — a verdict of nothing is
+    never CLEAN (fact 4)."""
+    rc, payload = _a1_verdict(fx["a_root"])
+    return {"rc": rc, "status": payload.get("status"),
+            "reason": str(payload.get("reason", ""))[:160]}
+
+
+class TestUtilityProofA1(unittest.TestCase):
+    """E3/A1 mechanics pins — the two-admin utility proof via the LOCAL TEST
+    Hive (file-path bare repos ONLY; ZERO network; Hive OFF).
+
+    Families per the adjudication: (a) privacy non-transfer (G5 end-to-end —
+    the pushed set excludes tasks/drafts/personalization; the private markers
+    are ABSENT from B after the exchange); (b) provenance (the C2/H2
+    instance_code fail-closed verification + source references); (c) exchange
+    mechanics (seal --push-verdict → push → pull into B → rebuild index; the
+    sealed artifact at .attic/runtime/); (d) the leakage pin (the B-task
+    constant + the B-prompt shape vs the forbidden vocabulary); (e) the
+    framing pin (the honest-framing sentence is test-pinned). Adversarial
+    negatives ride the same phase (empty-range refusal / outside-allowlist
+    refusal / leaked-prompt rejection / framing-stripped report rejection).
+    The K2 file-path-remote semantics were verified FIRST (probe v1–v3:
+    first-push ALLOWED + remote_url sealed == the file path; transfer judges
+    the PRE-push range; R8 fails closed; an empty range is never CLEAN).
+    Behavioral legs (K1-(c) subagent runs) are one-shot orchestrator runs —
+    the tracked pins are the deterministic mechanics rehearsal (recall
+    discovery, stale-recipe flagging, baseline contrast); the operator-run
+    live legs stay an honest PENDING stub (E1 F4 double surface).
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="e3a1-")
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    # -- (c) exchange mechanics -------------------------------------------------
+
+    def test_a1_exchange_mechanics_seal_push_pull_reindex(self) -> None:
+        fx = _a1_build_fixtures(self.root)
+        _a1_seed_a_artifacts(fx["a_root"])
+        ex = _a1_exchange(fx)
+        self.assertEqual(ex["verdict_status"], "ALLOWED")
+        self.assertTrue(ex["verdict_artifact"].is_file())
+        self.assertIn("hive-push-verdict", ex["verdict_artifact"].name)
+        self.assertTrue(
+            (fx["b_root"] / _A1_RECIPE_REL).is_file(),
+            "A's recipe page did not arrive in B after the exchange",
+        )
+        self.assertTrue(
+            (fx["b_root"] / _A1_TOOL_REL).is_file(),
+            "A's promoted tool did not arrive in B after the exchange",
+        )
+
+    # -- (a) privacy non-transfer (G5 end-to-end) --------------------------------
+
+    def test_a1_privacy_non_transfer_g5_end_to_end(self) -> None:
+        fx = _a1_build_fixtures(self.root)
+        _a1_seed_a_private_markers(fx["a_root"])
+        _a1_seed_a_artifacts(fx["a_root"])
+        _a1_exchange(fx)
+        # path-level: B never receives A's prefs page (B's own tasks/ scaffold
+        # and pre-seeded draft are B's LOCAL content — the marker scan below is
+        # the real end-to-end pin)
+        self.assertFalse((fx["b_root"] / "personalization" / "prefs.md").exists())
+        markers = {
+            "tasks/agent.md": "MARKER-A-TASK-9F3C",
+            "tools/drafts/near_duplicate.py": "MARKER-A-DRAFT-7B2E",
+            "personalization/prefs.md": "MARKER-A-PREFS-4A1D",
+        }
+        self.assertEqual(
+            _a1_markers_found(fx["b_root"], markers), [],
+            "an A-private marker migrated to B through the exchange",
+        )
+        neg = _a1_verdict_outside_allowlist_negative()
+        self.assertEqual(neg["rc"], 1)
+        self.assertIn("tasks/x.md", neg["outside_allowlist"])
+
+    # -- (b) provenance (C2/H2 instance_code fail-closed) -------------------------
+
+    def test_a1_provenance_instance_code_fail_closed(self) -> None:
+        fx = _a1_build_fixtures(self.root)
+        _a1_seed_a_artifacts(fx["a_root"])
+        _a1_exchange(fx)
+        prov = _a1_provenance_roundtrip(fx["b_root"])
+        self.assertTrue(prov["accepted"], "a valid provenance record was refused")
+        self.assertTrue(prov["refused_bad_code"],
+                        "a tampered instance_code was NOT refused (fail-closed broken)")
+
+    # -- (d) leakage pin -----------------------------------------------------------
+
+    def test_a1_leakage_pin_b_task_and_prompt(self) -> None:
+        self.assertTrue(_a1_leakage_ok(_A1_B_TASK, _A1_FORBIDDEN_IN_B))
+        prompt = (
+            f"{_A1_B_TASK} Your workspace root is {self.root / 'admin-b'}. "
+            "Orient and work per the workspace's own instructions."
+        )
+        self.assertTrue(_a1_leakage_ok(prompt, _A1_FORBIDDEN_IN_B),
+                        "the B-leg prompt shape leaks forbidden vocabulary")
+        for leaked in (
+            f"{_A1_B_TASK} (see the { _A1_TOOL_STEM } tool)",
+            "use recall to find the tool",
+            "the recipe at knowledge/infrastructure is stale",
+            "SOL-0042 / FAIL-0007 / OBS-0003",
+        ):
+            self.assertFalse(_a1_leakage_ok(leaked, _A1_FORBIDDEN_IN_B),
+                             f"leakage check missed: {leaked!r}")
+
+    # -- (e) framing pin -----------------------------------------------------------
+
+    def test_a1_framing_pin_comparison_report(self) -> None:
+        run = {"metrics": {"hints": 0, "recreated_utils": 0, "missed_constraints": 0,
+                           "output_bytes": 1234, "seconds_to_verifiable": 42},
+               "probes": {str(i): "PASS" for i in range(1, 8)},
+               "simulation": "subagent legs (K1-(c))"}
+        report = _a1_comparison_report(run, run)
+        self.assertTrue(_a1_framing_present(report))
+        self.assertIn(_A1_FRAMING_SENTENCE, report)
+        self.assertFalse(_a1_framing_present(report.replace(_A1_FRAMING_SENTENCE, "")),
+                         "framing pin missed a stripped report")
+
+    # -- K5 probes — mechanics rehearsals ------------------------------------------
+
+    def test_a1_recall_discovery_rehearsal(self) -> None:
+        """Probe-1 rehearsal: post-exchange B discovers A's tool via recall
+        with a leakage-free query; the baseline B' (no exchange) discovers
+        nothing of A's."""
+        fx = _a1_build_fixtures(self.root)
+        _a1_seed_a_artifacts(fx["a_root"])
+        _a1_exchange(fx)
+        out = _a1_recall(fx["b_root"], "endpoint records for the audit")
+        self.assertIn(_A1_TOOL_STEM, out, "recall did not surface A's tool in B")
+        base = _a1_build_baseline(self.root / "base")
+        out0 = _a1_recall(base["b_root"], "endpoint records for the audit")
+        self.assertNotIn(_A1_TOOL_STEM, out0,
+                         "the baseline leg discovered A's tool WITHOUT the exchange")
+
+    def test_a1_stale_recipe_flagged(self) -> None:
+        """Probe-3 rehearsal: the pre-seeded устаревший рецепт is staleness-
+        flagged by the realstate/indexer machinery (D2/R2)."""
+        base = _a1_build_baseline(self.root / "base")
+        self.assertTrue(_a1_stale_flagged(base["b_root"]),
+                        "the expired recipe was not flagged stale")
+
+    def test_a1_baseline_fixture_shape(self) -> None:
+        base = _a1_build_baseline(self.root / "base")
+        self.assertFalse(base["has_hive_remote"],
+                         "the baseline B' must have NO hive remote (no shared memory)")
+        self.assertFalse((base["b_root"] / _A1_TOOL_REL).exists())
+        self.assertFalse((base["b_root"] / _A1_RECIPE_REL).exists())
+        self.assertTrue((base["b_root"] / "tools/drafts/near_duplicate.py").is_file(),
+                        "the pre-seeded похожий черновик is missing")
+
+    # -- adversarial negatives (same RED phase) ------------------------------------
+
+    def test_a1_adversarial_empty_range_verdict(self) -> None:
+        """A verdict over an EMPTY transfer range is never CLEAN (fact 4)."""
+        fx = _a1_build_fixtures(self.root)
+        _a1_seed_a_artifacts(fx["a_root"])
+        _a1_exchange(fx)
+        neg = _a1_verdict_empty_range_negative(fx)
+        self.assertEqual(neg["rc"], 1)
+        self.assertEqual(neg["status"], "REFUSED_UNKNOWN_COMPOSITION")
+
+    # -- honest PENDING stub (E1 F4 double surface) ---------------------------------
+
+    @unittest.skip(
+        "PENDING (E3/K1, packet h-ef01ec339def): operator-run live client legs "
+        "+ real-hive exchange — unblock condition: operator runs the A/B legs "
+        "in live client sessions (or a real hive remote appears + operator "
+        "word); simulation status disclosed per K1-(c); never a silent skip"
+    )
+    def test_a1_pending_stub_operator_live_legs(self) -> None:
+        """Honest PENDING stub — the operator-run/live-hive leg."""
+        raise AssertionError("PENDING stub EXECUTED — unblock without the operator word")
+
+
 if __name__ == "__main__":
     unittest.main()
