@@ -2225,5 +2225,58 @@ class TestRepairAttic(unittest.TestCase):
             self.assertTrue((root / ".attic" / "index.md").is_file())
 
 
+class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
+    """Assignment 4 s4 (library enforcement; h-a4a3426c8e96 / A1 h-5254293b255a).
+
+    The personalization mutators (set_page/compact_section) carry a
+    personalization-book Write-Policy gate IN the library — FLAG-ONLY (env
+    deliberately insufficient, the user-book discipline). A bare in-process call
+    under an ACTIVE deny work.md is REFUSED fail-closed and names
+    --personalization; an explicit confirm passes and carries the write-log
+    fragment. Rides this existing module — the battery stays 12.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        from scripts.init_attic import init_workspace
+
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_set_page_bare_refused_under_deny_names_flag(self) -> None:
+        from scripts.pref_ledger import set_page
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = set_page(self.root, page="style", content="- concise\n")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertIn("--personalization", res["reason"])
+
+    def test_set_page_env_insufficient(self) -> None:
+        # Adversarial: env NEVER authorizes the personalization book (flag-only).
+        from scripts.pref_ledger import set_page
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            res = set_page(self.root, page="style", content="- concise\n")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_compact_section_bare_refused_under_deny(self) -> None:
+        from scripts.pref_ledger import compact_section
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = compact_section(self.root)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_authorized_set_page_carries_fragment(self) -> None:
+        from scripts.pref_ledger import set_page
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = set_page(self.root, page="style", content="- concise\n", confirm=True)
+        self.assertEqual(res["status"], "OK", res)
+        self.assertEqual(res.get("write_authorization"), "flag")
+
+
 if __name__ == "__main__":
     unittest.main()

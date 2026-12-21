@@ -202,14 +202,22 @@ class TestIntegrity(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            rec = record_entry(
-                ws,
-                kind="solution",
-                category="ad",
-                target=corp_dns,
-                summary="LDAP query timeout",
-                outcome=f"Query {corp_ip} directly",
-            )
+            # Sanctioned pin edit #2 (adjudication A1, h-5254293b255a): the
+            # Write-Policy gate is now enforced INSIDE the library — the e2e
+            # lifecycle authorizes its record/promote mutations via the env
+            # override (scoped to this pin; zero assertion changes).
+            import os
+            from unittest import mock
+
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+                rec = record_entry(
+                    ws,
+                    kind="solution",
+                    category="ad",
+                    target=corp_dns,
+                    summary="LDAP query timeout",
+                    outcome=f"Query {corp_ip} directly",
+                )
             self.assertEqual(rec["status"], "OK")
 
             scan = scan_inbox_and_drafts(ws)
@@ -218,12 +226,13 @@ class TestIntegrity(unittest.TestCase):
             self.assertEqual(len(scan["drafts"]), 1)
             self.assertTrue(scan["drafts"][0]["ready_for_promotion"])
 
-            promoted = promote_draft(
-                ws,
-                "tools/drafts/check_hosts.py",
-                target_name="check_hosts.py",
-                purpose="Check internal host reachability",
-            )
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+                promoted = promote_draft(
+                    ws,
+                    "tools/drafts/check_hosts.py",
+                    target_name="check_hosts.py",
+                    purpose="Check internal host reachability",
+                )
             self.assertEqual(promoted["status"], "PROMOTED")
             self.assertTrue((ws / "tools" / "scripts" / "check_hosts.py").is_file())
             index_text = (ws / ".attic" / "index.md").read_text(encoding="utf-8")
@@ -242,7 +251,14 @@ class TestIntegrity(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            applied = apply_tune_plan(ws, plan_path)
+            # Sanctioned pin edit #1 (adjudication A1, h-5254293b255a):
+            # apply_tune_plan now REQUIRES confirm_sha256 (s2 library
+            # enforcement) — pass the SHA-256 of the plan file's RAW bytes.
+            import hashlib
+
+            applied = apply_tune_plan(
+                ws, plan_path, confirm_sha256=hashlib.sha256(plan_path.read_bytes()).hexdigest()
+            )
             self.assertEqual(applied["status"], "APPLIED")
             self.assertIn("<!-- e2e-tuned -->", (ws / "AGENTS.md").read_text(encoding="utf-8"))
 

@@ -9,10 +9,11 @@ Backlog §7 (Step 17) apply controls — design decisions (the contract):
   approval to the exact file. The library verifies a supplied confirmation
   against the very bytes it parses (single read — no re-read race); a
   mismatch refuses as ``REFUSED_CONFIRM`` naming the actual plan hash.
-  Direct library calls without a confirmation stay backward compatible —
-  that posture is pinned by the Red-Zone e2e contract test in
-  ``tests/test_integrity.py`` (not editable here); tightening it would need
-  a sanctioned e2e revision (flagged to the intake dispatcher, not done).
+  The confirmation is REQUIRED in the LIBRARY too (s2 enforcement,
+  Assignment 4): a direct library call without one fails closed as
+  ``REFUSED_CONFIRM`` — the former "bare calls stay backward compatible"
+  posture is retired, and the Red-Zone e2e pin passes the hash (sanctioned
+  edit #1, adjudicated).
 - **TOCTOU guard (per-entry ``base_sha256``).** Plan entries may declare
   ``base_sha256``: the canonical (CRLF/CR -> LF normalized) SHA-256 of the
   target's expected pre-image — the same hashing primitive and convention
@@ -294,18 +295,20 @@ def apply_tune_plan(
 ) -> dict[str, object]:
     """Validate, snapshot, and atomically apply a batch Red-Zone tuning plan.
 
-    ``confirm_sha256`` (optional keyword): when supplied, must equal the
+    ``confirm_sha256`` (REQUIRED, s2 library enforcement): must equal the
     SHA-256 of the plan file's raw bytes — verified against the exact bytes
-    parsed here (single read, no re-read race). ``None`` keeps the
-    backward-compatible posture documented in the module docstring; the CLI
-    apply surface always supplies it (``--confirm-sha256`` is required).
+    parsed here (single read, no re-read race). ``None`` (a bare call) fails
+    closed as ``REFUSED_CONFIRM``; the CLI apply surface always supplies it
+    (``--confirm-sha256`` is required). The RAW-bytes convention is the one
+    ``sha256sum``/``certutil`` compute directly (the per-entry ``base_sha256``
+    keeps the CANONICAL convention — see the module docstring).
 
     ``write_log`` (v1.2 §B / s2, optional keyword): a Write-Policy
     authorization fragment merged into the apply report for honest
-    visibility. The Write-Policy GATE itself lives on the CLI apply surface
-    (same enforcement posture as ``--confirm-sha256``: library calls without
-    it keep the backward-compatible contract — bare calls produce
-    byte-identical reports).
+    visibility. The Write-Policy GATE itself stays on the CLI apply surface
+    (adjudicated design, Assignment 4 — the tune library binding is the
+    ``confirm_sha256`` operator hash; a pre-computed fragment passed by the
+    caller is simply merged, byte-identical report when no fragment).
     """
     root_res = Path(root).resolve()
     try:
@@ -314,22 +317,35 @@ def apply_tune_plan(
         return {"status": "ERROR", "reason": f"cannot read plan file: {exc}"}
     plan_sha = hashlib.sha256(raw_plan).hexdigest()
 
-    if confirm_sha256 is not None:
-        provided = str(confirm_sha256).strip()
-        if not _SHA256_HEX_RE.match(provided):
-            return {
-                "status": "REFUSED_CONFIRM",
-                "reason": "--confirm-sha256 must be a 64-char hex digest",
-            }
-        if provided.lower() != plan_sha:
-            return {
-                "status": "REFUSED_CONFIRM",
-                "plan_sha256": plan_sha,
-                "reason": (
-                    "plan file hash does not match operator confirmation "
-                    "(tamper or wrong file)"
-                ),
-            }
+    # s2 (library enforcement, Assignment 4): confirm_sha256 is REQUIRED — a
+    # bare library call fails closed. The CLI apply surface always supplies it
+    # (--confirm-sha256); the Red-Zone e2e pin passes it (sanctioned edit #1).
+    if confirm_sha256 is None:
+        return {
+            "status": "REFUSED_CONFIRM",
+            "plan_sha256": plan_sha,
+            "reason": (
+                "operator confirmation required: confirm_sha256 must equal the "
+                "SHA-256 of the plan file's raw bytes — the operator binding is "
+                "enforced in the LIBRARY, not only on the CLI (bare calls fail "
+                "closed)"
+            ),
+        }
+    provided = str(confirm_sha256).strip()
+    if not _SHA256_HEX_RE.match(provided):
+        return {
+            "status": "REFUSED_CONFIRM",
+            "reason": "--confirm-sha256 must be a 64-char hex digest",
+        }
+    if provided.lower() != plan_sha:
+        return {
+            "status": "REFUSED_CONFIRM",
+            "plan_sha256": plan_sha,
+            "reason": (
+                "plan file hash does not match operator confirmation "
+                "(tamper or wrong file)"
+            ),
+        }
 
     try:
         plan_data = json.loads(raw_plan.decode("utf-8"))
@@ -781,8 +797,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "apply":
             # v1.2 §B (s2): Write-Policy gate on the CLI apply surface, BEFORE
             # any mutation (activation: engages when policies/work.md exists).
-            # Library calls without the fragment keep the backward-compatible
-            # contract (the Red-Zone e2e pin calls apply_tune_plan bare).
+            # The gate stays CLI-side by adjudicated design (Assignment 4);
+            # the LIBRARY binding is confirm_sha256 (bare calls fail closed).
             auth = authorize_write(root, confirm=bool(args.confirm_write))
             if not auth["allowed"]:
                 result = dict(auth["refusal"])

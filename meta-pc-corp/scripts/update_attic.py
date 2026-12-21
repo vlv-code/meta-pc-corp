@@ -541,6 +541,7 @@ def apply_update(
     target: Path,
     source_repo: Path,
     *,
+    confirm: bool = False,
     write_log: dict[str, object] | None = None,
     check_report: dict[str, object] | None = None,
 ) -> dict[str, object]:
@@ -552,9 +553,16 @@ def apply_update(
     before the workspace lock, before journal creation, and before the first
     write; every refusal performs ZERO workspace mutations.
 
-    ``write_log`` (v1.2 §B / s2, optional keyword): Write-Policy authorization
-    fragment merged into the journal for honest visibility; bare calls keep
-    byte-identical journals. ``check_report`` (v1.3 U1, optional keyword): the
+    The Write-Policy gate is enforced INSIDE the library (s4 enforcement,
+    Assignment 4): a bare call under ``Write Policy: deny`` fails closed
+    (REFUSED_WRITE_POLICY, zero mutations) — the former "bare apply_update is
+    ungated" backward-compat note is retired; ``confirm=True`` (CLI
+    ``--confirm-write`` passthrough) authorizes. ``write_log`` (v1.2 §B / s2,
+    optional keyword): a pre-computed Write-Policy authorization fragment
+    merged into the journal for honest visibility; when omitted the library
+    derives it from its own gate decision. The journal stays byte-identical
+    when the policy is inactive (uninitialized roots — empty fragment).
+    ``check_report`` (v1.3 U1, optional keyword): the
     JSON object of a prior ``check`` run; when present, apply re-verifies its
     source fingerprint and expected_before hashes and refuses with
     REFUSED_STALE_CHECK on any drift. When absent, apply executes its own
@@ -562,6 +570,15 @@ def apply_update(
     pattern — an honest notice, not a silent re-plan).
     """
     target_res = Path(target).resolve()
+    # s4 (library enforcement, Assignment 4): the Write-Policy gate is enforced
+    # HERE, fail-closed — a bare call refuses under deny before any verification
+    # or mutation (the CLI keeps its own gate-before-lock and passes confirm
+    # through; a pre-computed write_log stays an idempotent override).
+    auth = authorize_write(target_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    if write_log is None:
+        write_log = write_log_fragment(auth)
     if not (target_res / ATTIC_DIR).is_dir():
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
 
@@ -1284,6 +1301,7 @@ def migrate_apply(
     source_repo: Path,
     plan_path: Path,
     *,
+    confirm: bool = False,
     write_log: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Apply a hash-bound migration plan (v1.3 U2 F1 lifecycle).
@@ -1296,8 +1314,36 @@ def migrate_apply(
     (re-plan, never a silent re-plan). Mutations happen only inside
     ``_migrate_apply_locked`` under the workspace lock, with the manifest
     state machine IN_PROGRESS -> APPLIED / ROLLED_BACK.
+
+    The Write-Policy gate is enforced INSIDE the library (s4 enforcement,
+    Assignment 4): a bare call under ``Write Policy: deny`` fails closed
+    (REFUSED_WRITE_POLICY, zero mutations) — the former "bare migrate_apply is
+    ungated" backward-compat note is retired. ``write_log`` (v1.2 §B / s2,
+    optional keyword) stays a pre-computed fragment override; when omitted the
+    library derives it from its own gate decision (empty when the policy is
+    inactive).
+
+    Chain confirm inheritance (adjudication #3 / Assignment 4, packet
+    ``h-bc9f1d9e7039``): the outer explicit consent (``confirm=True`` / CLI
+    ``--confirm-write``) COVERS the constituent writes of the migration —
+    including the identity-deploy action, which rides ``pref_ledger.set_page``
+    under the same ``confirm``. Env-only authorization does NOT open the
+    personalization book (flag-only stays): an env-authorized migration whose
+    plan carries identity-deploy refuses inside the locked write phase and
+    rolls back atomically (ROLLED_BACK, reason-bearing) — the honest
+    fail-closed posture of the flag-only book scope (pinned by
+    ``test_env_only_outer_auth_does_not_open_identity_deploy``).
     """
     target_res = Path(target).resolve()
+    # s4 (library enforcement, Assignment 4): the Write-Policy gate is enforced
+    # HERE, fail-closed — a bare call refuses under deny before any verification
+    # or mutation (the CLI keeps its own gate-before-lock and passes confirm
+    # through; a pre-computed write_log stays an idempotent override).
+    auth = authorize_write(target_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    if write_log is None:
+        write_log = write_log_fragment(auth)
     if not (target_res / ATTIC_DIR).is_dir():
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
     p_path = Path(plan_path)
@@ -1364,6 +1410,7 @@ def migrate_apply(
         fresh_skipped,
         plan_path_res=p_path.resolve(),
         write_log=write_log,
+        confirm=confirm,
     )
 
 
@@ -1410,6 +1457,7 @@ def _migrate_apply_locked(
     *,
     plan_path_res: Path,
     write_log: dict[str, object] | None,
+    confirm: bool,
 ) -> dict[str, object]:
     """Write phase under the workspace lock: manifest IN_PROGRESS -> writes ->
     APPLIED; any failure rolls the applied entries back and marks ROLLED_BACK.
@@ -1537,7 +1585,13 @@ def _migrate_apply_locked(
                 content = str(action.get("content", ""))
                 if _sha256_bytes(content.encode("utf-8")) != str(action.get("source_sha256")):
                     raise ValueError(f"identity scaffold changed since the plan: {rel}")
-                gate = _pref_set_page(target_res, page=Path(rel).stem, content=content)
+                # Chain confirm inheritance (adjudication #3, h-bc9f1d9e7039):
+                # the outer explicit consent flows into the pref_ledger gate —
+                # env-only outer authorization does NOT open the flag-only
+                # personalization book (the migration rolls back honestly).
+                gate = _pref_set_page(
+                    target_res, page=Path(rel).stem, content=content, confirm=confirm
+                )
                 if gate.get("status") != "OK":
                     raise ValueError(
                         "identity page deployment refused by the pref_ledger gate: "
@@ -1963,8 +2017,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "apply":
             # v1.2 §B (s2): Write-Policy gate on the CLI apply surface, BEFORE
             # any mutation (activation: engages when policies/work.md exists).
-            # Library calls without the fragment keep the backward-compatible
-            # contract (bare apply_update is ungated, like the tune surface).
+            # s4 (Assignment 4): the LIBRARY now enforces the same gate
+            # fail-closed — a bare apply_update under deny refuses too; confirm
+            # is passed through so the CLI's authorization carries into it.
             auth = authorize_write(target, confirm=bool(args.confirm_write))
             if not auth["allowed"]:
                 result = dict(auth["refusal"])
@@ -1988,7 +2043,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     write_log = write_log_fragment(auth)
                     result = apply_update(
-                        target, Path(args.source), write_log=write_log, check_report=check_report
+                        target, Path(args.source), confirm=bool(args.confirm_write),
+                        write_log=write_log, check_report=check_report,
                     )
                     result.update(write_log)
         elif args.command == "migrate-plan":
@@ -2003,16 +2059,17 @@ def main(argv: list[str] | None = None) -> int:
                 result = {**result, "out_path": str(out_path)}
         elif args.command == "migrate-apply":
             # v1.2 §B (s2) discipline: Write-Policy gate on the CLI apply
-            # surface, BEFORE any mutation; library calls without the fragment
-            # keep the backward-compatible contract (bare migrate_apply is
-            # ungated, like apply_update).
+            # surface, BEFORE any mutation. s4 (Assignment 4): the LIBRARY now
+            # enforces the same gate fail-closed — a bare migrate_apply under
+            # deny refuses too; confirm is passed through likewise.
             auth = authorize_write(target, confirm=bool(args.confirm_write))
             if not auth["allowed"]:
                 result = dict(auth["refusal"])
             else:
                 write_log = write_log_fragment(auth)
                 result = migrate_apply(
-                    target, Path(args.source), Path(args.plan), write_log=write_log
+                    target, Path(args.source), Path(args.plan),
+                    confirm=bool(args.confirm_write), write_log=write_log,
                 )
                 result.update(write_log)
         elif args.command == "migrate-restore":

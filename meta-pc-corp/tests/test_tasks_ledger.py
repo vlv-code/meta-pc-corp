@@ -595,5 +595,62 @@ class TestTaskLedgerExclusion(LedgerTestBase):
         self.assertNotIn(needle, index_text, "index must not render task books")
 
 
+class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
+    """Assignment 4 s3 (library enforcement; h-a4a3426c8e96 / A1 h-5254293b255a).
+
+    The task-ledger Write-Policy gate moves INTO the library mutators
+    (add_entry/update_entry/close_entry/compact_book). A bare in-process call
+    under an ACTIVE deny work.md is REFUSED fail-closed; the user book is
+    FLAG-ONLY (env deliberately insufficient — the s2 seam pin holds for the
+    library too, and the refusal names the dedicated --user-book flag); the
+    agent book is pre-sanctioned and carries the write-log fragment. Rides this
+    existing module — the battery stays 12.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        from scripts.init_attic import init_workspace
+
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_add_entry_user_book_bare_refused_names_flag(self) -> None:
+        from scripts.task_ledger import add_entry
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = add_entry(self.root, book="user", title="sneak")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertIn("--user-book", res["reason"])
+
+    def test_add_entry_user_book_env_insufficient(self) -> None:
+        # Adversarial: env NEVER authorizes the user book (flag-only scope).
+        from scripts.task_ledger import add_entry
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            res = add_entry(self.root, book="user", title="env-attempt")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_add_entry_agent_book_pre_sanctioned_carries_fragment(self) -> None:
+        from scripts.task_ledger import add_entry
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = add_entry(self.root, book="agent", title="mandatory-tracking")
+        self.assertEqual(res["status"], "OK", res)
+        self.assertEqual(res.get("write_authorization"), "pre-sanctioned")
+
+    def test_update_close_compact_user_book_bare_refused(self) -> None:
+        from scripts.task_ledger import close_entry, compact_book, update_entry
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            r1 = update_entry(self.root, book="user", title="x", checkpoint={})
+            r2 = close_entry(self.root, book="user", title="x")
+            r3 = compact_book(self.root, book="user")
+        for res in (r1, r2, r3):
+            self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -309,15 +309,24 @@ def promote_probe(
     fix_plan: str,
     date_str: str | None = None,
     refresh_index: bool = True,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Promote an open probe to [FIX] only if [EVIDENCE] already exists for it."""
+    # s4 (library enforcement, Assignment 4): the Write-Policy gate is enforced
+    # HERE, fail-closed — a bare call refuses before any book read or mutation
+    # (the CLI keeps its own gate-before-lock and passes confirm through).
+    root_res = Path(root).resolve()
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
+
     pid = _normalize_probe_id(probe_id)
     fix_clean = _clean_text("fix_plan", fix_plan)
     eff_date = _validate_date(date_str)
 
     sanitize_or_refuse(fix_plan, profile="corp-attic")
 
-    root_res = Path(root).resolve()
     tasks_path = root_res / TASKS_RELPATH
     if not tasks_path.is_file():
         return {"status": "UNKNOWN_PROBE", "probe_id": pid, "file": TASKS_RELPATH}
@@ -348,6 +357,7 @@ def promote_probe(
         "file": TASKS_RELPATH,
         "row": row,
         "review_findings": _serialize_findings(findings),
+        **_fragment,
     }
 
 
@@ -543,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
                     probe_id=args.probe_id,
                     fix_plan=args.fix_plan,
                     date_str=args.date,
+                    confirm=bool(args.confirm_write),
                 )
                 result.update(promote_log)
         elif args.command == "close-probe":

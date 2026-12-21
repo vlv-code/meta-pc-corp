@@ -314,13 +314,23 @@ def _write_gated(root: Path, book: str, new_text: str) -> dict[str, Any] | None:
     return None
 
 
-# -- library mutators (gates live on the CLI surface; these lock + validate) ----
+# -- library mutators (Write-Policy gate enforced HERE, fail-closed — s3 library
+# enforcement; the CLI keeps gate-before-lock and passes confirm through; these
+# lock + validate + gate) ----
 
 
 @workspace_lock
-def add_entry(root: Path, *, book: str, title: str, actor: str = "agent") -> dict[str, Any]:
+def add_entry(root: Path, *, book: str, title: str, actor: str = "agent", confirm: bool = False) -> dict[str, Any]:
     """Append an open row to the book (headers are immutable creation records)."""
     root_res = Path(root)
+    # s3 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
+    # mutator (fail-closed); the CLI keeps gate-before-lock and passes confirm
+    # through. book-scope: agent-book pre-sanctioned, user-book flag-only (env
+    # deliberately insufficient); the refusal names the dedicated --user-book flag.
+    auth = authorize_write(root_res, confirm=confirm, scope=f"{book}-book")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
     if "\n" in title or not title.strip():
         return {"status": "ERROR", "reason": "title must be a non-empty single line"}
     if "@" in actor:
@@ -334,15 +344,22 @@ def add_entry(root: Path, *, book: str, title: str, actor: str = "agent") -> dic
     gated = _write_gated(root_res, book, new_text)
     if gated is not None:
         return gated
-    return {"status": "OK", "book": book, "action": "add", "line": len(new_text.split("\n")) - 1, "title": title.strip()}
+    return {"status": "OK", "book": book, "action": "add", "line": len(new_text.split("\n")) - 1, "title": title.strip(), **_fragment}
 
 
 @workspace_lock
 def update_entry(
-    root: Path, *, book: str, title: str, status: str | None = None, checkpoint: dict[str, str]
+    root: Path, *, book: str, title: str, status: str | None = None, checkpoint: dict[str, str], confirm: bool = False
 ) -> dict[str, Any]:
     """Set status and/or checkpoint fields on the uniquely-titled row."""
     root_res = Path(root)
+    # s3 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
+    # mutator (fail-closed); the CLI keeps gate-before-lock and passes confirm
+    # through. book-scope: agent-book pre-sanctioned, user-book flag-only.
+    auth = authorize_write(root_res, confirm=confirm, scope=f"{book}-book")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
     text, blocks, refusal = _load_blocks(root_res, book)
     if refusal is not None:
         return refusal
@@ -369,14 +386,22 @@ def update_entry(
         "line": found["start"] + 1,
         "title": found["title"],
         "status_name": status or CHAR_TO_STATUS[found["status"]],
+        **_fragment,
     }
 
 
 @workspace_lock
-def close_entry(root: Path, *, book: str, title: str, resolution: str | None = None) -> dict[str, Any]:
+def close_entry(root: Path, *, book: str, title: str, resolution: str | None = None, confirm: bool = False) -> dict[str, Any]:
     """Flip the uniquely-titled row to done; ``resolution`` fills the ``done``
     checkpoint field when empty (never overwrites recorded history)."""
     root_res = Path(root)
+    # s3 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
+    # mutator (fail-closed); the CLI keeps gate-before-lock and passes confirm
+    # through. book-scope: agent-book pre-sanctioned, user-book flag-only.
+    auth = authorize_write(root_res, confirm=confirm, scope=f"{book}-book")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
     text, blocks, refusal = _load_blocks(root_res, book)
     if refusal is not None:
         return refusal
@@ -387,7 +412,7 @@ def close_entry(root: Path, *, book: str, title: str, resolution: str | None = N
         return {"status": "ERROR", "reason": f"ambiguous title {title!r}: rows at lines {list(found)}"}
     idx = blocks.index(found)
     if found["status"] == "x":
-        return {"status": "ALREADY_CLOSED", "book": book, "line": found["start"] + 1, "title": found["title"]}
+        return {"status": "ALREADY_CLOSED", "book": book, "line": found["start"] + 1, "title": found["title"], **_fragment}
     new_block = dict(found)
     new_block["status"] = "x"
     new_block["checkpoint"] = dict(found["checkpoint"])
@@ -397,11 +422,11 @@ def close_entry(root: Path, *, book: str, title: str, resolution: str | None = N
     gated = _write_gated(root_res, book, new_text)
     if gated is not None:
         return gated
-    return {"status": "OK", "book": book, "action": "close", "line": found["start"] + 1, "title": found["title"]}
+    return {"status": "OK", "book": book, "action": "close", "line": found["start"] + 1, "title": found["title"], **_fragment}
 
 
 @workspace_lock
-def compact_book(root: Path, *, book: str, keep: int = KEEP_CLOSED_LIVE) -> dict[str, Any]:
+def compact_book(root: Path, *, book: str, keep: int = KEEP_CLOSED_LIVE, confirm: bool = False) -> dict[str, Any]:
     """Archive overflow closed rows (oldest-first) to tasks/archive/<YYYY-MM>.md.
 
     Newest ``keep`` closed rows stay live; open/in-flight rows and their
@@ -409,6 +434,13 @@ def compact_book(root: Path, *, book: str, keep: int = KEEP_CLOSED_LIVE) -> dict
     chunks) and never destructive — everything stays on local disk.
     """
     root_res = Path(root)
+    # s3 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
+    # mutator (fail-closed); the CLI keeps gate-before-lock and passes confirm
+    # through. book-scope: agent-book pre-sanctioned, user-book flag-only.
+    auth = authorize_write(root_res, confirm=confirm, scope=f"{book}-book")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
     text, blocks, refusal = _load_blocks(root_res, book)
     if refusal is not None:
         return refusal
@@ -422,6 +454,7 @@ def compact_book(root: Path, *, book: str, keep: int = KEEP_CLOSED_LIVE) -> dict
             "kept_closed": len(done_indices),
             "archived": 0,
             "archive_path": None,
+            **_fragment,
         }
     replacements = {idx: None for idx in overflow}
     new_text = _rebuild_book(text, blocks, replacements)
@@ -462,6 +495,7 @@ def compact_book(root: Path, *, book: str, keep: int = KEEP_CLOSED_LIVE) -> dict
         "kept_closed": max(0, len(done_indices) - len(overflow)),
         "archived": len(overflow),
         "archive_path": archive.relative_to(root_res).as_posix(),
+        **_fragment,
     }
 
 
@@ -635,7 +669,7 @@ def main(argv: list[str] | None = None) -> int:
     write_log = write_log_fragment(auth)
 
     if args.command == "add":
-        result = add_entry(root, book=book, title=args.title, actor=args.actor)
+        result = add_entry(root, book=book, title=args.title, actor=args.actor, confirm=bool(args.user_book))
     elif args.command == "update":
         checkpoint = {
             key: value
@@ -654,11 +688,11 @@ def main(argv: list[str] | None = None) -> int:
                 as_json=as_json,
                 rc=2,
             )
-        result = update_entry(root, book=book, title=args.title, status=args.status, checkpoint=checkpoint)
+        result = update_entry(root, book=book, title=args.title, status=args.status, checkpoint=checkpoint, confirm=bool(args.user_book))
     elif args.command == "close":
-        result = close_entry(root, book=book, title=args.title, resolution=args.resolution)
+        result = close_entry(root, book=book, title=args.title, resolution=args.resolution, confirm=bool(args.user_book))
     else:  # compact
-        result = compact_book(root, book=book)
+        result = compact_book(root, book=book, confirm=bool(args.user_book))
 
     status_name = str(result.get("status", "ERROR"))
     if status_name == "OK" or status_name == "ALREADY_CLOSED":

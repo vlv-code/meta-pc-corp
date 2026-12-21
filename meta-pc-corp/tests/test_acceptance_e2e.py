@@ -309,11 +309,24 @@ def _agent_b_phase(root: Path) -> dict[str, object]:
 
 
 class TestAcceptanceScenarioE2E(unittest.TestCase):
+    # Sanctioned scoped fixture posture (adjudication A1, h-5254293b255a):
+    # the Write-Policy gate is now enforced INSIDE the library mutators this
+    # scenario exercises; authorization via the env override is SCOPED to the
+    # setUp/tearDown of this class and TestAcceptanceNegatives ONLY — NOT
+    # module-level (that would env-mask the A1 enforcement classes' per-call
+    # --confirm-write discipline). Zero assertion changes: the tests verify
+    # exactly what they verified before.
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "attic-a2b"
+        import os
+        from unittest import mock
+
+        self._env_patcher = mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"})
+        self._env_patcher.start()
 
     def tearDown(self) -> None:
+        self._env_patcher.stop()
         self._tmp.cleanup()
 
     def test_full_ten_step_scenario(self) -> None:
@@ -359,11 +372,20 @@ class TestAcceptanceScenarioE2E(unittest.TestCase):
 class TestAcceptanceNegatives(unittest.TestCase):
     """Honest-negative contract: recall never fabricates (steps 8/10 negatives)."""
 
+    # Sanctioned scoped fixture posture (adjudication A1, h-5254293b255a):
+    # see TestAcceptanceScenarioE2E — the env authorization is SCOPED to
+    # these two classes ONLY; zero assertion changes.
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name) / "attic-neg"
+        import os
+        from unittest import mock
+
+        self._env_patcher = mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"})
+        self._env_patcher.start()
 
     def tearDown(self) -> None:
+        self._env_patcher.stop()
         self._tmp.cleanup()
 
     def test_n1_zero_overlap_query_returns_honest_empty_sections(self) -> None:

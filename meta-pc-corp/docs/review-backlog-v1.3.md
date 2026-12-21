@@ -175,7 +175,7 @@ Close-строки ledger (tasks.md) + профиль dispatcher'а после A
 
 ## Переносы и хвосты (вне волн)
 
-- **library-enforcement** — open (опционально: сессия A1)
+- **library-enforcement** — CLOSED 2026-12-21 (Assignment 4 «всё разом»: s2+s3+s4 library enforcement; hop C34a)
 - **INFO-1** flag_name hygiene `_workpolicy` — вшито в B2
 - **v1.1 tails** Steps 6/10 — вливаются в E2 (environment-blocked часть — PENDING)
 - **Split-brain** placement скиллов (root vs `.agents/skills/`) — движковая сторона

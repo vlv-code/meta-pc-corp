@@ -1977,5 +1977,89 @@ class TestR2BookFrontmatterTolerance(unittest.TestCase):
             self.assertIn("SOL-0001", archive)
 
 
+class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
+    """Assignment 4 (library enforcement; h-a4a3426c8e96 / A1 h-5254293b255a).
+
+    s4 experience/triage/compact mutator gates are FAIL-CLOSED: a bare library
+    call (no confirm, no env) under an ACTIVE deny ``policies/work.md`` is
+    REFUSED before any mutation; the READ-ONLY dry-run paths stay open (nothing
+    to refuse); an authorized posture carries the write-log fragment. Rides this
+    existing module — the battery stays 12.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        from scripts.init_attic import init_workspace
+
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_record_entry_bare_refused_under_deny(self) -> None:
+        from scripts.record_exp import record_entry
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = record_entry(
+                self.root,
+                kind="observation",
+                category="c",
+                target="t",
+                summary="s",
+                outcome="o",
+            )
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_promote_probe_bare_refused_under_deny(self) -> None:
+        from scripts.triage_incident import promote_probe
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = promote_probe(self.root, probe_id="DIAG-001", fix_plan="fix")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_migrate_ids_apply_bare_refused_under_deny(self) -> None:
+        from scripts.record_exp import migrate_ids
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_compact_experience_apply_bare_refused_under_deny(self) -> None:
+        from scripts.compact_memory import compact_experience
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = compact_experience(self.root, dry_run=False, month_stamp="202612")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_readonly_dry_run_paths_stay_open_under_deny(self) -> None:
+        # Adversarial boundary: the read-only dry-run paths are NOT gated.
+        from scripts.compact_memory import compact_experience
+        from scripts.record_exp import migrate_ids
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            dry_mig = migrate_ids(self.root, dry_run=True)
+            dry_compact = compact_experience(
+                self.root, dry_run=True, month_stamp="202612"
+            )
+        self.assertNotEqual(dry_mig.get("status"), "REFUSED_WRITE_POLICY")
+        self.assertNotEqual(dry_compact.get("status"), "REFUSED_WRITE_POLICY")
+
+    def test_authorized_record_entry_carries_fragment(self) -> None:
+        from scripts.record_exp import record_entry
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            res = record_entry(
+                self.root,
+                kind="observation",
+                category="c",
+                target="t",
+                summary="s",
+                outcome="o",
+            )
+        self.assertEqual(res["status"], "OK", res)
+        self.assertEqual(res.get("write_authorization"), "env")
+
+
 if __name__ == "__main__":
     unittest.main()

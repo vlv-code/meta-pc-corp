@@ -330,14 +330,28 @@ def promote_draft(
     purpose: str,
     safety: str = "read-only",
     write_log: dict[str, object] | None = None,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Validate, privacy-check, promote a draft into tools/scripts/, and update catalog.
 
-    ``write_log`` (v1.2 §B / s2): an optional Write-Policy authorization
-    fragment merged into the report payload for honest visibility; bare
-    calls (no fragment) keep byte-identical reports.
+    ``write_log`` (v1.2 §B / s2): a Write-Policy authorization fragment merged
+    into the report payload AND the returned report for honest visibility.
+    ``confirm`` (s4 library enforcement, Assignment 4): the Write-Policy gate
+    now lives INSIDE the library (fail-closed) — a bare call under an active
+    deny policy is REFUSED before any mutation; the CLI keeps gate-before-lock
+    and passes confirm through. When the caller supplies no fragment, the
+    library computes it from its own gate, so an authorized bare call still
+    carries it (an inactive-policy workspace stays byte-identical).
     """
     root_res = Path(root).resolve()
+    # s4 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
+    # mutator (fail-closed); general scope; the CLI keeps gate-before-lock and
+    # passes confirm through.
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    if write_log is None:
+        write_log = write_log_fragment(auth)
 
     try:
         src_rel = normalize_relpath(draft_relpath, root_res)
@@ -505,6 +519,7 @@ def promote_draft(
         "catalog_updated": True,
         "card": card_rel,
         "report_path": report_rel,
+        **(write_log or {}),
     }
 
 
@@ -637,6 +652,7 @@ def main(argv: list[str] | None = None) -> int:
                     purpose=args.purpose,
                     safety=args.safety,
                     write_log=write_log_fragment(auth),
+                    confirm=bool(args.confirm_write),
                 )
                 result.update(write_log_fragment(auth))
         else:

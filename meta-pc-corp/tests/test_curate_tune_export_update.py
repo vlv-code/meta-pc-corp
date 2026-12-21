@@ -461,7 +461,7 @@ class TestTuneAttic(unittest.TestCase):
             encoding="utf-8",
         )
 
-        applied = apply_tune_plan(self.root, plan_file)
+        applied = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
         self.assertEqual(applied["status"], "APPLIED")
         self.assertEqual(
             applied["applied_paths"],
@@ -497,7 +497,7 @@ class TestTuneAttic(unittest.TestCase):
             encoding="utf-8",
         )
 
-        res = apply_tune_plan(self.root, plan_file)
+        res = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
         self.assertEqual(res["status"], "REFUSED_PRIVACY")
         self.assertNotIn(secret_val, json.dumps(res))
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
@@ -526,7 +526,7 @@ class TestTuneAttic(unittest.TestCase):
             encoding="utf-8",
         )
 
-        res = apply_tune_plan(self.root, plan_file)
+        res = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
         self.assertEqual(res["status"], "REFUSED_POLICY")
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
         self.assertEqual(
@@ -547,7 +547,7 @@ class TestTuneAttic(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        res_acc = apply_tune_plan(self.root, bad_access_plan)
+        res_acc = apply_tune_plan(self.root, bad_access_plan, confirm_sha256=_raw_sha256(bad_access_plan))
         self.assertEqual(res_acc["status"], "REFUSED_POLICY")
 
     def test_adversarial_traversal_non_red_zone_and_rollback_on_io_error(self) -> None:
@@ -566,7 +566,7 @@ class TestTuneAttic(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            res = apply_tune_plan(self.root, plan_file)
+            res = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
             self.assertEqual(res["status"], "REFUSED_PATH", bad_path)
 
         # Simulated mid-batch write failure triggers automatic rollback
@@ -597,7 +597,9 @@ class TestTuneAttic(unittest.TestCase):
             real_atomic(path, text)
 
         with mock.patch.object(tune_mod, "atomic_write_text", side_effect=_flaky_write):
-            res_rb = tune_mod.apply_tune_plan(self.root, rollback_plan)
+            res_rb = tune_mod.apply_tune_plan(
+                self.root, rollback_plan, confirm_sha256=_raw_sha256(rollback_plan)
+            )
 
         self.assertEqual(res_rb["status"], "ROLLED_BACK")
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
@@ -654,7 +656,7 @@ class TestTuneAttic(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        first = apply_tune_plan(self.root, plan_file)
+        first = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
         self.assertEqual(first["status"], "APPLIED")
 
         # Re-applying with same plan_id must fail closed without overwriting original snapshot
@@ -668,7 +670,7 @@ class TestTuneAttic(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        second = apply_tune_plan(self.root, plan_file_v2)
+        second = apply_tune_plan(self.root, plan_file_v2, confirm_sha256=_raw_sha256(plan_file_v2))
         self.assertEqual(second["status"], "REFUSED_EXISTS")
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents + "\n# v1\n")
 
@@ -713,7 +715,7 @@ class TestTuneAttic(unittest.TestCase):
                     ),
                     encoding="utf-8",
                 )
-                res = apply_tune_plan(self.root, plan_file)
+                res = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
                 self.assertEqual(res["status"], "REFUSED_PATH")
                 self.assertEqual(target_file.read_text(encoding="utf-8"), original_text)
 
@@ -1971,7 +1973,7 @@ class TestUpdateMigrationSurface(unittest.TestCase):
         res = self._plan(accept_old_install=True)
         self.assertEqual(res["status"], "PLANNED")
         plan_path = self._write_plan_file(res)
-        out = migrate_apply(self.target, self.src_repo, plan_path)
+        out = migrate_apply(self.target, self.src_repo, plan_path, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         for rel in self.MIGRATION_COMPONENTS:
             self.assertTrue((self.target / rel).is_file(), rel)
@@ -2019,7 +2021,7 @@ class TestUpdateMigrationSurface(unittest.TestCase):
 
         res = self._plan(accept_old_install=True)
         plan_path = self._write_plan_file(res)
-        out = migrate_apply(self.target, self.src_repo, plan_path)
+        out = migrate_apply(self.target, self.src_repo, plan_path, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         manifest_rel = str(out["manifest_path"])
 
@@ -2108,7 +2110,7 @@ class TestUpdateMigrationSurface(unittest.TestCase):
 
         res = self._plan(accept_old_install=True)
         plan_path = self._write_plan_file(res)
-        out = migrate_apply(self.target, self.src_repo, plan_path)
+        out = migrate_apply(self.target, self.src_repo, plan_path, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         lines = (self.target / ".gitignore").read_text(encoding="utf-8").splitlines()
         # operator lines preserved verbatim, in order, first
@@ -2146,7 +2148,7 @@ class TestUpdateMigrationSurface(unittest.TestCase):
 
         res = self._plan(accept_old_install=True)
         plan_path = self._write_plan_file(res)
-        out = migrate_apply(self.target, self.src_repo, plan_path)
+        out = migrate_apply(self.target, self.src_repo, plan_path, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         # Fact (1)(2): policies + books present again
         for rel in self.MIGRATION_COMPONENTS:
@@ -2194,7 +2196,7 @@ class TestUpdateMigrationSurface(unittest.TestCase):
         # After migration the drift inventory clears (idempotent visibility)
         plan = self._plan(accept_old_install=True)
         plan_path = self._write_plan_file(plan)
-        out = migrate_apply(self.target, self.src_repo, plan_path)
+        out = migrate_apply(self.target, self.src_repo, plan_path, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         res2 = check_update(self.target, self.src_repo)
         self.assertEqual(res2["status"], "UP_TO_DATE")
@@ -2552,15 +2554,17 @@ class TestTuneApplyControls(unittest.TestCase):
         res_ok = apply_tune_plan(self.root, plan_ok, confirm_sha256=_raw_sha256(plan_ok))
         self.assertEqual(res_ok["status"], "APPLIED")
 
-    def test_library_without_confirm_keeps_backward_compat(self) -> None:
-        # Contract pin: the Red-Zone e2e (test_integrity.py) calls the
-        # library without a confirmation and expects APPLIED; the operator
-        # binding lives on the CLI surface (documented in tune_attic).
+    def test_library_without_confirm_refuses_fail_closed(self) -> None:
+        # s2 library enforcement (Assignment 4): a bare library call now FAILS
+        # CLOSED — confirm_sha256 is REQUIRED. The operator binding moved from
+        # CLI-only into the library; the Red-Zone e2e pin passes the confirmation
+        # (sanctioned pin edit #1) and the CLI has always required --confirm-sha256.
+        # Formerly pinned the backward-compatible bare-call-applies contract.
         from scripts.tune_attic import apply_tune_plan
 
         plan = self._plan("lib-nocompat", [self._agents_edit()])
         res = apply_tune_plan(self.root, plan)
-        self.assertEqual(res["status"], "APPLIED")
+        self.assertEqual(res["status"], "REFUSED_CONFIRM")
 
     # -- TOCTOU base_sha256 guard ------------------------------------------
 
@@ -3010,12 +3014,16 @@ class TestUpdateMigrationC2Surface(unittest.TestCase):
 
         return migrate_plan(self.target, self.src_repo, **kwargs)
 
-    def _apply(self, res: dict, name: str = "plan.json"):
+    def _apply(self, res: dict, name: str = "plan.json", confirm: bool = False):
+        # confirm (ADJUDICATION #3, chain-confirm inheritance): explicit
+        # permissive fixture consent for the failing bare calls (s3 doctrine:
+        # permissive fixtures write explicitly); the default keeps every
+        # other caller byte-identical.
         from scripts.update_attic import migrate_apply
 
         plan_path = self.base / name
         plan_path.write_text(json.dumps(res), encoding="utf-8")
-        return migrate_apply(self.target, self.src_repo, plan_path)
+        return migrate_apply(self.target, self.src_repo, plan_path, confirm=confirm)
 
     def _actions(self, plan: dict, kind: str | None = None) -> list[dict]:
         return [
@@ -3071,7 +3079,7 @@ class TestUpdateMigrationC2Surface(unittest.TestCase):
         self.assertEqual(deploy[0]["path"], "personalization/identity.md")
         self.assertIn("installation_identity", deploy[0]["content"])
         self.assertEqual(len(deploy[0]["source_sha256"]), 64)
-        out = self._apply(plan)
+        out = self._apply(plan, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         page = self.target / "personalization" / "identity.md"
         self.assertTrue(page.is_file())
@@ -3147,7 +3155,7 @@ class TestUpdateMigrationC2Surface(unittest.TestCase):
         skips = [s for s in plan.get("skipped", []) if s.get("action") == "prefix-assign"]
         self.assertEqual(len(skips), 1)
         self.assertIn("IDENTITY_UNRESOLVED", json.dumps(skips[0]))
-        out = self._apply(plan)
+        out = self._apply(plan, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")  # the REST of the migration runs
         text = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
         self.assertIn(row_local, text)  # the stamped-bare row stays untouched
@@ -3214,7 +3222,7 @@ class TestUpdateMigrationC2Surface(unittest.TestCase):
         self.assertIn("<!-- attic-instance-identity:v1 -->", merge[0]["content"])
         self.assertIn("personalization/identity.md", merge[0]["content"])
         self.assertIn("tasks/user.md", {s["path"] for s in plan.get("skipped", [])})
-        out = self._apply(plan)
+        out = self._apply(plan, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         # Declared skip honored: the component is NOT recreated.
         self.assertFalse((self.target / "tasks" / "user.md").exists())
@@ -3269,7 +3277,7 @@ class TestUpdateMigrationC2Surface(unittest.TestCase):
         self.assertIn("<!-- attic-instance-identity:v1 -->", merge["content"])
         # The dry-run leg mutates NOTHING (read-only surface).
         self.assertEqual(self._snapshot(), before)
-        out = self._apply(plan)
+        out = self._apply(plan, confirm=True)
         self.assertEqual(out["status"], "MIGRATED")
         self.assertTrue((self.target / "personalization" / "identity.md").is_file())
         live = (self.target / "experience" / "solutions.md").read_text(encoding="utf-8")
@@ -3341,6 +3349,109 @@ class TestPromoteGateRealState(unittest.TestCase):
             (self.root / "tools" / "scripts" / "ok_tool.meta.json").read_text(encoding="utf-8")
         )
         self.assertEqual(card["status"], "verified")
+
+
+class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
+    """Assignment 4 (library enforcement; packet h-a4a3426c8e96 / A1 h-5254293b255a).
+
+    s4 library mutator gates are FAIL-CLOSED: a bare library call (no confirm,
+    no env) under an ACTIVE deny ``policies/work.md`` is REFUSED before any
+    mutation; an authorized posture passes and carries the write-log fragment.
+    s2 (apply_tune_plan confirm binding) is pinned by
+    ``test_library_without_confirm_refuses_fail_closed`` in TestTuneApplyControls.
+    Rides this existing module — the battery stays 12.
+    """
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "attic"
+        from scripts.init_attic import init_workspace
+
+        init_workspace(self.root, harness="codex")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_promote_draft_bare_refused_under_deny(self) -> None:
+        from scripts.curate_inbox import promote_draft
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = promote_draft(
+                self.root, "tools/drafts/x.py", target_name="x.py", purpose="p"
+            )
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_apply_update_bare_refused_under_deny(self) -> None:
+        from scripts.update_attic import apply_update
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = apply_update(self.root, self.root)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_migrate_apply_bare_refused_under_deny(self) -> None:
+        from scripts.update_attic import migrate_apply
+
+        absent = Path(self._tmp.name) / "absent-plan.json"
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = migrate_apply(self.root, self.root, absent)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_authorized_promote_draft_carries_fragment(self) -> None:
+        from scripts.curate_inbox import promote_draft
+
+        draft = self.root / "tools" / "drafts" / "x.py"
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text(
+            "# status: draft\n# purpose: p\nprint('ok')\n", encoding="utf-8"
+        )
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            res = promote_draft(
+                self.root, "tools/drafts/x.py", target_name="x.py", purpose="p"
+            )
+        self.assertEqual(res["status"], "PROMOTED", res)
+        self.assertEqual(res.get("write_authorization"), "env")
+
+    def test_gate_inactive_allows_bare_call_byte_identical(self) -> None:
+        # Adversarial boundary: with NO work.md the gate is inactive — a bare
+        # call is allowed and carries no write-log fragment (byte-identical report).
+        from scripts.curate_inbox import promote_draft
+
+        (self.root / "policies" / "work.md").unlink()
+        draft = self.root / "tools" / "drafts" / "x.py"
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text(
+            "# status: draft\n# purpose: p\nprint('ok')\n", encoding="utf-8"
+        )
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = promote_draft(
+                self.root, "tools/drafts/x.py", target_name="x.py", purpose="p"
+            )
+        self.assertEqual(res["status"], "PROMOTED", res)
+        self.assertNotIn("write_authorization", res)
+
+    def test_env_only_outer_auth_does_not_open_identity_deploy(self) -> None:
+        # ADJUDICATION #3 condition 4 (negative pin — the tightening stays
+        # pinned): env-only outer authorization (general scope) does NOT open
+        # the flag-only personalization book for the identity-deploy
+        # constituent — the migration fails closed honestly (inner
+        # REFUSED_WRITE_POLICY -> atomic ROLLED_BACK, reason-bearing, no
+        # partial mutations). Guards the chain-confirm inheritance
+        # (h-bc9f1d9e7039) against a future bypass «fix».
+        fixture = TestUpdateMigrationC2Surface("runTest")
+        fixture.setUp()
+        try:
+            plan = fixture._plan()
+            self.assertEqual(len(fixture._actions(plan, "identity-deploy")), 1)
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+                out = fixture._apply(plan)
+            self.assertEqual(out["status"], "ROLLED_BACK", out)
+            self.assertIn("REFUSED_WRITE_POLICY", str(out.get("error", "")), out)
+            # Atomic: the identity page was never created.
+            self.assertFalse(
+                (fixture.target / "personalization" / "identity.md").exists()
+            )
+        finally:
+            fixture.tearDown()
 
 
 if __name__ == "__main__":

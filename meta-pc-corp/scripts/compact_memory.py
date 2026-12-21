@@ -143,20 +143,32 @@ def compact_experience(
     keep_rows: int = 15,
     dry_run: bool = True,
     month_stamp: str | None = None,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Inspect and optionally rotate oldest unpinned experience rows to archive/experience/.
 
     Read-only (``dry_run=True``) path never locks. The apply path serializes
     its read-rotate-write critical section under ``attic_lock`` when the root
     is an initialized attic (``.attic/`` present).
+
+    s4 (library enforcement, Assignment 4): the MUTATING path (apply on an
+    initialized attic) is gated INSIDE the library, fail-closed — a bare
+    ``dry_run=False`` call refuses under ``Write Policy: deny``; the dry-run
+    and uninitialized-root paths are read-only and stay open (the CLI keeps
+    its own gate-before-lock and passes confirm through).
     """
     _validate_thresholds(max_rows, keep_rows)
     stamp = _resolve_month_stamp(month_stamp)
     root_res = Path(root).resolve()
     if dry_run or not (root_res / ATTIC_DIR).is_dir():
         return _compact_pass(root_res, stamp, max_rows, keep_rows, dry_run=dry_run)
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
     with attic_lock(root_res):
-        return _compact_pass(root_res, stamp, max_rows, keep_rows, dry_run=False)
+        result = _compact_pass(root_res, stamp, max_rows, keep_rows, dry_run=False)
+        result.update(write_log_fragment(auth))
+        return result
 
 
 def _compact_pass(
@@ -355,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
             max_rows=args.max_rows,
             keep_rows=args.keep_rows,
             dry_run=not args.apply,
+            confirm=bool(args.confirm_write),
         )
     except PrivacyRefusal as exc:
         if args.json:

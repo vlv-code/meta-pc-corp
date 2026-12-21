@@ -206,10 +206,23 @@ def read_section(root: Path) -> dict[str, Any]:
 
 
 @workspace_lock
-def set_page(root: Path, *, page: str, content: str) -> dict[str, Any]:
-    """Replace one preference page verbatim — privacy at the door FIRST, then
-    the budget caps, then the atomic write. Never truncates, never repairs."""
+def set_page(root: Path, *, page: str, content: str, confirm: bool = False) -> dict[str, Any]:
+    """Replace one preference page verbatim — Write-Policy gate FIRST (s4
+    library enforcement, fail-closed), then privacy at the door, then the
+    budget caps, then the atomic write. Never truncates, never repairs."""
     root_res = Path(root)
+    # s4 (library enforcement, Assignment 4): the Write-Policy gate is enforced
+    # HERE, fail-closed (personalization-book is FLAG-ONLY by design — env is
+    # deliberately insufficient). The CLI keeps its own gate-before-lock and
+    # passes confirm through.
+    auth = authorize_write(
+        root_res, confirm=confirm, scope="personalization-book",
+        flag_name="--personalization",
+    )
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
+
     stem, err = _normalize_stem(page)
     if err is not None:
         return {"status": "ERROR", "reason": err}
@@ -269,16 +282,27 @@ def set_page(root: Path, *, page: str, content: str) -> dict[str, Any]:
         "lines": new_lines,
         "section_total": others + new_lines,
         "path": _page_path(root_res, stem).relative_to(root_res).as_posix(),
+        **_fragment,
     }
 
 
 @workspace_lock
-def compact_section(root: Path) -> dict[str, Any]:
+def compact_section(root: Path, *, confirm: bool = False) -> dict[str, Any]:
     """Archive oldest pages (last_verified asc, then name — deterministic)
     into personalization/archive/<YYYY-MM>.md until the section total fits.
     Append-only, verbatim page text, never destructive; both archive and live
-    side are gated BEFORE any write (s4 dual-gate lesson)."""
+    side are gated BEFORE any write (s4 dual-gate lesson). The Write-Policy
+    gate is enforced HERE too (s4 library enforcement, fail-closed,
+    personalization-book is FLAG-ONLY); the CLI passes confirm through."""
     root_res = Path(root)
+    auth = authorize_write(
+        root_res, confirm=confirm, scope="personalization-book",
+        flag_name="--personalization",
+    )
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
+
     pages, refusal = _read_all_pages(root_res)
     if refusal is not None:
         refusal["command"] = "compact"
@@ -294,6 +318,7 @@ def compact_section(root: Path) -> dict[str, Any]:
             "section_total": total,
             "section_total_after": total,
             "reason": "within budget — honest no-op",
+            **_fragment,
         }
 
     order = sorted(pages, key=lambda s: (_last_verified(pages[s]) or "0000-00-00", s))
@@ -362,6 +387,7 @@ def compact_section(root: Path) -> dict[str, Any]:
         "archive_path": archive.relative_to(root_res).as_posix(),
         "section_total": total,
         "section_total_after": remaining,
+        **_fragment,
     }
 
 
@@ -472,9 +498,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
         else:
             content = args.text
-        result = set_page(root, page=args.page, content=content)
+        result = set_page(root, page=args.page, content=content, confirm=bool(args.personalization))
     else:  # compact
-        result = compact_section(root)
+        result = compact_section(root, confirm=bool(args.personalization))
 
     status_name = str(result.get("status", "ERROR"))
     if status_name == "OK":

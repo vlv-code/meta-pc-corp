@@ -529,6 +529,7 @@ def record_entry(
     role: str | None = None,
     subject: str | None = None,
     derived_from: str | None = None,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Validate, privacy-check, and atomically append a row to an experience table.
 
@@ -572,6 +573,12 @@ def record_entry(
         raise ValueError("experience fields must remain non-empty after whitespace normalization")
 
     root_res = Path(root).resolve()
+    # s4 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
+    # mutator (fail-closed); general scope; the CLI keeps gate-before-lock and
+    # passes confirm through.
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
     relpath = KIND_TO_FILE[kind]
     target_path = root_res / relpath
 
@@ -688,6 +695,7 @@ def record_entry(
         result["created_by"] = created_by
         result["subject"] = subject_cell or None
         result["derived_from"] = derived_cell or None
+    result.update(write_log_fragment(auth))
     return result
 
 
@@ -777,7 +785,7 @@ def _account_cross_references(
     return hits
 
 
-def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
+def migrate_ids(root: Path, *, dry_run: bool = True, confirm: bool = False) -> dict[str, object]:
     """Backfill permanent stable IDs into legacy experience books (P3).
 
     Per book: deterministic traversal — archive files first in stamp order
@@ -788,12 +796,21 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
     path. Per-book atomic validate-then-write (a privacy refusal on one book
     performs ZERO writes for that book and never blocks the others). Legacy
     references are accounted REPORT-ONLY with ambiguity variants. Under
-    ``Write Policy: deny`` only the CLI ``--apply`` path is gated; the library
-    dry-run is a read-only surface.
+    ``Write Policy: deny`` the MUTATING (``dry_run=False`` / CLI ``--apply``)
+    path is gated INSIDE the library (s4 enforcement, fail-closed); the dry-run
+    is a read-only surface that stays open under deny.
     """
     root_res = Path(root).resolve()
     if not root_res.is_dir():
         raise ValueError(f"root directory does not exist: {root_res}")
+    # s4 (library enforcement, Assignment 4): the MUTATING path (dry_run=False)
+    # is gated INSIDE the library (fail-closed); the dry-run is read-only and
+    # stays open under deny. The CLI passes confirm through.
+    _auth = None
+    if not dry_run:
+        _auth = authorize_write(root_res, confirm=confirm, scope="general")
+        if not _auth["allowed"]:
+            return dict(_auth["refusal"])
 
     books: dict[str, dict[str, object]] = {}
     planned_writes: list[tuple[Path, str]] = []
@@ -1039,6 +1056,8 @@ def migrate_ids(root: Path, *, dry_run: bool = True) -> dict[str, object]:
         except OSError:
             report_path = None
     report["report_path"] = report_path
+    if _auth is not None:
+        report.update(write_log_fragment(_auth))
     return report
 
 
@@ -1089,7 +1108,7 @@ def _migrate_main(argv: list[str]) -> int:
         write_log = write_log_fragment(auth)
 
     try:
-        result = migrate_ids(root, dry_run=not args.apply)
+        result = migrate_ids(root, dry_run=not args.apply, confirm=bool(args.confirm_write))
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error("ERROR", str(exc), as_json=args.json, rc=2)
 
@@ -1204,6 +1223,7 @@ def main(argv: list[str] | None = None) -> int:
             role=args.role,
             subject=args.subject,
             derived_from=args.derived_from,
+            confirm=bool(args.confirm_write),
         )
     except PrivacyRefusal as exc:
         if args.json:
