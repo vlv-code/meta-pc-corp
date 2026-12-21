@@ -46,7 +46,7 @@ Critical areas of the project. Any modification requires mandatory prior confirm
 - `meta-pc-corp/templates/policies/**` — product governance policy templates for deployed attics (`boundaries.md`, `access.md`); Red per product-native policy.
 - `.env*`, `config/secrets/**`, `*.pem`, `*.key` — configurations containing secrets and environment variables.
 - `Dockerfile*`, `docker-compose*.yml`, `k8s/**`, `helm/**` — containerization and deployment infrastructure (none present; mandatory security default kept).
-- `.github/workflows/**`, `.gitlab-ci.yml`, `Jenkinsfile` — CI/CD pipelines (none present yet; mandatory security default kept).
+- `.github/workflows/**`, `.gitlab-ci.yml`, `Jenkinsfile` — CI/CD pipelines. Present: `sync-dist.yml` (E1/D1 dist-sync — INERT artifact until a remote + the operator word exist; documented wrapper deviation, contact pre-authorized by operator adjudication h-def9be0a1ba9; framework lock cannot record it — protected-manual-component class). Mandatory security default kept for the rest.
 - `.github/CODEOWNERS` — repository code ownership and pull request approval rules (mandatory default kept).
 - `src/auth/**`, `src/security/**`, `src/crypto/**` — authentication, authorization, sessions, tokens (none present; mandatory default kept).
 - `src/billing/**`, `src/payments/**` — billing and financial transactions (none present; mandatory default kept).
