@@ -759,9 +759,11 @@ class TestDistSyncAcceptance(unittest.TestCase):
             tmp_path = Path(tmp)
             dist1 = self._extract_map(dist, tmp_path / "dist-rev1")
             ws = tmp_path / "ws"
+            # A6/3a (h-2cc0f9994bfe): init from the HEAD-pinned dist extraction
+            # (the C1 pattern) — the ws no longer reads the working tree.
             rc, _d = self._py(
                 ["scripts/init_attic.py", "--target", str(ws), "--harness", "codex", "--json"],
-                REPO_ROOT,
+                dist1,
             )
             self.assertEqual(rc, 0)
             rc, d = self._py(
@@ -811,10 +813,14 @@ class TestDistSyncAcceptance(unittest.TestCase):
         _full, dist = self._build()
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
+            # A6/3a (h-2cc0f9994bfe): init from the HEAD-pinned dist extraction
+            # (the C1 pattern) — extraction moved above the init; the ws no
+            # longer reads the working tree.
+            dist1 = self._extract_map(dist, tmp_path / "dist-rev1")
             ws = tmp_path / "ws"
             self._py(
                 ["scripts/init_attic.py", "--target", str(ws), "--harness", "codex", "--json"],
-                REPO_ROOT,
+                dist1,
             )
             partial = self._extract_map(dist, tmp_path / "dist-partial")
             (partial / "scripts" / "recall.py").unlink()
@@ -826,7 +832,6 @@ class TestDistSyncAcceptance(unittest.TestCase):
             self.assertNotEqual(rc, 0)
             self.assertEqual(d.get("status"), "REFUSED_SOURCE_COMPOSITION")
             # version drift: stale check report vs mutated source -> zero mutations
-            dist1 = self._extract_map(dist, tmp_path / "dist-rev1")
             rc, chk = self._py(
                 ["scripts/update_attic.py", "check", "--source", str(dist1),
                  "--target", str(ws), "--json"],
