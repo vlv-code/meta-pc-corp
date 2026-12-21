@@ -901,5 +901,219 @@ class TestDistSyncAcceptance(unittest.TestCase):
             self.assertIn(needle, text)
 
 
+class TestCompatibilityMatrix(unittest.TestCase):
+    """E2 doc-pins — packet h-05ca5c7706c6 (adjudicated H1-a/H3/H4/H5-a VERBATIM).
+
+    Family A (doc-pin): hooks/README.md carries the «Compatibility
+    Verification Matrix» — exactly the seven aspect rows (backlog §E2 terms)
+    x 7 harness columns + «Проверенные версии» + «Происхождение установки»;
+    every verdict cell = LIVE-stamp | PENDING(blocker) | UNVERIFIED — never
+    silent; the EXISTING Compatibility Truth Matrix (rows + the L87 Step-14
+    note) stays PINNED untouched (zero edits there per the adjudication).
+    Family B: the «Strict validation (Antigravity)» subsection with the
+    explicit no-deletion statement + the forwarding shape. The no-deletion
+    FACT itself is attested by zero-diff checks (dispatcher cross-check +
+    guardian), NOT by a product test reading ../ — disclosed design choice:
+    no cross-layer reads in product tests.
+    PENDING stub: the E1 F4 double surface — honest skip naming the exact
+    unblock condition + the doc mirror.
+    Adversarial: malformed-cell / missing-row / silent-cell negatives ride
+    the same RED phase — doc-facing (the absent section fails them); the
+    synthetic validator self-test is a green-from-start pin (E1 precedent,
+    disclosed).
+    """
+
+    README = REPO_ROOT / "hooks" / "README.md"
+
+    ASPECTS = (
+        "обнаружение пакета",
+        "установка",
+        "регистрация",
+        "фактическая работа хуков",
+        "запуск навыка",
+        "полная задача в клиенте",
+        "локальный режим без плагина",
+    )
+    HARNESSES = (
+        "Antigravity",
+        "Claude Code",
+        "ZCode",
+        "Codex",
+        "Gemini CLI",
+        "GitHub Copilot",
+        "Cursor",
+    )
+    EXTRA_COLS = ("Проверенные версии", "Происхождение установки")
+    MATRIX_HEADING = "## Compatibility Verification Matrix"
+    UNBLOCK_PHRASE = "claude/antigravity/gemini CLIs + operator word"
+
+    STAMP_RE = re.compile(
+        r"^LIVE \d{4}-\d{2}-\d{2} @ [0-9a-f]{7,40} · plugin \d+\.\d+\.\d+"
+        r" · client (unverified|[A-Za-z0-9][A-Za-z0-9._-]*)$"
+    )
+    VERSIONS_RE = re.compile(
+        r"^(plugin \d+\.\d+\.\d+ @ [0-9a-f]{7,40} · .+"
+        r"|UNVERIFIED|PENDING \(.+\))$"
+    )
+    PROVENANCE_RE = re.compile(
+        r"^(checkout@[0-9a-f]{7,40} · local · \d{4}-\d{2}-\d{2}"
+        r"|UNVERIFIED|PENDING \(.+\))$"
+    )
+
+    # -- parsing helpers (test-side validators) ---------------------------------
+
+    def _text(self) -> str:
+        self.assertTrue(self.README.is_file(), "hooks/README.md absent")
+        return self.README.read_text(encoding="utf-8")
+
+    def _section(self, text: str, heading: str) -> str:
+        """The heading line .. next H2 heading (H3 subsections stay inside)."""
+        lines = text.splitlines()
+        matches = [i for i, ln in enumerate(lines) if ln.strip() == heading]
+        self.assertTrue(matches, f"section absent: {heading!r}")
+        start = matches[0]
+        end = len(lines)
+        for i in range(start + 1, len(lines)):
+            if lines[i].startswith("## "):
+                end = i
+                break
+        return "\n".join(lines[start:end])
+
+    def _table_rows(self, section: str) -> list[list[str]]:
+        rows = [
+            [c.strip() for c in ln.strip().strip("|").split("|")]
+            for ln in section.splitlines()
+            if ln.strip().startswith("|")
+        ]
+        return [r for r in rows if not all(set(c) <= {"-", ":", " "} for c in r)]
+
+    def _cell_verdict_ok(self, cell: str) -> bool:
+        if cell == "UNVERIFIED":
+            return True
+        if cell.startswith("LIVE "):
+            return bool(self.STAMP_RE.match(cell))
+        if cell.startswith("PENDING (") and cell.endswith(")"):
+            return len(cell) > len("PENDING ()")
+        return False
+
+    # -- family A (doc-pin) -------------------------------------------------------
+
+    def test_a1_matrix_section_and_header_shape(self) -> None:
+        section = self._section(self._text(), self.MATRIX_HEADING)
+        rows = self._table_rows(section)
+        self.assertTrue(rows, "matrix table absent inside the section")
+        self.assertEqual(
+            rows[0],
+            ["Aspect", *self.HARNESSES, *self.EXTRA_COLS],
+            "matrix header shape drift (H1-a: 7 aspects x 7 harnesses + 2 extra)",
+        )
+
+    def test_a2_existing_truth_matrix_pinned(self) -> None:
+        """Green-from-start invariance pin — the EXISTING matrix + L87 note
+        stay untouched (adjudication: ZERO edits to that table/note)."""
+        text = self._text()
+        self.assertIn("| Harness | Schema | Integration | Live |", text)
+        for harness in self.HARNESSES:
+            self.assertIn(f"| {harness} | PASS | PASS | PENDING |", text)
+        self.assertIn("Live-column status (audit 2026-12-18", text)
+
+    def test_a3_exactly_seven_aspect_rows(self) -> None:
+        """Missing-row negative — the label column is EXACTLY the seven
+        backlog §E2 terms, in order."""
+        section = self._section(self._text(), self.MATRIX_HEADING)
+        rows = self._table_rows(section)
+        labels = [r[0] for r in rows[1:]]
+        self.assertEqual(
+            labels, list(self.ASPECTS),
+            "aspect rows must be exactly the seven backlog §E2 terms",
+        )
+
+    def test_a4_verdict_cells_no_silent(self) -> None:
+        """Silent-cell negative — every verdict cell is LIVE-stamp |
+        PENDING(blocker) | UNVERIFIED; never empty, never out-of-vocabulary."""
+        section = self._section(self._text(), self.MATRIX_HEADING)
+        rows = self._table_rows(section)
+        for row in rows[1:]:
+            self.assertEqual(len(row), 10, f"row width drift: {row[0]!r}")
+            for cell in row[1:8]:
+                self.assertTrue(
+                    self._cell_verdict_ok(cell),
+                    f"silent/malformed verdict cell: {cell!r}",
+                )
+
+    def test_a5_stamp_and_provenance_regexes(self) -> None:
+        """H4 format pins — LIVE cells carry the full stamp; the provenance
+        column carries checkout@SHA form; at least one LIVE leg landed."""
+        section = self._section(self._text(), self.MATRIX_HEADING)
+        rows = self._table_rows(section)
+        stamps = []
+        for row in rows[1:]:
+            for cell in row[1:8]:
+                if cell.startswith("LIVE "):
+                    self.assertRegex(cell, self.STAMP_RE)
+                    stamps.append(cell)
+            versions, provenance = row[8], row[9]
+            if versions.startswith("plugin "):
+                self.assertRegex(versions, self.VERSIONS_RE)
+            if provenance.startswith("checkout@"):
+                self.assertRegex(provenance, self.PROVENANCE_RE)
+        self.assertTrue(stamps, "no LIVE cells — the product-side legs did not land")
+
+    def test_a6_validator_rejects_malformed_cells(self) -> None:
+        """Synthetic adversarial self-test (green-from-start pin — the
+        validator is test-side infrastructure): the vocabulary rejects
+        malformed / silent / out-of-vocabulary cells."""
+        ok = self._cell_verdict_ok
+        self.assertTrue(ok("LIVE 2026-12-21 @ 223b520 · plugin 1.0.0 · client unverified"))
+        self.assertTrue(ok("UNVERIFIED"))
+        self.assertTrue(ok("PENDING (no harness CLIs on host)"))
+        self.assertFalse(ok(""))
+        self.assertFalse(ok("LIVE"))
+        self.assertFalse(ok("PENDING"))
+        self.assertFalse(ok("PENDING ()"))
+        self.assertFalse(ok("DONE (x)"))
+        self.assertFalse(ok("LIVE 2026-12-21 @ 223b520 · plugin 1.0.0"))
+        self.assertFalse(ok("LIVE 2026-12-21 @ zzz1234 · plugin 1.0.0 · client unverified"))
+
+    # -- family B (Antigravity constraint note) -----------------------------------
+
+    def test_b1_antigravity_note_present(self) -> None:
+        text = self._text()
+        self.assertIn("### Strict validation (Antigravity)", text)
+        self.assertIn("no plugin identity at root", text)
+        self.assertIn('source: "./meta-pc-corp"', text)
+        self.assertIn("subdirectory installs", text)
+
+    def test_b2_no_deletion_statement(self) -> None:
+        text = self._text()
+        self.assertIn("No resources are deleted", text)
+        self.assertIn("wrapper tree stays fully intact", text)
+
+    # -- H3 tails-resolution subsection -------------------------------------------
+
+    def test_t1_tails_resolution_subsection(self) -> None:
+        text = self._text()
+        self.assertIn("### v1.1 tails resolution", text)
+        for needle in ("Step 10", "Step 6", "closed-by-reference",
+                       "weak_spots", "Step 14"):
+            self.assertIn(needle, text)
+
+    # -- PENDING stub (E1 F4 double surface) --------------------------------------
+
+    @unittest.skip(
+        "PENDING (E2/H2, packet h-05ca5c7706c6): live-validator + live-client "
+        "legs — unblock condition: host carries claude/antigravity/gemini CLIs "
+        "+ operator word; never a silent skip"
+    )
+    def test_s1_pending_stub_live_harness_legs(self) -> None:
+        """Honest PENDING stub — double surface #1 (the skip reason string)."""
+        raise AssertionError("PENDING stub EXECUTED — unblock without the operator word")
+
+    def test_s2_pending_stub_doc_mirror(self) -> None:
+        """Double surface #2 — the doc names the same unblock condition."""
+        text = self._text()
+        self.assertIn(self.UNBLOCK_PHRASE, text)
+
+
 if __name__ == "__main__":
     unittest.main()
