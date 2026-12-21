@@ -27,7 +27,7 @@ under the workspace ``attic_lock`` when an initialized attic exists
 registry).
 
 Usage:
-    python scripts/repair_attic.py --target <workspace> [--source <product-root>] [--json]
+    python scripts/repair_attic.py --target <workspace> [--source <product-root>] [--confirm-write] [--json]
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ try:
     from scripts.build_index import build_index
     from scripts.inspect_attic import _agent_checkpoint_projection
     from scripts.task_ledger import read_entries
+    from scripts._workpolicy import authorize_write, write_log_fragment
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
@@ -64,6 +65,7 @@ except ImportError:
     from scripts.build_index import build_index
     from scripts.inspect_attic import _agent_checkpoint_projection
     from scripts.task_ledger import read_entries
+    from scripts._workpolicy import authorize_write, write_log_fragment
 
 REPORT_TYPE = "repair"
 
@@ -100,8 +102,18 @@ def _agent_checkpoint(target: Path) -> dict[str, Any] | None:
     return None
 
 
-def repair_workspace(root: Path, *, source_repo: Path | None = None) -> dict[str, object]:
-    """Repair a workspace WITHOUT overwriting anything existing."""
+def repair_workspace(
+    root: Path, *, source_repo: Path | None = None, confirm: bool = False
+) -> dict[str, object]:
+    """Repair a workspace WITHOUT overwriting anything existing.
+
+    Bug 5c (h-31050a5808cf, A4 re-adjudication): the module-redeployment
+    path — the file's ONLY Red-Zone write (``.attic/scripts/``) — is
+    Write-Policy gated, fail-closed, general scope (the A4 vocabulary:
+    ``confirm=True`` flag or ``ATTIC_ALLOW_WRITE=1``, never implicit). The
+    index rebuild + the report write stay UNGATED (restorative/idempotent —
+    operator disposition); a refusal returns BEFORE any mutation.
+    """
     target_res = Path(root).resolve()
     if not target_res.is_dir():
         raise ValueError(f"target directory does not exist: {target_res.as_posix()}")
@@ -123,7 +135,19 @@ def repair_workspace(root: Path, *, source_repo: Path | None = None) -> dict[str
         # 1. Missing-module redeployment (COPY ONLY — never executed).
         missing = _collect_missing_modules(scripts_src, deployed_dir)
         redeployed: list[str] = []
+        _fragment: dict[str, object] = {}
         if missing:
+            # Bug 5c (P0 security; A4 re-adjudication h-31050a5808cf): the
+            # Red-Zone write is gated HERE, fail-closed — general scope per
+            # the A4 vocabulary. ADDITIVE recovery: only MISSING modules are
+            # copied, never overwritten; copies are never executed. The gate
+            # does NOT engage when nothing is missing (no-op stays
+            # byte-identical). The index rebuild + the report write stay
+            # UNGATED (restorative/idempotent — operator disposition).
+            auth = authorize_write(target_res, confirm=confirm, scope="general")
+            if not auth["allowed"]:
+                return dict(auth["refusal"])
+            _fragment = write_log_fragment(auth)
             deployed_dir.mkdir(parents=True, exist_ok=True)
             for src in missing:
                 _atomic_copy_bytes(src, deployed_dir / src.name)
@@ -157,6 +181,7 @@ def repair_workspace(root: Path, *, source_repo: Path | None = None) -> dict[str
         },
         "checkpoint": checkpoint,
         "rc": 0,
+        **_fragment,
     }
     atomic_write_text(reports_dir / f"{REPORT_TYPE}-{stamp}.json", json.dumps(report_payload, indent=2, ensure_ascii=False) + "\n")
     return {
@@ -167,6 +192,7 @@ def repair_workspace(root: Path, *, source_repo: Path | None = None) -> dict[str
         "index_rebuilt": True,
         "checkpoint": checkpoint,
         "rc": 0,
+        **_fragment,
     }
 
 
@@ -188,6 +214,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", default=None, help="Attic workspace root (default: nearest attic upward from cwd, else cwd)")
     parser.add_argument("--source", default=None, help="Canonical product tree (default: this tool's own product root)")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    parser.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Authorize the Write-Policy-gated .attic/scripts/ module "
+        "redeployment per call (Bug 5c / A4 vocabulary: flag or "
+        "ATTIC_ALLOW_WRITE=1; never implicit)",
+    )
     args = parser.parse_args(argv)
 
     for stream in (sys.stdout, sys.stderr):
@@ -202,22 +235,31 @@ def main(argv: list[str] | None = None) -> int:
         root = find_attic_root() or Path.cwd().resolve()
 
     try:
-        result = repair_workspace(root, source_repo=Path(args.source) if args.source else None)
+        result = repair_workspace(
+            root,
+            source_repo=Path(args.source) if args.source else None,
+            confirm=bool(args.confirm_write),
+        )
     except ValueError as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return _emit_error(f"repair failed: {exc}", as_json=args.json, rc=2)
 
+    rc = int(result.get("rc", 0))
     if args.json:
-        print(json.dumps({**result, "rc": 0}, indent=2, ensure_ascii=False))
-    else:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif rc == 0:
         print(
             f"[REPAIR] status=OK target={result['target']} "
             f"redeployed={len(result['redeployed'])} index=rebuilt "
             f"checkpoint={'yes' if result['checkpoint'] else 'none'} "
             f"report={result['report_path']}"
         )
-    return 0
+    else:
+        sys.stderr.write(
+            f"[{result.get('status')}] {result.get('reason', 'repair refused')}\n"
+        )
+    return rc
 
 
 if __name__ == "__main__":

@@ -439,7 +439,14 @@ def _verdict_enumerate(
             result["error"] = f"commit {csha[:12]}: message unreadable"
             return result
         result["messages"].append((csha, msg))
-        ns = _verdict_sha(root, "log", "-1", "--format=", "-M", "--name-status", csha)
+        # Bug 1 (h-31050a5808cf): core.quotepath=false — git C-quotes
+        # non-ASCII paths in name-status output, so the `<rev>:<path>` blob
+        # specs below would never resolve (the product ships RU docs).
+        # Aligns the quotepath discipline of _list_git_files/_list_untracked.
+        ns = _verdict_sha(
+            root, "-c", "core.quotepath=false", "log", "-1", "--format=", "-M",
+            "--name-status", csha,
+        )
         if ns is None:
             result["error"] = f"commit {csha[:12]}: name-status unreadable"
             return result
