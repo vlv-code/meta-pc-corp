@@ -1,0 +1,22 @@
+# Ephemeral scratch and runtime state
+workspace/
+.attic/runtime/
+.attic/reports/
+
+# Task books and archive (local working state — never in git, never pushed)
+tasks/
+
+# Personalization (local working state — never in git, never pushed; pages + archive)
+personalization/
+
+# Secrets, environment files, and key material
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Python bytecode caches
+__pycache__/
+*.pyc

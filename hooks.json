@@ -1,0 +1,47 @@
+{
+  "meta-pc-corp-guard": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python ./hooks/dispatch.py --harness antigravity --event session-start"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/dispatch.py --harness antigravity --event pre-tool-use --red-policy ask"
+          }
+        ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/dispatch.py --harness antigravity --event pre-tool-use"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./hooks/dispatch.py --harness antigravity --event post-tool-use"
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python ./hooks/dispatch.py --harness antigravity --event pre-invocation"
+      }
+    ]
+  }
+}
