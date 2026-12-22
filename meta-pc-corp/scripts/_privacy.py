@@ -120,6 +120,42 @@ class PrivacyRefusal(ValueError):
         self.findings: list[Finding] = list(findings or [])
 
 
+# v1.4 A14 Phase-3 (refined C2 (ii), adjudicated design h-f6b7095bb6be §3):
+# the S1/S2 .env-style patterns are module constants so _raw_candidates can
+# scope the value-shape exclusion to them BY IDENTITY — the grouped
+# primary-name family (@5) shares the groups>=2 heuristic branch but must
+# keep its semantics untouched (locality condition (d)).
+_S1_PATTERN = re.compile(
+    r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_"
+    r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)"
+    r"\b[ \t]*[=:][ \t]*(['\"]?)"
+    r"([A-Za-z0-9_\-./+=]{6,})"
+    r"\1?(?![(\[])(?![A-Za-z0-9_\-./+=])"
+)
+_S2_PATTERN = re.compile(
+    r"\bSECRET(?:_[A-Za-z0-9]+)+"
+    r"\b[ \t]*[=:][ \t]*(['\"]?)"
+    r"([A-Za-z0-9_\-./+=]{6,})"
+    r"\1?(?![(\[])(?![A-Za-z0-9_\-./+=])"
+)
+_S1S2_PATTERNS = (_S1_PATTERN, _S2_PATTERN)
+
+# The refined (ii) exclusion filters (fullmatch on the captured value):
+# INTERNAL_DNS fullmatch, case-SENSITIVE (condition (b): labels allow
+# uppercase via the character class; the TLD list stays lowercase-only — a
+# case-insensitive fullmatch would under-block uppercase-TLD values); and
+# the hyphen-only slug fullmatch (condition (a): the s1 FP class — quoted
+# identifier-shaped slugs — stays excluded). Disclosed tightening: DOTTED
+# quoted slug constants now BLOCK (stricter side; the pre-fix inline
+# lookahead's [-.] separator class excluded them — the C2 under-block
+# hole the refinement plugs).
+_INTERNAL_DNS_FULL_RE = re.compile(
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"(?:local|corp|lan|internal|intranet|ad)"
+)
+_HYPHEN_SLUG_FULL_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
+
+
 _PATTERNS: list[tuple[str, re.Pattern[str], str | None]] = [
     (
         "PRIVATE_KEY",
@@ -289,34 +325,24 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str | None]] = [
     # prose words like MONKEY= never match). Groups (1)/(2) ride the
     # engine's CREDENTIAL suppression heuristic (quoted or special-char
     # values only — existing false-positive discipline).
-    # Value-shape exclusion (s1 gate-run FP class): identifier-shaped slugs
-    # — multi-segment lowercase labels separated by hyphens or dots (group-
-    # name constants, display labels) — are not secret material and never
-    # match at pattern level. Underscore-separated and opaque single-word
-    # values stay refused (narrow exclusion; fail-closed bias to secrets).
+    # Value-shape exclusion (refined C2 (ii), v1.4 A14 Phase-3): moved OUT
+    # of the pattern into _raw_candidates — INTERNAL_DNS fullmatch +
+    # hyphen-only slug filters scoped BY IDENTITY (_S1S2_PATTERNS). The
+    # inline lowercase-anchored lookahead served the DUAL contract (C2-gap
+    # exclusion AND the v1.2 §A s1 slug FP class); the two filters preserve
+    # both contracts separately. Underscore-separated and opaque
+    # single-word values stay refused (narrow exclusion; fail-closed bias
+    # to secrets).
     (
         "CREDENTIAL",
-        re.compile(
-            r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*_"
-            r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?)"
-            r"\b[ \t]*[=:][ \t]*(['\"]?)"
-            r"(?![a-z][a-z0-9]*(?:[-.][a-z0-9]+)+(?![A-Za-z0-9_\-./+=]))"
-            r"([A-Za-z0-9_\-./+=]{6,})"
-            r"\1?(?![(\[])(?![A-Za-z0-9_\-./+=])"
-        ),
+        _S1_PATTERN,
         "<CREDENTIAL>",
     ),
     # S2 — SECRET_-prefixed name family (underscore-joined build names;
-    # same slug-value exclusion as S1).
+    # same value-shape exclusion as S1).
     (
         "CREDENTIAL",
-        re.compile(
-            r"\bSECRET(?:_[A-Za-z0-9]+)+"
-            r"\b[ \t]*[=:][ \t]*(['\"]?)"
-            r"(?![a-z][a-z0-9]*(?:[-.][a-z0-9]+)+(?![A-Za-z0-9_\-./+=]))"
-            r"([A-Za-z0-9_\-./+=]{6,})"
-            r"\1?(?![(\[])(?![A-Za-z0-9_\-./+=])"
-        ),
+        _S2_PATTERN,
         "<CREDENTIAL>",
     ),
 ]
@@ -368,6 +394,15 @@ def _raw_candidates(text: str) -> list[_Candidate]:
                 continue
             if category == "CREDENTIAL" and match.re.groups >= 2:
                 quote, value = match.group(1), match.group(2)
+                # Refined C2 (ii) (v1.4 A14 Phase-3): the S1/S2 value-shape
+                # exclusion — scoped BY IDENTITY to the two .env-style
+                # families (the grouped primary-name family @5 is NOT
+                # affected — locality condition (d)).
+                if match.re in _S1S2_PATTERNS and (
+                    _INTERNAL_DNS_FULL_RE.fullmatch(value)
+                    or _HYPHEN_SLUG_FULL_RE.fullmatch(value)
+                ):
+                    continue
                 dunder = value.startswith("__") or value.endswith("__")
                 secret_like = bool(quote) or bool(re.search(r"[0-9+/=@#%!?*$]", value))
                 if dunder or not secret_like:

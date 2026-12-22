@@ -626,7 +626,28 @@ def apply_tune_plan(
 
 @workspace_lock
 def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
-    """Restore workspace files to their pre-apply snapshot for a tune plan or manifest."""
+    """Restore workspace files to their pre-apply snapshot for a tune plan or manifest.
+
+    v1.4 A14 Phase-2 (C4-full, audit L38 «проверено»): the restore bypasses
+    are plugged — (1) the snapshot directory is CONTAINED under
+    ``.attic/reports/snapshots/`` (a forged manifest from an arbitrary disk
+    directory can no longer drive the restore); (2) every restored payload
+    is VALIDATED before ANY write (privacy gate + policy-content schema —
+    validate-all-then-write atomicity, payload shapes mirroring apply).
+    Non-UTF8 payloads are refused: they cannot be validated (fail closed —
+    the pre-fix raw-bytes fallback carried unverifiable content straight
+    into the Red Zone).
+
+    Gate placement (v1.4 realignment — battery evidence): the deployed-
+    workspace Write-Policy directive gate lives at the CLI boundary
+    (``restore --confirm-write``), mirroring the adjudicated s2 split for
+    ``apply_tune_plan`` (policy gate CLI-side; library binding =
+    provenance/validation). The bare library call is pinned by the
+    Red-Zone e2e (``test_end_to_end_init_curate_tune_export_lifecycle``)
+    and stays functional for legitimate workspace-local restores; the
+    containment + validation layers cover the audit's forged/external-
+    snapshot probe shape at every caller.
+    """
     root_res = Path(root).resolve()
     data, load_err = _load_json_dict(Path(plan_path))
     if load_err or data is None:
@@ -654,6 +675,18 @@ def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
     boundary_spec = parse_boundaries(boundaries_path) if boundaries_path.is_file() else None
 
     snapshot_dir_resolved = snapshot_dir.resolve()
+    # C4-full (2): containment — the audit's forged-manifest probe drove the
+    # restore from an arbitrary directory; the snapshot tree lives strictly
+    # under <root>/.attic/reports/snapshots (apply writes manifests there).
+    canonical_snapshots = (root_res / ATTIC_DIR / "reports" / "snapshots").resolve()
+    try:
+        snapshot_dir_resolved.relative_to(canonical_snapshots)
+    except ValueError:
+        return {
+            "status": "REFUSED_PATH",
+            "plan_id": plan_id,
+            "reason": "snapshot directory outside .attic/reports/snapshots (C4-full containment)",
+        }
     validated_entries: list[dict[str, Any]] = []
     for entry in raw_entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
@@ -688,22 +721,54 @@ def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
                 return {"status": "ERROR", "plan_id": plan_id, "reason": f"missing snapshot file: {snap_rel}"}
         validated_entries.append({"path": rel, "existed": bool(entry.get("existed")), "snap_file": snap_file})
 
-    restored_paths: list[str] = []
+    # C4-full (3): validate-all-then-write — every payload passes the privacy
+    # gate + policy-content schema BEFORE any byte lands (batch atomicity;
+    # the pre-fix loop wrote each entry unvalidated as it reached it).
+    staged: list[tuple[str, str | None]] = []  # (rel, text | None=unlink)
     for entry in validated_entries:
         rel = str(entry["path"])
+        if not entry["existed"]:
+            staged.append((rel, None))
+            continue
+        snap_file = entry["snap_file"]
+        assert isinstance(snap_file, Path)
+        raw_bytes = snap_file.read_bytes()
+        try:
+            text = raw_bytes.decode("utf-8").replace("\r\n", "\n")
+        except UnicodeDecodeError:
+            return {
+                "status": "REFUSED_ENCODING",
+                "plan_id": plan_id,
+                "path": rel,
+                "reason": f"snapshot payload for {rel} is not UTF-8 text — cannot validate (fail closed)",
+            }
+        try:
+            sanitize_or_refuse(text, profile="corp-attic")
+        except PrivacyRefusal as exc:
+            return {
+                "status": "REFUSED_PRIVACY",
+                "plan_id": plan_id,
+                "path": rel,
+                "findings": _serialize_findings(exc.findings),
+                "reason": str(exc),
+            }
+        policy_err = _validate_policy_content(rel, text)
+        if policy_err:
+            return {
+                "status": "REFUSED_POLICY",
+                "plan_id": plan_id,
+                "path": rel,
+                "reason": f"policy validation failed for {rel}: {policy_err}",
+            }
+        staged.append((rel, text))
+    restored_paths: list[str] = []
+    for rel, text in staged:
         dest = root_res / rel
-        if entry["existed"]:
-            snap_file = entry["snap_file"]
-            assert isinstance(snap_file, Path)
-            raw_bytes = snap_file.read_bytes()
-            try:
-                text = raw_bytes.decode("utf-8").replace("\r\n", "\n")
-                atomic_write_text(dest, text)
-            except UnicodeDecodeError:
-                _atomic_write_bytes(dest, raw_bytes)
-        else:
+        if text is None:
             if dest.exists():
                 dest.unlink()
+        else:
+            atomic_write_text(dest, text)
         restored_paths.append(rel)
 
     # Backlog §7 recovery state machine: a successful restore IS a rollback —
@@ -777,6 +842,13 @@ def main(argv: list[str] | None = None) -> int:
     p_restore = sub.add_parser("restore", help="Restore a previously applied tune plan from snapshot")
     p_restore.add_argument("--root", default=None, help="Attic workspace root")
     p_restore.add_argument("--plan", required=True, help="Path to JSON tune plan or snapshot manifest.json")
+    p_restore.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.4 C4-full): explicit "
+        "consent for this restore under `Write Policy: deny`; the library "
+        "gate decides (the refusal precedes any plan read/write).",
+    )
     p_restore.add_argument("--json", action="store_true", help="Emit JSON output")
 
     args = parser.parse_args(argv)
@@ -812,7 +884,18 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result.update(write_log)
         else:
-            result = restore_tune_plan(root, Path(args.plan))
+            # v1.4 A14 Phase-2 (C4-full, realigned to the adjudicated s2
+            # split above): the Write-Policy gate stays CLI-side for the
+            # restore surface too; the LIBRARY binding is snapshot
+            # containment + validate-all-then-write (the bare library call
+            # is pinned by the Red-Zone e2e — see restore_tune_plan).
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                write_log = write_log_fragment(auth)
+                result = restore_tune_plan(root, Path(args.plan))
+                result.update(write_log)
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)
 

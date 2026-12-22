@@ -449,7 +449,15 @@ def _map_pre_tool_output(
         }
         if reason:
             out["permissionDecisionReason"] = reason
-        return {"hookSpecificOutput": out}, (2 if dec == "deny" else 0)
+        # v1.4 A14 Phase-2 (C6, audit L48): the structured permissionDecision
+        # contract requires exit 0 — the documented Claude/ZCode behaviour is
+        # that exit 2 takes the block reason from STDERR and IGNORES stdout
+        # JSON, so the pre-fix deny (rc=2 + empty stderr + JSON) delivered
+        # the block reason to nobody. The JSON IS the contract: rc=0 for
+        # every decision, the reason rides permissionDecisionReason. The
+        # codex/cursor/copilot branches keep their audited exit codes (H24
+        # territory — C6 does not touch them).
+        return {"hookSpecificOutput": out}, 0
 
     if h == "gemini":
         dec = "ask" if raw_decision == "force_ask" else raw_decision

@@ -1085,7 +1085,12 @@ def migrate_ids(root: Path, *, dry_run: bool = True, confirm: bool = False) -> d
         "cross_references": cross_references,
     }
     report_path: str | None = None
-    if (root_res / ATTIC_DIR).is_dir():
+    # v1.4 A14 Phase-2 (H19, audit L107): the report file is an APPLY-run
+    # artifact — the dry-run is the documented READ-ONLY surface (this
+    # function's docstring: «stays open under deny») and must write NOTHING
+    # (pre-fix the write fired even under Write Policy: deny, and the
+    # second-granularity stamp overwrote same-second reports).
+    if not dry_run and (root_res / ATTIC_DIR).is_dir():
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         target = root_res / ATTIC_DIR / "reports" / f"migrate_ids_{stamp}.json"
         try:

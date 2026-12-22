@@ -478,6 +478,224 @@ class TestTuneAttic(unittest.TestCase):
         self.assertEqual((self.root / "policies" / "access.md").read_text(encoding="utf-8"), orig_access)
         self.assertFalse((self.root / "policies" / "custom.md").exists())
 
+    # ---- v1.4 A14 Phase-2: C4-full restore guards (audit L38 «проверено») ----
+
+    def _apply_marker_plan(self, plan_id: str = "tune-c4"):
+        """Apply a one-edit marker plan; return (plan_file, orig, marked)."""
+        from scripts.tune_attic import apply_tune_plan
+
+        orig = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        marked = orig + "\n## C4 Marker\n- marker line.\n"
+        plan_file = Path(self._tmp.name) / f"plan-{plan_id}.json"
+        plan_file.write_text(
+            json.dumps(
+                {"plan_id": plan_id, "edits": [{"path": "AGENTS.md", "content": marked}]}
+            ),
+            encoding="utf-8",
+        )
+        applied = apply_tune_plan(self.root, plan_file, confirm_sha256=_raw_sha256(plan_file))
+        self.assertEqual(applied["status"], "APPLIED", applied)
+        return plan_file, orig, marked
+
+    def test_c4_forged_manifest_outside_workspace_refused(self) -> None:
+        """C4-full (audit L38): restore accepted an inline manifest from ANY
+        disk directory (``snapshot_dir = plan_path.parent``) — the audit probe
+        overwrote AGENTS.md from a forged manifest OUTSIDE the workspace.
+        Post-fix the snapshot directory is CONTAINED under
+        ``.attic/reports/snapshots/``; a forged external manifest + forged
+        snapshot must REFUSE with the workspace untouched.
+        RED pre-fix: RESTORED + overwritten."""
+        from scripts.tune_attic import restore_tune_plan
+
+        ext = Path(self._tmp.name) / "outside"
+        ext.mkdir()
+        forged = (self.root / "AGENTS.md").read_text(encoding="utf-8") \
+            + "\nToken: " + _fake_ghp_token() + "\n"
+        (ext / "forged.txt").write_text(forged, encoding="utf-8")
+        mpath = ext / "manifest.json"
+        mpath.write_text(
+            json.dumps(
+                {
+                    "plan_id": "tune-forged",
+                    "entries": [
+                        {"path": "AGENTS.md", "existed": True, "snapshot_file": "forged.txt"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        before = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        res = restore_tune_plan(self.root, mpath)
+        self.assertNotEqual(res["status"], "RESTORED", res)
+        self.assertTrue(str(res["status"]).startswith("REFUSED"), res)
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), before)
+
+    def test_c4_restore_under_deny_refused_write_policy(self) -> None:
+        """C4-full (v1.4 realignment): restore is a MUTATOR — the audit probe
+        ran it under ``Write Policy: deny``. Gate placement follows the
+        ADJUDICATED s2 split (policy gate CLI-side; library binding =
+        provenance/validation — see the apply-branch comment in main()):
+        the CLI restore surface refuses under deny without ``--confirm-
+        write`` (zero mutations) and honors the flag with it; the LIBRARY
+        bare call stays functional (containment + validation still guard
+        it) — that bare-call contract is pinned by the Red-Zone e2e
+        (``test_end_to_end_init_curate_tune_export_lifecycle``).
+        RED pre-realignment: the library-side gate refused the bare call
+        the e2e pins (battery first run 10/12)."""
+        import scripts.tune_attic as tune_mod
+        from scripts.tune_attic import restore_tune_plan
+
+        plan_file, _orig, marked = self._apply_marker_plan("tune-c4-deny")
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), marked)
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            # CLI surface: bare restore under deny -> refusal, zero mutations.
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = tune_mod.main(
+                    ["restore", "--root", str(self.root), "--plan", str(plan_file), "--json"]
+                )
+            self.assertEqual(rc, 1, out.getvalue() + err.getvalue())
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload.get("status"), "REFUSED_WRITE_POLICY", payload)
+            self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), marked)
+
+            # Library surface: the bare call stays functional (e2e-pinned) —
+            # legitimate snapshot content passes containment + validation
+            # and RESTORES even under deny.
+            res = restore_tune_plan(self.root, plan_file)
+            self.assertEqual(res["status"], "RESTORED", res)
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), _orig)
+
+        # CLI surface with the operator flag: authorized restore under deny.
+        plan_file2, orig2, _marked2 = self._apply_marker_plan("tune-c4-deny2")
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            out2, err2 = io.StringIO(), io.StringIO()
+            with redirect_stdout(out2), redirect_stderr(err2):
+                rc2 = tune_mod.main(
+                    [
+                        "restore",
+                        "--root",
+                        str(self.root),
+                        "--plan",
+                        str(plan_file2),
+                        "--confirm-write",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(rc2, 0, out2.getvalue() + err2.getvalue())
+            payload2 = json.loads(out2.getvalue())
+            self.assertEqual(payload2.get("status"), "RESTORED", payload2)
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig2)
+
+    def test_c4_forged_snapshot_content_refused_privacy(self) -> None:
+        """C4-full: restored bytes were written RAW — no privacy gate, no
+        policy-content validation. A forged snapshot with CANONICAL placement
+        (inside the workspace snapshots tree — past containment) but
+        secret-bearing content must REFUSE_PRIVACY with zero writes.
+        RED pre-fix: RESTORED + secret injected into AGENTS.md."""
+        from scripts.tune_attic import restore_tune_plan
+
+        snap_dir = self.root / ".attic" / "reports" / "snapshots" / "tune-forged"
+        snap_dir.mkdir(parents=True)
+        forged = (self.root / "AGENTS.md").read_text(encoding="utf-8") \
+            + "\nToken: " + _fake_ghp_token() + "\n"
+        (snap_dir / "forged.txt").write_text(forged, encoding="utf-8")
+        (snap_dir / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "plan_id": "tune-forged",
+                    "entries": [
+                        {"path": "AGENTS.md", "existed": True, "snapshot_file": "forged.txt"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        before = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        res = restore_tune_plan(self.root, snap_dir / "manifest.json")
+        self.assertEqual(res["status"], "REFUSED_PRIVACY", res)
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), before)
+
+    def test_c4_restore_validation_is_atomic_zero_writes(self) -> None:
+        """C4-full atomicity: two entries — one clean, one forged. The
+        validate-all-then-write discipline must leave BOTH targets untouched
+        on refusal (pre-fix there was no validation at all: every entry was
+        written as the loop reached it — the forged secret landed)."""
+        from scripts.tune_attic import restore_tune_plan
+
+        snap_dir = self.root / ".attic" / "reports" / "snapshots" / "tune-forged2"
+        snap_dir.mkdir(parents=True)
+        orig_agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        orig_access = (self.root / "policies" / "access.md").read_text(encoding="utf-8")
+        (snap_dir / "clean.txt").write_text(orig_agents + "\n## Clean\n", encoding="utf-8")
+        (snap_dir / "forged.txt").write_text(
+            orig_access + "\nToken: " + _fake_ghp_token() + "\n", encoding="utf-8"
+        )
+        (snap_dir / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "plan_id": "tune-forged2",
+                    "entries": [
+                        {"path": "AGENTS.md", "existed": True, "snapshot_file": "clean.txt"},
+                        {
+                            "path": "policies/access.md",
+                            "existed": True,
+                            "snapshot_file": "forged.txt",
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        res = restore_tune_plan(self.root, snap_dir / "manifest.json")
+        self.assertEqual(res["status"], "REFUSED_PRIVACY", res)
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
+        self.assertEqual(
+            (self.root / "policies" / "access.md").read_text(encoding="utf-8"), orig_access
+        )
+
+    def test_c4_non_utf8_snapshot_refused_fail_closed(self) -> None:
+        """C4-full adversarial companion: the pre-fix restore fell back to
+        RAW bytes for non-UTF8 snapshot payloads (L702-703) — unverifiable
+        content straight into the Red Zone. A payload that cannot be decoded
+        cannot be validated, so the fix refuses it fail-closed (no write).
+        RED pre-fix: RESTORED via the raw-bytes fallback."""
+        from scripts.tune_attic import restore_tune_plan
+
+        snap_dir = self.root / ".attic" / "reports" / "snapshots" / "tune-forged3"
+        snap_dir.mkdir(parents=True)
+        (snap_dir / "binary.txt").write_bytes(b"\xff\xfe\x00not-utf8\x00payload")
+        (snap_dir / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "plan_id": "tune-forged3",
+                    "entries": [
+                        {"path": "AGENTS.md", "existed": True, "snapshot_file": "binary.txt"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        before = (self.root / "AGENTS.md").read_bytes()
+        res = restore_tune_plan(self.root, snap_dir / "manifest.json")
+        self.assertNotEqual(res["status"], "RESTORED", res)
+        self.assertEqual((self.root / "AGENTS.md").read_bytes(), before)
+
+    def test_c4_canonical_manifest_restore_still_works(self) -> None:
+        """Pin (green pre- AND post-fix): the CLI-documented recovery flow —
+        ``restore --plan <canonical manifest.json>`` — keeps working after
+        the containment fix (apply writes the manifest under the snapshots
+        tree; restoring from that exact path is the designed path)."""
+        from scripts.tune_attic import restore_tune_plan
+
+        _plan_file, orig, _marked = self._apply_marker_plan("tune-c4-ok")
+        mpath = self.root / ".attic" / "reports" / "snapshots" / "tune-c4-ok" / "manifest.json"
+        self.assertTrue(mpath.is_file(), "apply must write the canonical manifest")
+        res = restore_tune_plan(self.root, mpath)
+        self.assertEqual(res["status"], "RESTORED", res)
+        self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), orig)
+
     def test_adversarial_secret_in_second_edit_leaves_first_untouched(self) -> None:
         from scripts.tune_attic import apply_tune_plan
 

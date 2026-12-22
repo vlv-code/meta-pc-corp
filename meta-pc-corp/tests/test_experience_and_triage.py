@@ -733,6 +733,14 @@ class TestExperienceAndTriage(unittest.TestCase):
         self.assertEqual(json.loads(proc_tri.stdout)["probe_id"], "DIAG-001")
 
 
+# A14 Phase-1 (ruling-#9): single source of truth for the parallel-writer
+# fixture — the spawn loop, the distinctness/range asserts and
+# _collision_forensics ALL derive from these constants (no hardcoded serial
+# space left to drift; fixture changes propagate structurally).
+_PARALLEL_WORKERS = 4
+_PARALLEL_PER_WORKER = 3
+
+
 class TestStableIdsAndMigration(unittest.TestCase):
     """B1/M1 phase-2 adjudicated design (P1–P5; packets h-c39697782b00 +
     h-29928897a83b Option A): creation-time IDs under the existing lock,
@@ -844,7 +852,7 @@ class TestStableIdsAndMigration(unittest.TestCase):
         (v1.4 A13 diagnostics, adjudication h-893018268979 — sanctioned).
 
         Book census + spawn/completion timeline + the W7-vs-rc2 discriminator:
-        11 data rows with one duplicate id and one absent id = lost-update
+        (N−1) data rows with one duplicate id and one absent id = lost-update
         overwrite (two concurrent critical sections both read the same max
         serial; the full-file atomic_write_text clobbered the loser's row —
         the W7/W11 transient class shape from the 3rd-occurrence triage,
@@ -856,7 +864,12 @@ class TestStableIdsAndMigration(unittest.TestCase):
         lines.append(f"payload ids ({len(ids)}): {ids}")
         distinct = set(ids)
         dups = sorted({i for i in distinct if ids.count(i) > 1})
-        expected = [f"SOL-{n:04d}" for n in range(1, 13)]
+        # Ruling-#9 (A14 §1): the expected serial space DERIVES from the
+        # fixture constants — single source of truth, nothing left to drift.
+        expected = [
+            f"SOL-{n:04d}"
+            for n in range(1, _PARALLEL_WORKERS * _PARALLEL_PER_WORKER + 1)
+        ]
         missing = [s for s in expected if s not in distinct]
         if dups:
             lines.append(f"duplicate ids: {dups}")
@@ -869,17 +882,25 @@ class TestStableIdsAndMigration(unittest.TestCase):
             lines.append(f"  w{d[0]}: spawn={d[1]}s done={d[2]}s rc={d[3]}")
         try:
             book = (self.root / "experience" / "solutions.md").read_text(encoding="utf-8")
-            rows = [ln for ln in book.splitlines() if ln.startswith("| 20")]
+            # MINOR-1 (A14 §1): census by ID PRESENCE — the real collision
+            # shape is ID-FIRST (record_exp.py bare issuance, the B1 6-cell
+            # contract); the date-first prefix matcher read 0 rows on it (the
+            # signature never fired on its target) and counted id-less legacy
+            # rows (a false signature). Presence-matching is format-agnostic:
+            # ID-first AND date-first-with-ids both count, legacy id-less
+            # books honestly read 0; headers/separators carry no SOL- ids.
+            rows = [ln for ln in book.splitlines() if re.search(r"SOL-\d{4}", ln)]
             book_ids = re.findall(r"SOL-\d{4}", book)
             lines.append(
                 f"book census: {len(rows)} data row(s); ids on book: "
                 f"{sorted(set(book_ids))} ({len(book_ids)} occurrence(s))"
             )
-            if len(rows) == 11 and dups and missing:
+            if len(rows) == _PARALLEL_WORKERS * _PARALLEL_PER_WORKER - 1 and dups and missing:
                 lines.append(
-                    "SIGNATURE: 11 rows + one duplicate + one absent id = lost-update "
-                    "overwrite (W7/W11 transient class); an rc=2 worker with a JSON "
-                    "error payload would instead be the stat/lock transient class."
+                    f"SIGNATURE: {len(rows)} rows + one duplicate + one absent id = "
+                    "lost-update overwrite (W7/W11 transient class); an rc=2 worker "
+                    "with a JSON error payload would instead be the stat/lock "
+                    "transient class."
                 )
         except OSError as exc:
             lines.append(f"book census unreadable: {exc!r}")
@@ -897,7 +918,7 @@ class TestStableIdsAndMigration(unittest.TestCase):
         rc + stdout/stderr tails, spawn/completion timeline, book row census
         and the 11-row lost-update signature (see _collision_forensics)."""
         script = REPO_ROOT / "scripts" / "record_exp.py"
-        workers, per_worker = 4, 3
+        workers, per_worker = _PARALLEL_WORKERS, _PARALLEL_PER_WORKER
         procs = []
         diag = []  # per spawn: [worker, spawn_off, done_off, rc, out_tail, err_tail]
         t0 = time.monotonic()
@@ -956,6 +977,100 @@ class TestStableIdsAndMigration(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
                     proc.communicate(timeout=30)
+
+    # ---- A14 Phase-1: MINOR-1 census correctness (guardian verdict) ----
+
+    def test_collision_forensics_id_first_census_fires_signature(self) -> None:
+        """MINOR-1 RED driver (A14 §1): the REAL collision shape is ID-FIRST
+        rows — record_exp.py bare issuance emits `| SOL-XXXX | date | ... |`
+        (the B1 6-cell contract, what the parallel writer produces), so the
+        census must count them and the (N−1)-row SIGNATURE must fire on its
+        target. Pre-fix the date-first prefix matcher reads 0 data rows on
+        this shape → the advertised signature NEVER fires."""
+        total = _PARALLEL_WORKERS * _PARALLEL_PER_WORKER
+        rows = "".join(
+            f"| SOL-{n:04d} | 2026-12-22 | [w] | t | s | o |\n"
+            for n in range(1, total)  # N−1 rows: one lost to the overwrite
+        )
+        header = (
+            "# Verified Solutions\n\n"
+            "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+        )
+        (self.root / "experience" / "solutions.md").write_text(
+            header + rows, encoding="utf-8"
+        )
+        ids = [f"SOL-{n:04d}" for n in (1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11)]
+        diag = [
+            [
+                w % _PARALLEL_WORKERS,
+                round(0.01 * w, 3),
+                round(0.5 + 0.01 * w, 3),
+                0,
+                '{"status": "OK"}',
+                "",
+            ]
+            for w in range(total)
+        ]
+        out = self._collision_forensics(ids, diag)
+        self.assertIn(
+            f"{total - 1} data row(s)", out, "census must count ID-first rows"
+        )
+        self.assertIn(
+            "SIGNATURE", out, "lost-update SIGNATURE must fire on the ID-first shape"
+        )
+
+    def test_collision_forensics_dual_format_discrimination(self) -> None:
+        """Adversarial companion (A14 §1): BOTH book shapes must discriminate.
+        (a) A date-first book carrying ids inline (the legacy-cell / A13-probe
+        shape) still counts and fires the signature — the id-presence census
+        is format-agnostic (ONE matcher, both shapes).
+        (b) A legacy book WITHOUT ids honestly reads 0 data rows and does NOT
+        fire (a legacy book cannot carry the id-collision shape — its payload
+        ids are None): no miscount, no false signature.
+        Headers/separators never count in any shape."""
+        total = _PARALLEL_WORKERS * _PARALLEL_PER_WORKER
+        ids = [f"SOL-{n:04d}" for n in (1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11)]
+        diag = [
+            [
+                w % _PARALLEL_WORKERS,
+                round(0.01 * w, 3),
+                round(0.5 + 0.01 * w, 3),
+                0,
+                '{"status": "OK"}',
+                "",
+            ]
+            for w in range(total)
+        ]
+        header = (
+            "# Verified Solutions\n\n"
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+        )
+        book = self.root / "experience" / "solutions.md"
+
+        # (a) date-first WITH inline ids — the A13 probe shape.
+        dated = "".join(
+            f"| 2026-12-22 | [w] | t{n} | s | o SOL-{n:04d} |\n"
+            for n in range(1, total)
+        )
+        book.write_text(header + dated, encoding="utf-8")
+        out = self._collision_forensics(ids, diag)
+        self.assertIn(
+            f"{total - 1} data row(s)", out, "date-first book with ids must count"
+        )
+        self.assertIn(
+            "SIGNATURE", out, "date-first book with ids must fire the signature"
+        )
+
+        # (b) legacy date-first WITHOUT ids — honest zero, no false signature.
+        legacy = "".join("| 2026-12-22 | [w] | t | s | o |\n" for _n in range(1, total))
+        book.write_text(header + legacy, encoding="utf-8")
+        out = self._collision_forensics(ids, diag)
+        self.assertIn("0 data row(s)", out, "legacy id-less book must read zero")
+        self.assertNotIn(
+            "SIGNATURE", out, "legacy book must NOT fire the signature (no miscount)"
+        )
 
     # ---- P5: preservation across rotation (auditor seed port) ----
 
@@ -1212,6 +1327,57 @@ class TestStableIdsAndMigration(unittest.TestCase):
         self.assertEqual(res2["books"]["experience/failures.md"]["status"], "MIGRATED")
         self.assertEqual(res2["books"]["experience/solutions.md"]["status"], "UP_TO_DATE")
         self.assertIn("FAIL-0001", fail_path.read_text(encoding="utf-8"))
+
+    # ---- v1.4 A14 Phase-2: H19 dry-run write discipline (audit L107) ----
+
+    def test_h19_dry_run_writes_nothing(self) -> None:
+        """H19 (audit L107, «проверено»): the dry-run is the DOCUMENTED
+        read-only surface (migrate_ids docstring: «stays open under deny») —
+        it must write NOTHING: no ``.attic/reports/migrate_ids_*.json`` under
+        Write Policy: deny, and no same-second-overwrite class. RED pre-fix:
+        every dry-run persisted a report file (and a second dry-run in the
+        same second overwrote it)."""
+        from scripts.record_exp import migrate_ids
+
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | o1 |\n",
+        )
+        reports_dir = self.root / ".attic" / "reports"
+        before = sorted(p.name for p in reports_dir.glob("*")) if reports_dir.is_dir() else []
+
+        res = migrate_ids(self.root, dry_run=True)
+        self.assertEqual(res["status"], "DRY_RUN")
+        self.assertEqual(
+            res["books"]["experience/solutions.md"]["status"], "PLANNED"
+        )
+        self.assertIsNone(res["report_path"], "dry-run must not persist a report path")
+
+        # A second dry-run inside the same second — the audit's overwrite class.
+        res2 = migrate_ids(self.root, dry_run=True)
+        self.assertEqual(res2["status"], "DRY_RUN")
+
+        after = sorted(p.name for p in reports_dir.glob("*")) if reports_dir.is_dir() else []
+        self.assertEqual(after, before, "dry-run wrote into .attic/reports/ (H19)")
+
+    def test_h19_apply_report_unchanged_pin(self) -> None:
+        """Pin (green pre- AND post-fix): the APPLY run still persists its
+        report under ``.attic/reports/`` — non-dry-run behavior is UNCHANGED."""
+        from scripts.record_exp import migrate_ids
+
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | o1 |\n",
+        )
+        res = migrate_ids(self.root, dry_run=False)
+        self.assertEqual(res["status"], "MIGRATED")
+        self.assertIsNotNone(res["report_path"])
+        reports = list((self.root / ".attic" / "reports").glob("migrate_ids_*.json"))
+        self.assertTrue(reports, "apply-run report file expected under .attic/reports/")
 
     # ---- v1.4 Bug 6: CLI rc must reflect the library status (no rc-0 masking) ----
 

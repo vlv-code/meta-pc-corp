@@ -407,7 +407,16 @@ def _expected_red_outcome(harness: str, effective_policy: str) -> tuple[int, str
     h = harness.lower()
     if h == "antigravity":
         return 0, effective_policy
-    if h in ("claude-code", "zcode", "copilot"):
+    if h in ("claude-code", "zcode"):
+        # v1.4 A14 Phase-2 (C6, audit L48): the structured permissionDecision
+        # contract requires exit 0 — deny rides the JSON (rc=2 would send the
+        # harness to an empty stderr and make it ignore the decision).
+        if effective_policy == "deny":
+            return 0, "deny"
+        return 0, "ask"
+    if h == "copilot":
+        # The copilot branch keeps its audited exit code (H24 territory —
+        # C6 does not touch it; dispatch.py copilot deny remains rc=2).
         if effective_policy == "deny":
             return 2, "deny"
         return 0, "ask"
@@ -844,7 +853,11 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
             if h == "antigravity"
             else {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}}
         )
-        exp_rc5 = 0 if h in ("antigravity", "gemini") else 2
+        # v1.4 A14 Phase-2 (C6, audit L48): the structured-permissionDecision
+        # harnesses (antigravity/gemini/claude-code/zcode) ride rc=0 — the
+        # decision JSON IS the contract; the decision-alongside-rc-2 harnesses
+        # (copilot/cursor/codex — H24 territory, C6 untouched) keep 2.
+        exp_rc5 = 0 if h in ("antigravity", "gemini", "claude-code", "zcode") else 2
         exp_dec5 = "block" if h == "codex" else "deny"
         rc5, d5, err5 = _run_probe(dispatch_path, h, "pre-tool-use", bash_payload, probe_root)
         dec5 = _extract_decision_from_probe(h, d5 or {})

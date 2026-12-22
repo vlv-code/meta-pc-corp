@@ -1271,7 +1271,16 @@ class TestC2RefuseFirst(unittest.TestCase):
     simulation (INTERNAL_DNS-only) vs post-fix (CREDENTIAL), OS-temp
     ``a12-c2-dns-carrier-evidence.txt``. The lookahead case-sensitivity
     gap is recorded for adjudication — NOT fixed this wave (detection-
-    policy surface, outside the ordering contract)."""
+    policy surface, outside the ordering contract).
+
+    A14 Phase-3 addendum: the lookahead case-sensitivity gap recorded above
+    is RESOLVED by refined C2 (ii) (adjudicated design h-f6b7095bb6be §3) —
+    the S1/S2 exclusion became a case-SENSITIVE INTERNAL_DNS fullmatch +
+    hyphen-only slug filter scoped by pattern identity, so the mixed-case
+    carrier converged into the lowercase boundary (pin re-adjudicated in
+    place, count 1). The refuse-first ordering proof now rides the RFC1918
+    carrier + index-5-reachable overlaps; the matrix family is
+    TestC2RefinedII."""
 
     def _assert_credential_refusal(self, text: str) -> None:
         from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
@@ -1298,16 +1307,31 @@ class TestC2RefuseFirst(unittest.TestCase):
         pre-fix INTERNAL_IP@14 wins the overlap and the refusal vanishes."""
         self._assert_credential_refusal("SECRET" + "_DB_PASS=10." + "20.30.40\n")
 
-    def test_c2_s1s2_credential_dns_overlap_refusal_survives(self):
-        """Reachable DNS overlap carrier (re-adjudicated shape (b)):
-        S1/S2 ``SECRET_*`` × UPPERCASE internal-DNS value — the CREDENTIAL
-        candidate exists and overlaps INTERNAL_DNS@16 (case-insensitive).
-        Pre-fix selection (old key, simulated): INTERNAL_DNS only, the
-        refusal suppressed; post-fix: CREDENTIAL (refuse) wins and
-        INTERNAL_DNS drops from findings."""
-        self._assert_credential_refusal(
-            "SECRET" + "_DB_PASS=DC01." + "corp." + "local\n"
-        )
+    def test_c2_s1s2_credential_dns_carrier_converges_fullmatch(self):
+        """Reachable DNS overlap carrier — RE-ADJUDICATED (v1.4 A14
+        Phase-3, refined C2 (ii); count 1, pre-declared in the adjudicated
+        design h-f6b7095bb6be §3): the S1/S2 exclusion became a
+        case-SENSITIVE INTERNAL_DNS fullmatch filter, so this mixed-case
+        value (UPPERCASE first label, lowercase TLDs) now ALIGNS with the
+        lowercase boundary — excluded at pattern level, no CREDENTIAL
+        candidate, INTERNAL_DNS carries the finding (portable-export BLOCK;
+        corp-attic infra posture). The refuse-first ordering proof rides the
+        RFC1918 carrier (a numeric value can never fullmatch a DNS shape)
+        + index-5-reachable overlaps; the UPPERCASE-TLD boundary
+        (``DC01.CORP.LOCAL``) does NOT fullmatch (TLD list lowercase-only,
+        condition (b)) and stays CREDENTIAL BLOCK — pinned in
+        TestC2RefinedII."""
+        from scripts._privacy import _raw_candidates, classify
+
+        text = "SECRET" + "_DB_PASS=DC01." + "corp." + "local\n"
+        cands = [c[3] for c in _raw_candidates(text)]
+        self.assertNotIn("CREDENTIAL", cands)
+        pe = classify(text, profile="portable-export")
+        dns = [f for f in pe if f.category == "INTERNAL_DNS"]
+        self.assertTrue(dns, "portable-export lost the INTERNAL_DNS finding")
+        for f in dns:
+            self.assertEqual(f.severity, "BLOCK")
+        self.assertEqual(classify(text, profile="corp-attic"), [])
 
     def test_c2_dns_fqdn_value_pattern_excluded_not_order_suppressed(self):
         """Characterization of the real lowercase-FQDN boundary (A11 shape
@@ -1390,6 +1414,97 @@ class TestC2RefuseFirst(unittest.TestCase):
             )
         ]
         self.assertIn("PRIVATE_PII", pii)
+
+
+class TestC2RefinedII(unittest.TestCase):
+    """v1.4 A14 Phase-3 — refined C2 (ii) detection-core change (adjudicated
+    design h-f6b7095bb6be §3; operator bundle word «делай», kickoff
+    h-15d70984f1d3 §3): the S1/S2 inline lowercase-anchored FQDN lookahead
+    (dual contract: C2-gap exclusion + v1.2 §A s1 slug FP class) is replaced
+    by two explicit fullmatch filters scoped to S1/S2 BY PATTERN IDENTITY in
+    ``_raw_candidates``:
+      - INTERNAL_DNS fullmatch, case-SENSITIVE (condition (b): labels allow
+        uppercase via the character class; the TLD list stays lowercase-only
+        — a case-insensitive fullmatch would under-block uppercase-TLD
+        values);
+      - hyphen-only slug fullmatch (condition (a): the s1 FP class — quoted
+        identifier-shaped slugs — stays excluded).
+    Disclosed tightening: DOTTED quoted slug constants now BLOCK (stricter
+    side; pre-fix the lookahead's [-.] separator class excluded them).
+    48-cell quantification harness (OS-temp a14-c2-ii-{baseline,post}.json):
+    12 observed asymmetries — 8 carrier convergence (S1/S2 × bare/quoted ×
+    both profiles: CREDENTIAL → corp-attic infra posture / portable-export
+    INTERNAL_DNS BLOCK, a replacement finding, not a loss) + 4 dotted-quoted
+    tightening ([] → CREDENTIAL BLOCK) — and 0 unadjudicated under-blocks;
+    the other 36 cells are neutral. The grouped primary-name family @5
+    shares the groups>=2 heuristic branch but is NOT S1/S2 — its semantics
+    are untouched (scope guard pinned below)."""
+
+    def test_c2_ii_hyphen_slug_stays_excluded(self) -> None:
+        """Condition (a) pin (green pre- AND post-fix): quoted AND bare
+        hyphen-only slugs stay excluded from S1/S2 — the v1.2 §A s1 FP
+        class (production consumer: the AG_GROUP_KEY gate-run shape)."""
+        from scripts._privacy import _raw_candidates
+
+        for name in ("SIGNING_KEY", "SECRET_DB_PASS"):
+            for value in ("meta-pc-corp-guard", "attic-marker"):
+                for quoted in (f'"{value}"', value):
+                    text = f"{name} = {quoted}\n"
+                    with self.subTest(name=name, value=value, quoted=quoted != value):
+                        cands = [c[3] for c in _raw_candidates(text)]
+                        self.assertNotIn("CREDENTIAL", cands, text)
+
+    def test_c2_ii_uppercase_tld_stays_blocked(self) -> None:
+        """Condition (b) pin (green pre- AND post-fix): case-SENSITIVE
+        fullmatch — uppercase-TLD values never match the exclusion and stay
+        CREDENTIAL BLOCK (the under-block a case-insensitive variant would
+        have created)."""
+        from scripts._privacy import classify
+
+        for name in ("SIGNING_KEY", "SECRET_DB_PASS"):
+            for quoted in (False, True):
+                value = "DC01.CORP.LOCAL"
+                text = f'{name} = "{value}"\n' if quoted else f"{name} = {value}\n"
+                with self.subTest(name=name, quoted=quoted):
+                    findings = classify(text, profile="corp-attic")
+                    cred = [f for f in findings if f.category == "CREDENTIAL"]
+                    self.assertTrue(
+                        cred,
+                        f"uppercase-TLD value must stay blocked: {name} {quoted}",
+                    )
+                    self.assertTrue(all(f.severity == "BLOCK" for f in cred))
+
+    def test_c2_ii_dotted_quoted_slug_now_blocks(self) -> None:
+        """Disclosed tightening — RED driver (fails pre-fix): a DOTTED
+        quoted slug value on S1/S2 no longer matches the hyphen-only
+        exclusion and is not an internal-DNS fullmatch → CREDENTIAL BLOCK +
+        refusal (pre-fix the lookahead's [-.] class excluded it silently —
+        the C2 under-block hole the refinement plugs)."""
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        for name in ("SIGNING_KEY", "SECRET_DB_PASS"):
+            text = f'{name} = "attic.marker"\n'
+            with self.subTest(name=name):
+                findings = classify(text, profile="corp-attic")
+                cred = [f for f in findings if f.category == "CREDENTIAL"]
+                self.assertTrue(cred, f"dotted quoted slug must BLOCK post-fix: {name}")
+                self.assertTrue(all(f.severity == "BLOCK" for f in cred))
+                with self.assertRaises(PrivacyRefusal):
+                    sanitize_or_refuse(text, profile="corp-attic")
+
+    def test_c2_ii_primary_name_family_scope_guard(self) -> None:
+        """Locality pin (condition (d); green pre- AND post-fix): the
+        grouped primary-name family @5 (password/token/...) shares the
+        groups>=2 heuristic branch but is NOT S1/S2 — slug values on it
+        stay CREDENTIAL BLOCK exactly as pre-fix (no scope leak)."""
+        from scripts._privacy import classify
+
+        for value in ("meta-pc-corp-guard", "attic.marker"):
+            text = f'password = "{value}"\n'
+            with self.subTest(value=value):
+                findings = classify(text, profile="corp-attic")
+                cred = [f for f in findings if f.category == "CREDENTIAL"]
+                self.assertTrue(cred, f"index-5 family must stay blocked: {value}")
 
 
 class TestNoHardcodedRemoteURL(unittest.TestCase):

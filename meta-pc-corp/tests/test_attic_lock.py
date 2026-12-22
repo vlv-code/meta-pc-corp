@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -591,6 +592,81 @@ class TestWorkspaceLockW7FailClosed(unittest.TestCase):
             self.assertEqual(mutate(root), "done")
             self.assertEqual(len(calls), 1)
             self.assertFalse((root / ".attic").exists(), "passthrough scaffolded .attic")
+
+
+class TestAtticLockCrossThreadExclusion(unittest.TestCase):
+    """v1.4 A14 §2 (C3(b), audit L33 «проверено»): reentrancy is OWNER-THREAD,
+    not process-wide. Probe a14-probe-c3b (OS-temp) confirmed the residual:
+    pre-fix, thread B entered the critical section in 0.0s while thread A
+    held (_LOCK_DEPTH was a path-keyed int depth — process-wide reentrancy).
+    The audit's other C3 half (release() without a _held check) is ALREADY
+    covered by the A12 C3(a) guard + its pins. Inter-process exclusion — the
+    production concurrency model (the CLIs are single-threaded; the only
+    threading use in scripts/ is the depth-dict mutex) — and same-thread
+    reentrancy are UNCHANGED by this fix."""
+
+    def _spawn_holder(self, root: Path, hold_s: float, events: dict) -> threading.Thread:
+        def _hold():
+            with attic_lock(root, timeout=5.0):
+                events["entered"] = time.monotonic()
+                time.sleep(hold_s)
+                events["released"] = time.monotonic()
+
+        t = threading.Thread(target=_hold, daemon=True)
+        t.start()
+        return t
+
+    def _wait_for_owner(self, events: dict) -> None:
+        deadline = time.monotonic() + 5.0
+        while "entered" not in events and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertIn("entered", events, "owner thread never entered")
+
+    def test_c3b_foreign_thread_waits_for_owner_release(self):
+        """A FOREIGN thread of the same process must NOT enter while the
+        owner thread holds — it enters only after the owner releases.
+        RED pre-fix: instant reentry (elapsed ~0.0s, the probe shape)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            events: dict = {}
+            holder = self._spawn_holder(root, hold_s=0.6, events=events)
+            self._wait_for_owner(events)
+            self.assertTrue(holder.is_alive(), "owner exited too early")
+
+            started = time.monotonic()
+            with attic_lock(root, timeout=5.0, poll=0.02):
+                entered_at = time.monotonic() - started
+            holder.join(timeout=5)
+            self.assertGreaterEqual(
+                entered_at,
+                0.3,
+                f"foreign thread entered after only {entered_at:.3f}s — the "
+                "owner thread still held (C3(b) residual: process-wide "
+                "reentrancy)",
+            )
+
+    def test_c3b_foreign_thread_times_out_while_owner_holds(self):
+        """Bounded wait: the foreign thread raises AtticLockTimeout when the
+        owner holds past its timeout; the owner's lock stays intact and the
+        workspace is not wedged afterwards (fresh acquisition succeeds).
+        RED pre-fix: instant reentry — no timeout ever raised."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            events: dict = {}
+            holder = self._spawn_holder(root, hold_s=1.2, events=events)
+            self._wait_for_owner(events)
+
+            with self.assertRaises(AtticLockTimeout):
+                with attic_lock(root, timeout=0.3, poll=0.02):
+                    pass
+            holder.join(timeout=5)
+            self.assertFalse(_lock_path(root).exists(), "owner's lock vanished during the wait")
+            # Not wedged: a fresh acquisition succeeds after the owner exits.
+            with attic_lock(root, timeout=5.0, poll=0.02):
+                self.assertTrue(_lock_path(root).is_file())
+            self.assertFalse(_lock_path(root).exists())
 
 
 if __name__ == "__main__":

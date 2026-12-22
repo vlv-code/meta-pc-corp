@@ -382,7 +382,11 @@ class TestHooksDispatcher(unittest.TestCase):
                 attic,
                 ["--red-policy", "ask"],
             )
-            self.assertEqual(proc_override.returncode, 2)
+            # Re-adjudicated (A14 C6, audit L48): the deny CONTRACT is rc=0 +
+            # structured JSON (exit 2 would send the harness looking for a
+            # stderr reason and ignore the JSON) — the pre-fix rc=2 pin
+            # encoded the violation itself.
+            self.assertEqual(proc_override.returncode, 0)
             self.assertEqual(_extract_decision("claude-code", self._assert_single_json_object(proc_override.stdout)), "deny")
 
             proc_override_cop = self._run_hook(
@@ -397,7 +401,10 @@ class TestHooksDispatcher(unittest.TestCase):
 
             # Malformed stdin fails closed on pre-tool-use, gracefully handled on session-start
             proc_bad_pre = self._run_hook("claude-code", "pre-tool-use", "{not-json", attic)
-            self.assertEqual(proc_bad_pre.returncode, 2)
+            # Re-adjudicated (A14 C6): the fail-closed deny keeps the
+            # structured contract — rc=0 + JSON (the pre-fix rc=2 encoded
+            # the violation itself).
+            self.assertEqual(proc_bad_pre.returncode, 0)
             self.assertEqual(_extract_decision("claude-code", self._assert_single_json_object(proc_bad_pre.stdout)), "deny")
 
             proc_bad_ss = self._run_hook("claude-code", "session-start", "{not-json", attic)
@@ -409,6 +416,85 @@ class TestHooksDispatcher(unittest.TestCase):
                 set(before.keys()),
                 set(_snapshot_tree(attic).keys()),
             )
+
+    def test_c6_pre_tool_use_deny_contract_rc0_structured(self):
+        """C6 (audit L48, «по коду / по документации»): the Claude/ZCode
+        PreToolUse deny emitted rc=2 + structured JSON + EMPTY stderr — the
+        documented contract violation (exit 2 takes the block reason from
+        stderr and ignores stdout JSON; structured permissionDecision
+        requires exit 0). Post-fix: claude-code/zcode deny → rc=0 with the
+        reason riding hookSpecificOutput.permissionDecisionReason (the JSON
+        IS the contract — no stderr duplication). Scope pins: the codex /
+        cursor / copilot branches keep their audited exit codes (H24
+        territory — C6 does not touch them). RED pre-fix: rc=2 on both
+        harnesses."""
+        from scripts.init_attic import init_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            attic = Path(tmp) / "attic"
+            init_workspace(attic, harness="claude-code")
+            (attic / "policies" / "access.md").write_text(
+                "---\n"
+                "allowed_harnesses: [\"*\"]\n"
+                "allowed_models: [\"local/*\"]\n"
+                "unknown_model_policy: warn\n"
+                "git_remote_policy: forbid\n"
+                "allowed_git_remotes: []\n"
+                "---\n",
+                encoding="utf-8",
+            )
+            red_target = str(attic / "policies" / "access.md")
+            # Deterministic internal deny: the deployed boundaries.md default
+            # is Red-Zone Policy: ask, and the boundaries file OVERRIDES the
+            # CLI flag (the proc_override semantics above) — flip the file
+            # policy to deny exactly like that scenario.
+            boundaries_path = attic / "policies" / "boundaries.md"
+            boundaries_text = boundaries_path.read_text(encoding="utf-8").replace(
+                "Red-Zone Policy: ask", "Red-Zone Policy: deny"
+            )
+            boundaries_path.write_text(boundaries_text, encoding="utf-8")
+
+            # The contract fix: claude-code + zcode deny → rc=0 + structured.
+            for harness in ("claude-code", "zcode"):
+                proc = self._run_hook(
+                    harness,
+                    "pre-tool-use",
+                    {"tool_name": "Edit", "tool_input": {"file_path": red_target}},
+                    attic,
+                    ["--red-policy", "deny"],
+                )
+                self.assertEqual(
+                    proc.returncode, 0, msg=f"{harness}: {proc.stdout} {proc.stderr}"
+                )
+                data = self._assert_single_json_object(proc.stdout)
+                hook_out = data["hookSpecificOutput"]
+                self.assertEqual(hook_out["hookEventName"], "PreToolUse")
+                self.assertEqual(hook_out["permissionDecision"], "deny")
+                self.assertTrue(
+                    hook_out.get("permissionDecisionReason"),
+                    f"{harness}: permissionDecisionReason missing",
+                )
+
+            # Fail-closed deny on malformed stdin keeps the same contract.
+            proc_bad = self._run_hook(
+                "claude-code", "pre-tool-use", "{not-json", attic, ["--red-policy", "deny"]
+            )
+            self.assertEqual(proc_bad.returncode, 0, msg=proc_bad.stderr)
+            hook_bad = self._assert_single_json_object(proc_bad.stdout)["hookSpecificOutput"]
+            self.assertEqual(hook_bad["permissionDecision"], "deny")
+
+            # Scope pins: untouched branches keep their audited exit codes.
+            for harness, exp_rc in (("codex", 2), ("cursor", 2), ("copilot", 2)):
+                proc = self._run_hook(
+                    harness,
+                    "pre-tool-use",
+                    {"tool_name": "Edit", "tool_input": {"file_path": red_target}},
+                    attic,
+                    ["--red-policy", "deny"],
+                )
+                self.assertEqual(
+                    proc.returncode, exp_rc, msg=f"{harness}: {proc.stdout} {proc.stderr}"
+                )
 
     def test_codex_apply_patch_multifile_inspection(self):
         from scripts.init_attic import init_workspace
@@ -632,7 +718,10 @@ class TestHooksDispatcher(unittest.TestCase):
                         attic,
                         env_overrides=override_env,
                     )
-                    self.assertEqual(proc_sh.returncode, 2)
+                    # Re-adjudicated (A14 C6, audit L48): the claude-code deny
+                    # contract is rc=0 + structured JSON — this pin encoded the
+                    # violation (rc=2 with the reason ignored).
+                    self.assertEqual(proc_sh.returncode, 0)
                     self.assertEqual(
                         _extract_decision("claude-code", self._assert_single_json_object(proc_sh.stdout)),
                         "deny",
@@ -661,7 +750,10 @@ class TestHooksDispatcher(unittest.TestCase):
                 attic,
                 env_overrides=override_env,
             )
-            self.assertEqual(proc_corrupt_b.returncode, 2)
+            # Re-adjudicated (A14 C6, audit L48): the fail-closed corrupt-boundaries
+            # deny keeps the structured contract — rc=0 + JSON (the pre-fix rc=2
+            # encoded the violation itself).
+            self.assertEqual(proc_corrupt_b.returncode, 0)
             self.assertEqual(_extract_decision("claude-code", self._assert_single_json_object(proc_corrupt_b.stdout)), "deny")
 
     def test_unhandled_runtime_error_preserves_stdout_json_purity(self):
@@ -778,7 +870,10 @@ class TestHooksDispatcher(unittest.TestCase):
             proc = self._run_hook(
                 "claude-code", "pre-tool-use", payload, attic, ["--red-policy", "ask"]
             )
-            self.assertEqual(proc.returncode, 2)
+            # Re-adjudicated (A14 C6, audit L48): the corp-strict unknown-model
+            # deny keeps the structured contract — rc=0 + JSON reason (the
+            # pre-fix rc=2 encoded the violation itself).
+            self.assertEqual(proc.returncode, 0)
             data = self._assert_single_json_object(proc.stdout)
             self.assertEqual(_extract_decision("claude-code", data), "deny")
             reason = data["hookSpecificOutput"]["permissionDecisionReason"]
@@ -1351,7 +1446,9 @@ class TestWritePolicyHooks(unittest.TestCase):
             "claude-code", "pre-tool-use", payload, root,
             env_overrides={"ATTIC_ALLOW_RED_ZONE": "1"},
         )
-        self.assertEqual(rc, 2)
+        # Re-adjudicated (A14 C6, audit L48): the stacking-deny contract is
+        # rc=0 + structured JSON (the pre-fix rc=2 encoded the violation).
+        self.assertEqual(rc, 0)
         self.assertEqual(
             _extract_decision("claude-code", json.loads(out)), "deny"
         )
