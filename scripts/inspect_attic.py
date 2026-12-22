@@ -609,11 +609,15 @@ def inspect_workspace(
                 state = "NONE"
 
     # D3/O1 (adjudicated F1-C): the orthogonal workability dimension —
-    # findings land in the issues lane (the R2 lane-shape precedent); the
-    # verdict string itself is NEVER composed from it. Lane findings are
-    # suppressed for NON-attic targets (NONE / FOREIGN_WORKSPACE — the
-    # dimension is about a workspace's workability, not about random
+    # findings land in the issues lane (the R2 lane-shape precedent). Lane
+    # findings are suppressed for NON-attic targets (NONE / FOREIGN_WORKSPACE
+    # — the dimension is about a workspace's workability, not about random
     # folders); the workability dict itself stays honest for every target.
+    # v1.4 Bug 5a (h-453151f67faf; OPERATOR-ADJUDICATED design change —
+    # «Смена дизайна: state», recorded like the A7 Bug-5c re-adjudication):
+    # the h-fe9300062ed3 orthogonality is OVERTURNED for ONE dimension — the
+    # state verdict now REFLECTS verifiably MISSING deployed modules (the
+    # degradation below). Every other workability metric stays orthogonal.
     workability = _workability_assessment(target_res, source_repo, local_run)
     if workability["state"] == "degraded" and state not in ("NONE", "FOREIGN_WORKSPACE"):
         if workability["checks"]["index"]["state"] == "missing":
@@ -632,6 +636,25 @@ def inspect_workspace(
                 f"workability: local run smoke {local_run_check['state']}: "
                 f"{local_run_check['reason']}"
             )
+
+    # v1.4 Bug 5a (OPERATOR-ADJUDICATED «Смена дизайна: state»): the state
+    # verdict degrades to PARTIAL_CORRUPTED (EXISTING vocabulary, exit 1 —
+    # a NEW state value would be a contract addition: STOP-and-ask per the
+    # release) when the modules check PROVES deployed modules missing against
+    # a provided source tree. Evidence path (disclosed): the workability
+    # MODULES check — honest-unknown (no --source-repo -> comparison not run)
+    # NEVER degrades; the degradation is symmetric across both healthy
+    # states (design choice, disclosed). The issues lane above already names
+    # the missing modules.
+    if (
+        state in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS")
+        and workability["checks"]["modules"]["state"] == "missing"
+    ):
+        issues.append(
+            "state verdict degraded to PARTIAL_CORRUPTED — deployed modules "
+            "verifiably missing against source_repo (v1.4 Bug 5a design)"
+        )
+        state = "PARTIAL_CORRUPTED"
 
     # D3/O1 (adjudicated F3): the read-only non-empty-target note — state
     # and rc stay unchanged (NONE for an unmarked target, markers or not).
@@ -659,8 +682,14 @@ def inspect_workspace(
         # D3/O1 (adjudicated F1-C): orthogonal workability dimension.
         "workability": workability,
         # v1.3 U2 F6: read-only structural drift inventory (best-effort,
-        # lock-free, never raises — orthogonal to the state verdict).
-        "structural_drift": structural_drift_inventory(target_res),
+        # lock-free, never raises — the drift dimension stays orthogonal to
+        # the state verdict; absence-degradation rides the workability
+        # modules check per Bug 5a). v1.4 Bug 5b (h-453151f67faf): the
+        # caller's source_repo is now THREADED — code_vs_source actually
+        # runs when --source-repo is given (it never did from inspect).
+        "structural_drift": structural_drift_inventory(
+            target_res, source_repo=source_repo
+        ),
     }
 
 

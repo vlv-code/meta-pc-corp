@@ -855,14 +855,25 @@ def main(argv: list[str] | None = None) -> int:
     status = str(result.get("status", "ERROR"))
     if status in ("OK", "DRY_RUN"):
         rc = 0
-    elif status in ("REFUSED_FOREIGN_WORKSPACE", "REFUSED_NONEMPTY_TARGET"):
+    elif status in (
+        "REFUSED_FOREIGN_WORKSPACE",
+        "REFUSED_NONEMPTY_TARGET",
+        # v1.4 Bug 6b: the JC3 in-lock Write-Policy recheck refusal is part of
+        # the rc=1 family — the previous else-branch masked it as rc=2.
+        "REFUSED_WRITE_POLICY",
+    ):
         # D3/O1 (F3): the non-empty-target refusal mirrors the foreign family.
         rc = 1
     else:
         rc = 2
 
     if args.json:
-        payload = {**result, "rc": rc}
+        if status.startswith("REFUSED") and isinstance(result.get("rc"), int):
+            # v1.4 Bug 6b: refusal payloads carry the library's authoritative
+            # rc — the CLI map never overwrites it.
+            payload = dict(result)
+        else:
+            payload = {**result, "rc": rc}
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
         if status == "DRY_RUN":

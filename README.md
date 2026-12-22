@@ -26,7 +26,7 @@
 - **`corp-attic` (inside workspace):** Refuses secrets (`PRIVATE_KEY`, `CREDENTIAL`) everywhere; permits legitimate internal infrastructure facts (`INTERNAL_IP`, `INTERNAL_DNS`, `UNC_PATH`, `HOSTNAME`); flags `DOMAIN_ACCOUNT`, `EMAIL`, and `SESSION_ID` for review.
 - **`portable-export` (external export & repo CI):** Refuses secrets and redacts/blocks internal IPs, internal DNS, UNC paths, domain accounts, local user paths, emails, and session IDs with a mandatory post-redaction verification pass (`scripts/export_sanitized.py`).
 - **`hive-push` (department-knowledge send — OPTIONAL):** the pre-push second filter for pushes to a corporate git / hive attic; **disabled by default** (`push_policy: disabled` in `policies/access.md`). Excluded push scopes (`tasks/`, `tools/drafts/`, `inbox/`, `archive/inbox/`, `personalization/`) never leave the attic — a visible `REFUSED_PUSH_SCOPE` refusal (paths listed, never content).
-- **Detection boundary:** the `DOMAIN_ACCOUNT` detector uses the meta-project 1.0.1 exclusion form (escape sequences after the domain separator are not treated as account parts); the remaining documented miss class — escape-shaped user parts — is adjudicated (packet `h-cb5023c835c3`).
+- **Detection boundary:** the `DOMAIN_ACCOUNT` detector uses the meta-project 1.0.1 exclusion form (escape sequences after the domain separator are not treated as account parts); the remaining documented miss class — escape-shaped user parts — is adjudicated and recorded in the detector's boundary notes.
 
 ### Deterministic Recall & Concurrency Safety (v1.1)
 - **`scripts/recall.py`** — deterministic prior-art recall across `tools/`, `knowledge/`, `experience/` (stable IDs `SOL-NNNN` / `FAIL-NNNN` / `OBS-NNNN` — permanent per-book serials issued under lock at creation, carried in a dedicated leading ID column, preserved verbatim through rotation and git exchange; identity comes from the ID column only; unmigrated legacy books are flagged and backfilled via `record_exp.py migrate-ids`), and `workflows/`; four fixed sections (`RELEVANT TOOLS`, `RELEVANT KNOWLEDGE`, `KNOWN PITFALLS`, `PREVIOUS SOLUTIONS`); `--budget <chars>` and `--json`; deployed as `.attic/scripts/recall.py`.
@@ -93,15 +93,14 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 ## Testing & Verification
 
 ```bash
-# Run full parallel test suite (12 modules)
-python tests/run_parallel.py
-
-# Run packaging, skill, manifest, privacy, and E2E integrity tests
-python -m unittest tests/test_integrity.py -v
-
 # Verify strict portable-export privacy cleanliness across the repository
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
+
+# Verify installed hook configs in a deployed attic workspace
+python hooks/install.py verify --harness all --target <attic-dir> --json
 ```
+
+> The unittest suite (12 modules, parallel runner `tests/run_parallel.py`) ships in the development repository and is intentionally excluded from the published package.
 
 ## License
 

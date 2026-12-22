@@ -71,7 +71,9 @@ payload ``dictionary`` key.
 Response format (adjudicated G4; both knobs default OFF → today's bytes):
 ``--max-answer-chars`` limits the real size of the rendered answer —
 entries are DROPPED (worst relevance first, counted in ``answer_dropped``),
-never silently cut; the structural render floor is never trimmed.
+never silently cut; the structural render floor is never trimmed. The cap
+measures the render actually emitted (``--compact`` aware) and a floor above
+the cap raises ``measure.over_limit`` honestly (v1.4 Bug 3).
 ``--compact`` renders one-line entries (id+path+snippet retained) with
 minimal structural headers and provenance lines; text mode only.
 Measurement is ungated: ``measure`` reports the final text+JSON sizes
@@ -1074,6 +1076,7 @@ def recall_workspace(
     *,
     budget: int = DEFAULT_BUDGET,
     max_answer_chars: int | None = None,
+    compact: bool = False,
     today: datetime.date | None = None,
 ) -> dict[str, Any]:
     """Deterministically recall prior art from an attic workspace root."""
@@ -1195,9 +1198,13 @@ def recall_workspace(
     # D1/R1 (adjudicated G4): the real-size knob — entries are DROPPED (worst
     # relevance first, counted), never silently cut; the structural render
     # floor (status line + section headers) is never trimmed.
+    # v1.4 Bug 3 (h-453151f67faf): the loop measures the SAME render the CLI
+    # emits — with ``compact`` set, the compact render (it ADDS provenance
+    # lines and DROPS the status line/(none) padding: NOT uniformly smaller
+    # than the default render).
     answer_dropped = 0
     if max_answer_chars is not None:
-        while len(render_recall_text(payload)) > max_answer_chars:
+        while len(render_recall_text(payload, compact=compact)) > max_answer_chars:
             worst = _worst_entry(payload)
             if worst is None:
                 break
@@ -1208,11 +1215,17 @@ def recall_workspace(
     # Measurement (adjudicated G4, UNGATED per Q3): final text+JSON sizes with
     # entry paths/titles. The sizes are computed on the payload WITHOUT the
     # measure field itself (self-exclusion, disclosed); entries are listed in
-    # display order.
+    # display order. v1.4 Bug 3: ``text_chars`` measures the render that is
+    # ACTUALLY EMITTED (compact-aware) and ``over_limit`` is the honest flag
+    # for a structural floor above the cap — never a silent excess.
     core = {k: v for k, v in payload.items() if k != "measure"}
+    rendered = render_recall_text(core, compact=compact)
     payload["measure"] = {
-        "text_chars": len(render_recall_text(core)),
+        "text_chars": len(rendered),
         "json_chars": len(json.dumps(core, ensure_ascii=False, indent=2)),
+        "over_limit": bool(
+            max_answer_chars is not None and len(rendered) > max_answer_chars
+        ),
         "entries": [
             {"id": e["id"], "path": e["path"], "title": e["title"]}
             for entries in core["sections"].values()
@@ -1360,7 +1373,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         payload = recall_workspace(
-            root, args.query, budget=args.budget, max_answer_chars=args.max_answer_chars
+            root, args.query, budget=args.budget, max_answer_chars=args.max_answer_chars,
+            compact=args.compact,
         )
     except ValueError as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)

@@ -499,9 +499,12 @@ def render_index_markdown(state: dict[str, object]) -> str:
             "",
             "## Tasks & Probes",
             "",
-            f"- Open tasks: {open_tasks}",
-            f"- Open probes: {open_probes}",
-            "- Source: `experience/tasks.md`",
+            # v1.4 item 10 (operator adjudication): per-metric source
+            # attribution — the retired single "- Source: experience/tasks.md"
+            # line misattributed the tasks count (the canonical tasks source
+            # is tasks/agent.md per adjudicated F5-A).
+            f"- Open tasks: {open_tasks} (`tasks/agent.md`)",
+            f"- Open probes: {open_probes} (`experience/tasks.md`)",
             "",
         ]
     )
