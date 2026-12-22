@@ -240,8 +240,11 @@ _HELD = "held"
 _STALE = "stale"
 _CORRUPT = "corrupt"
 
-# Per-process reentrancy registry: resolved lock path -> acquisition depth.
-_LOCK_DEPTH: dict[str, int] = {}
+# Per-THREAD reentrancy registry (v1.4 A14 C3(b)): resolved lock path ->
+# (owning thread id, acquisition depth). Reentrancy is owner-thread-scoped —
+# a foreign thread of the same process WAITS, mirroring the cross-process
+# mutual exclusion the lockfile path already provides.
+_LOCK_DEPTH: dict[str, tuple[int, int]] = {}
 _LOCK_DEPTH_MUTEX = threading.Lock()
 
 
@@ -371,8 +374,9 @@ class AtticLock:
 
     Lockfile ``<root>/.attic/runtime/attic.lock`` is created atomically with
     ``O_CREAT | O_EXCL`` carrying ``{"pid", "host", "acquired_at"}``. The lock
-    is exclusive across processes and reentrant within one process (a depth
-    registry keyed by the resolved lock path). Acquisition blocks up to
+    is exclusive across processes and reentrant for the OWNING THREAD within
+    one process (a depth registry keyed by the resolved lock path; v1.4 A14
+    C3(b) — a foreign thread of the same process waits). Acquisition blocks up to
     ``timeout`` seconds, polling every ``poll`` seconds, reclaiming stale
     locks (dead same-host PID, ``stale_ttl`` expiry, corrupt payload) between
     attempts; on exhaustion it raises ``AtticLockTimeout``.
@@ -413,12 +417,31 @@ class AtticLock:
 
     def acquire(self) -> None:
         """Acquire the lock (blocking); raise ``AtticLockTimeout`` on expiry."""
+        tid = threading.get_ident()
         with _LOCK_DEPTH_MUTEX:
-            depth = _LOCK_DEPTH.get(self._key, 0)
-            if depth > 0:
-                _LOCK_DEPTH[self._key] = depth + 1
+            entry = _LOCK_DEPTH.get(self._key)
+            if entry is not None and entry[0] == tid:
+                _LOCK_DEPTH[self._key] = (tid, entry[1] + 1)
                 self._held = True
                 return
+        # v1.4 A14 C3(b): reentrancy is owner-thread — a FOREIGN thread of
+        # this process waits for the owner's release, polling the registry
+        # with the same busy-path idiom as the lockfile below. The owner's
+        # lockfile carries OUR pid, so the O_EXCL path cannot see the
+        # foreignness itself (_inspect_lock_file reports our own live pid as
+        # _HELD — a waiting thread never unlinks the owner's lockfile).
+        if entry is not None:
+            deadline = time.monotonic() + self._timeout
+            while True:
+                with _LOCK_DEPTH_MUTEX:
+                    entry = _LOCK_DEPTH.get(self._key)
+                if entry is None:
+                    break  # owner released — fall through to the lockfile path
+                if time.monotonic() >= deadline:
+                    raise AtticLockTimeout(
+                        f"attic lock not acquired within {self._timeout}s: {self._lock_path}"
+                    )
+                time.sleep(self._poll)
         self._lock_path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self._timeout
         while True:
@@ -446,7 +469,7 @@ class AtticLock:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(payload + "\n")
             with _LOCK_DEPTH_MUTEX:
-                _LOCK_DEPTH[self._key] = 1
+                _LOCK_DEPTH[self._key] = (tid, 1)
             self._held = True
             return
 
@@ -461,16 +484,20 @@ class AtticLock:
         # instance that never acquired (or already released) is a NO-OP. Without
         # it a FOREIGN instance on the same path decremented the holder's
         # process-global depth to 0 and unlinked the holder's lockfile (the
-        # PID guard is same-process-blind). Barge-acquire (documented
-        # same-process reentrancy) is UNCHANGED.
+        # PID guard is same-process-blind). Barge-acquire was UNCHANGED by
+        # that guard; v1.4 A14 C3(b) then scoped same-process reentrancy to
+        # the OWNER THREAD (foreign threads wait in acquire) — release
+        # mirrors the scoping: a non-owner thread's release is a NO-OP (the
+        # registration survives for its owner).
         if not self._held:
             return
+        tid = threading.get_ident()
         with _LOCK_DEPTH_MUTEX:
-            depth = _LOCK_DEPTH.get(self._key, 0)
-            if depth <= 0:
+            entry = _LOCK_DEPTH.get(self._key)
+            if entry is None or entry[0] != tid:
                 return
-            if depth > 1:
-                _LOCK_DEPTH[self._key] = depth - 1
+            if entry[1] > 1:
+                _LOCK_DEPTH[self._key] = (entry[0], entry[1] - 1)
                 return
             del _LOCK_DEPTH[self._key]
             self._held = False
@@ -518,7 +545,8 @@ def attic_lock(
 
     Semantics: exclusive across processes via an ``O_CREAT | O_EXCL``
     lockfile ``<root>/.attic/runtime/attic.lock`` carrying pid/host/
-    acquired_at; reentrant within a single process. A lockfile is reclaimed
+    acquired_at; reentrant for the OWNING THREAD within a single process
+    (v1.4 A14 C3(b): a foreign thread of the same process waits). A lockfile is reclaimed
     when its recorded PID is dead (same host), when the lock is older than
     ``stale_ttl`` seconds (PID-reuse / foreign-host backstop), or when its
     payload is corrupt after a short mid-write grace re-read. Timeout raises

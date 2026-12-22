@@ -12,6 +12,7 @@ import shlex
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 try:
     from scripts._common import find_attic_root, parse_frontmatter
@@ -118,6 +119,23 @@ _TOKEN_LEAK_PATTERNS = (
     re.compile(r"os\.environ[^\n;]*ANTIGRAVITY_CSRF"),
 )
 
+# H4 class 6 (audit L88): environment-dump vectors beyond the CSRF-specific
+# patterns — /proc environ reads and Python env-access payloads.
+_ENV_DUMP_PATTERNS = (
+    (
+        re.compile(r"/proc/(?:self|\d+)/environ"),
+        "reading /proc/<pid>/environ is forbidden (environment dump vector, H4)",
+    ),
+    (
+        re.compile(r"\bos\.getenv\s*\("),
+        "os.getenv is forbidden as an environment dump vector (H4)",
+    ),
+    (
+        re.compile(r"\bos\.environ\b"),
+        "os.environ access is forbidden as an environment dump vector (H4)",
+    ),
+)
+
 _GIT_GLOBAL_VALUE_OPTS = frozenset(
     {
         "-C",
@@ -162,6 +180,29 @@ _GIT_PUSH_VALUE_OPTS = frozenset(
         "--repo",
     }
 )
+
+# H4 classes 2+5 (audit L84, L87): git config keys that can redirect push
+# destinations or command execution. `-c` injection or `git config` writes
+# to these are denied unconditionally — under every policy — because they
+# would silently re-point the allowlist's URL checks or smuggle
+# subcommands/hooks. Deliberately tight: non-audit execution-redirect keys
+# (filter./gpg./core.pager/diff.*) are NOT listed — denying them would
+# over-block legitimate LFS/signing/pager usage; residual, disclosed.
+_GIT_SENSITIVE_CONFIG_PREFIXES = (
+    "alias.",
+    "url.",
+    "remote.",
+    "credential.",
+    "core.hookspath",
+    "core.sshcommand",
+    "core.gitproxy",
+    "core.askpass",
+)
+
+
+def _git_config_key_sensitive(key: str) -> bool:
+    k = key.strip().lower()
+    return any(k.startswith(p) for p in _GIT_SENSITIVE_CONFIG_PREFIXES)
 
 
 @dataclasses.dataclass
@@ -376,10 +417,34 @@ def evaluate_session_access(
         normalized = ep.lower().rstrip("/")
         if "://" not in normalized:
             normalized = "http://" + normalized
-        if not _matches_any_glob(normalized, policy.allowed_endpoints):
+        # v1.4 A14 Phase-2 (H3, audit L81 «проверено»): userinfo bypass —
+        # an authority carrying userinfo (loopback host and port BEFORE the
+        # @, the external destination AFTER it) fnmatch-matched a loopback
+        # glob on the RAW string (and malformed ports `:abc` / `:99999`
+        # matched `:*`). Parse the
+        # authority instead: userinfo is REJECTED outright; the canonical
+        # (scheme, hostname, port) form carries the glob; unparseable
+        # authorities fail closed. Path components do not participate —
+        # the shipped policy format is authority-scoped (the endpoint
+        # allowlist judges the DESTINATION, not the route).
+        try:
+            parts = urlsplit(normalized)
+            host = parts.hostname
+            port = parts.port  # ValueError on a malformed/out-of-range port
+            userinfo = parts.username is not None or parts.password is not None
+        except ValueError:
+            parts = host = port = None
+            userinfo = False
+        canonical = ""
+        if not userinfo and host:
+            canonical = f"{parts.scheme}://{host}" + (
+                f":{port}" if port is not None else ""
+            )
+        if not canonical or not _matches_any_glob(canonical, policy.allowed_endpoints):
+            suffix = " (userinfo authority rejected — H3)" if userinfo else ""
             return {
                 "decision": "deny",
-                "reason": f"endpoint '{ep}' is not allowed by allowed_endpoints",
+                "reason": f"endpoint '{ep}' is not allowed by allowed_endpoints{suffix}",
                 "harness": harness,
                 "model": model,
             }
@@ -392,7 +457,17 @@ def evaluate_session_access(
     }
 
 
-def _split_shell_segments(command: str) -> list[str]:
+def _split_shell_segments(command: str, *, windows: bool = False) -> list[str]:
+    """Split at unquoted segment delimiters.
+
+    H4 class 4 (audit L86): ``windows=True`` applies PowerShell/cmd segment
+    semantics — backslash is a literal (not an escape) and backticks are
+    stripped (command-name splitting obfuscation) — so ``C:\\x\\; git push``
+    and ``` `git` push ``` split where the POSIX view stays glued. Callers
+    union both flavors: over-segmentation only adds checks (stricter
+    direction). Unquoted ``(``/``)``/``{``/``}`` act as delimiters in both
+    flavors (H4 class 3 grouping; ``$(...)`` fragments are checked directly).
+    """
     segments: list[str] = []
     buf: list[str] = []
     in_single = False
@@ -408,9 +483,15 @@ def _split_shell_segments(command: str) -> list[str]:
             escaped = False
             i += 1
             continue
-        if ch == "\\" and not in_single:
+        if ch == "\\" and not in_single and not windows:
             buf.append(ch)
             escaped = True
+            i += 1
+            continue
+        if windows and ch == "`" and not in_single:
+            # H4 class 4: strip backticks. Stripping is coarser than PS
+            # escape semantics but fail-safe — it cannot glue tokens into a
+            # non-command shape.
             i += 1
             continue
         if ch == "'" and not in_double:
@@ -431,7 +512,7 @@ def _split_shell_segments(command: str) -> list[str]:
                 buf.clear()
                 i += 2
                 continue
-            if ch in (";", "|", "&", "\n", "\r"):
+            if ch in (";", "|", "&", "\n", "\r", "(", ")", "{", "}"):
                 seg = "".join(buf).strip()
                 if seg:
                     segments.append(seg)
@@ -593,6 +674,121 @@ def _cmd_name(token: str) -> str:
     return base
 
 
+_SHELL_CONTROL_KEYWORDS = frozenset(
+    {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "case", "esac"}
+)
+
+
+def _skip_control_keywords(tokens: list[str], i: int) -> int:
+    """H4 class 3 (audit L85): skip leading shell control keywords so
+    ``then git push`` / ``do printenv`` resolve to their real command."""
+    while i < len(tokens) and _cmd_name(tokens[i]) in _SHELL_CONTROL_KEYWORDS:
+        i += 1
+    return i
+
+
+_WRAPPER_EXECUTORS = frozenset({"exec", "sudo", "command", "builtin", "nohup", "time"})
+_SUDO_VALUE_OPTS = frozenset({"-u", "-g", "-C", "-D", "-r", "-t"})
+_ENV_SPLIT_OPTS = frozenset({"-S", "--split-string"})
+_ENV_VALUE_OPTS = frozenset({"-u", "--unset", "-C", "--chdir"})
+_INTERPRETER_NAMES = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash"})
+_PWSH_NAMES = frozenset({"powershell", "pwsh"})
+
+
+def _wrapper_inner_commands(seg: str, _depth: int = 0) -> list[str]:
+    """Return command strings hidden behind wrapper/interpreter prefixes.
+
+    H4 class 1 (audit L83): ``exec``/``sudo``/``command``/``builtin``/
+    ``nohup``/``time`` pass their remaining arguments through as the real
+    command (flag tokens including ``-p``/``--`` are skipped, sudo value
+    flags ``-u``/``-g``/... consume their argument); ``env`` may carry the
+    command after flags/assignments (``env -i printenv``) or as an ``-S``
+    payload; ``bash -c``/``sh -lc``/``powershell -c``/``cmd /c`` carry it in
+    the flag value. The first-token-only scanners used to see the wrapper
+    name and bail; here the inner commands become ordinary segments and meet
+    the full guard. Recursion is depth-capped so wrapper chains terminate.
+    """
+    if _depth >= 4:
+        return []
+    tokens = _tokenize_posix(seg)
+    if not tokens:
+        return []
+    i = 0
+    while i < len(tokens) and _ENV_ASSIGN_RE.match(tokens[i]):
+        i += 1
+    i = _skip_control_keywords(tokens, i)
+    if i >= len(tokens):
+        return []
+    name = _cmd_name(tokens[i])
+    inner: list[str] = []
+    if name in _WRAPPER_EXECUTORS:
+        i += 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            if name == "sudo" and tokens[i] in _SUDO_VALUE_OPTS:
+                i += 2
+            else:
+                i += 1
+        rest = tokens[i:]
+        if rest:
+            inner.append(shlex.join(rest))
+    elif name == "env":
+        i += 1
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in _ENV_SPLIT_OPTS and i + 1 < len(tokens):
+                inner.append(tokens[i + 1])
+                i += 2
+                continue
+            if tok in _ENV_VALUE_OPTS and i + 1 < len(tokens):
+                i += 2
+                continue
+            if tok.startswith("-") or _ENV_ASSIGN_RE.match(tok):
+                i += 1
+                continue
+            break
+        rest = tokens[i:]
+        if rest:
+            inner.append(shlex.join(rest))
+    elif name in _INTERPRETER_NAMES:
+        i += 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            flag = tokens[i]
+            i += 1
+            if flag == "--":
+                break
+            if "c" in flag[1:]:
+                if i < len(tokens):
+                    inner.append(tokens[i])
+                break
+    elif name in _PWSH_NAMES:
+        i += 1
+        while i < len(tokens) and tokens[i].startswith("-"):
+            flag = tokens[i].lower()
+            i += 1
+            if flag in ("-c", "-command"):
+                if i < len(tokens):
+                    inner.append(tokens[i])
+                break
+            # -File/-EncodedCommand payloads are not shell text — not
+            # expandable here (residual, disclosed).
+    elif name == "cmd":
+        i += 1
+        while i < len(tokens) and tokens[i].startswith("/"):
+            flag = tokens[i].lower()
+            i += 1
+            if flag in ("/c", "/k"):
+                if i < len(tokens):
+                    inner.append(tokens[i])
+                break
+    else:
+        return []
+    result: list[str] = []
+    for cmd in inner:
+        result.append(cmd)
+        result.extend(_wrapper_inner_commands(cmd, _depth + 1))
+    return result
+
+
 def _is_safe_presence_check(seg: str) -> bool:
     stripped = seg.strip()
     if "$(" in stripped or "`" in stripped:
@@ -608,12 +804,18 @@ def _check_token_dump(seg: str, tokens: list[str]) -> str | None:
         if pat.search(seg):
             return "reading or printing ANTIGRAVITY_CSRF_TOKEN is forbidden"
 
+    # H4 class 6: environment-dump vectors beyond the CSRF-specific patterns.
+    for pat, reason in _ENV_DUMP_PATTERNS:
+        if pat.search(seg):
+            return reason
+
     if not tokens:
         return None
 
     idx = 0
     while idx < len(tokens) and _ENV_ASSIGN_RE.match(tokens[idx]):
         idx += 1
+    idx = _skip_control_keywords(tokens, idx)
     if idx >= len(tokens):
         return None
 
@@ -650,8 +852,11 @@ def _check_token_dump(seg: str, tokens: list[str]) -> str | None:
             return "listing env: provider is forbidden"
 
     if cmd in ("get-item", "gi", "get-content", "gc", "cat"):
-        if any("env:antigravity_csrf" in arg.lower() for arg in rest):
-            return "reading env:ANTIGRAVITY_CSRF_TOKEN is forbidden"
+        # H4 class 6: generalized beyond the CSRF-specific check — any env:
+        # provider read through these verbs dumps arbitrary variables (the
+        # CSRF-specific surface stays covered by _TOKEN_LEAK_PATTERNS).
+        if any(arg.lower().startswith("env:") for arg in rest):
+            return "reading env: provider values is forbidden (H4)"
 
     return None
 
@@ -665,6 +870,9 @@ def _unwrap_git_tokens(tokens: list[str]) -> list[str] | None:
             i += 1
             continue
         name = _cmd_name(tok)
+        if name in _SHELL_CONTROL_KEYWORDS:
+            i += 1
+            continue
         if name in ("command", "builtin"):
             i += 1
             continue
@@ -775,6 +983,53 @@ def _extract_git_remote_action_and_url(subargs: list[str]) -> tuple[str | None, 
     return action, url
 
 
+def _check_git_config_injection(
+    git_args: list[str], subcmd: str | None, subargs: list[str]
+) -> str | None:
+    """H4 classes 2+5 (audit L84, L87): config-injection denial reason or None.
+
+    Covers attached ``-c key=val`` / ``-ckey=val`` forms, ``--config-env``
+    (environment indirection), and ``git config`` writes in both assignment
+    (``key=val``) and key+value pair shapes. Reads (``--get``/``--list``) and
+    removals (``--unset``) are not writes and stay allowed.
+    """
+    for i, tok in enumerate(git_args):
+        if tok == "--config-env" or tok.startswith("--config-env="):
+            return "git --config-env configuration indirection is forbidden (H4)"
+        payload: str | None = None
+        if tok == "-c" and i + 1 < len(git_args):
+            payload = git_args[i + 1]
+        elif tok.startswith("-c") and len(tok) > 2 and tok[1] != "C" and "=" in tok:
+            payload = tok[2:]
+        if payload is None or "=" not in payload:
+            continue
+        key = payload.split("=", 1)[0]
+        if _git_config_key_sensitive(key):
+            return f"git -c {key} configuration injection is forbidden (H4)"
+    if subcmd == "config":
+        i = 0
+        while i < len(subargs):
+            tok = subargs[i]
+            if tok == "--":
+                break
+            if tok.startswith("-"):
+                i += 1
+                continue
+            if "=" in tok:
+                key = tok.split("=", 1)[0]
+                if _git_config_key_sensitive(key):
+                    return f"git config write to '{key}' is forbidden (H4)"
+                i += 1
+                continue
+            if i + 1 < len(subargs) and "." in tok and not subargs[i + 1].startswith("-"):
+                if _git_config_key_sensitive(tok):
+                    return f"git config write to '{tok}' is forbidden (H4)"
+                i += 2
+                continue
+            i += 1
+    return None
+
+
 def _check_git_segment(policy: AccessPolicy, tokens: list[str]) -> tuple[bool, str | None]:
     """Return ``(unconditional_deny, reason)``.
 
@@ -785,6 +1040,13 @@ def _check_git_segment(policy: AccessPolicy, tokens: list[str]) -> tuple[bool, s
         return False, None
 
     subcmd, subargs = _extract_git_subcommand(git_args)
+
+    # H4 classes 2+5: config injection and sensitive-key writes are
+    # unconditional (dangerous under every policy) — checked before dispatch.
+    cfg_denial = _check_git_config_injection(git_args, subcmd, subargs)
+    if cfg_denial:
+        return True, cfg_denial
+
     if subcmd is None:
         return False, None
 
@@ -800,7 +1062,10 @@ def _check_git_segment(policy: AccessPolicy, tokens: list[str]) -> tuple[bool, s
             if any(tok.startswith(opt + "=") for opt in _GIT_COMMIT_VALUE_OPTS if opt.startswith("--")):
                 i += 1
                 continue
-            if tok == "--no-verify" or (
+            # H4 class 2 (audit L84): the `--no-ver` unique abbreviation —
+            # prefix match covers every valid abbreviation of --no-verify
+            # (fail-closed on the overshoot: git itself would reject).
+            if tok.startswith("--no-ver") or (
                 tok.startswith("-")
                 and not tok.startswith("--")
                 and not (len(tok) > 2 and tok[:2] in ("-m", "-F", "-C", "-c", "-t", "-u", "-S"))
@@ -841,14 +1106,31 @@ def _check_git_segment(policy: AccessPolicy, tokens: list[str]) -> tuple[bool, s
 
 
 def _collect_all_segments(command: str) -> list[str]:
+    # H4 class 4: union the POSIX and PowerShell/cmd segmentations — a
+    # trailing backslash does not escape `;`/`&&` in PS, and
+    # over-segmentation only adds checks (stricter direction).
     queue = _split_shell_segments(command)
+    for seg in _split_shell_segments(command, windows=True):
+        if seg not in queue:
+            queue.append(seg)
     collected: list[str] = []
+    seen: set[str] = set()
     while queue:
         seg = queue.pop(0)
+        if seg in seen:
+            continue
+        seen.add(seg)
         collected.append(seg)
         if not _is_safe_presence_check(seg):
             for inner in _extract_subshells(seg):
                 queue.extend(_split_shell_segments(inner))
+                queue.extend(_split_shell_segments(inner, windows=True))
+            # H4 class 1: wrapper/interpreter payloads hidden behind the
+            # first token become ordinary segments (recursion depth is
+            # capped inside the helper).
+            for inner in _wrapper_inner_commands(seg):
+                queue.extend(_split_shell_segments(inner))
+                queue.extend(_split_shell_segments(inner, windows=True))
     return collected
 
 
@@ -860,6 +1142,9 @@ def _effective_cmd_token(tokens: list[str]) -> str | None:
             i += 1
             continue
         name = _cmd_name(tok)
+        if name in _SHELL_CONTROL_KEYWORDS:
+            i += 1
+            continue
         if name in ("command", "builtin"):
             i += 1
             continue
