@@ -79,7 +79,7 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 | `init-attic` | Survey target (`inspect_attic.py`), non-destructive scaffolding (`init_attic.py`), read-only host probe |
 | `scan-attic` | Read-only integrity audit, boundary coverage (`--audit-tree`), privacy check, `[STALE]` check, index rebuild |
 | `curate-attic` | Triage `inbox/` & `tools/drafts/`, fail-closed `read_only: true` recipe refresh, compaction, archive |
-| `tune-attic` | Analyze friction (`tune_attic.py analyze`) and apply/restore approved Red-Zone batch plans (`apply --plan`) |
+| `tune-attic` | Analyze friction (`tune_attic.py analyze`) and apply/restore approved Red-Zone batch plans (`apply --plan --confirm-sha256 <plan_sha256>`) |
 | `harvest-artifact` | Harden drafts, verify syntax & privacy, confirm promotion to `tools/scripts/`, capture `workflows/` |
 | `export-sanitized` | Export redacted single artifacts or bounded `context-pack` briefs under `portable-export` |
 | `ground-attic` | Recover context after compaction or model/harness switch (`AGENTS.md`, `.attic/index.md`, `check-tasks`) |

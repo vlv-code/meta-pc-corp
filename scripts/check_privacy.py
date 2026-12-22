@@ -50,11 +50,11 @@ from typing import Any
 
 try:
     from scripts._common import normalize_relpath
-    from scripts._privacy import PROFILES, SECRET_CATEGORIES, classify
+    from scripts._privacy import PROFILES, REFUSE_CATEGORIES, classify
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import normalize_relpath
-    from scripts._privacy import PROFILES, SECRET_CATEGORIES, classify
+    from scripts._privacy import PROFILES, REFUSE_CATEGORIES, classify
 
 _BINARY_SNIFF_BYTES = 8192
 _WAIVE_RE = re.compile(r"PRIVACY-WAIVE:\s*([A-Z][A-Z0-9_-]*)")
@@ -196,7 +196,14 @@ def _scan_targets(
                     else set()
                 )
             )
-            waived = (f.category in waived_cats) and (f.category not in SECRET_CATEGORIES)
+            # v1.4 A11 C1 (operator word «Верифицировать остаток + фикс C1»,
+            # release h-86ed7b5f3d32 §1; audit finding C1): the inline-waiver
+            # guard exempts the FULL refusal set — PRIVATE_PII ∈ REFUSE_CATEGORIES
+            # is never demotable (the SECRET_CATEGORIES-only guard let a marked
+            # PRIVATE_PII line downgrade to INFO WAIVED-INLINE in both internal
+            # profiles). REVIEW-tier categories stay waivable (baseline pin:
+            # test_c1_review_tier_stays_waivable_in_internal_profiles).
+            waived = (f.category in waived_cats) and (f.category not in REFUSE_CATEGORIES)
             severity = "INFO" if waived else f.severity
             action = "WAIVED-INLINE" if waived else f.action
             if escalate_review and severity == "REVIEW":

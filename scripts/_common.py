@@ -343,8 +343,12 @@ def _inspect_lock_file(path: Path, stale_ttl: float) -> str:
     for attempt in range(4):
         try:
             raw = path.read_text(encoding="utf-8")
-        except OSError:
-            return _STALE  # vanished between the exists-check and the read
+        except (OSError, UnicodeDecodeError):
+            # v1.4 A12 §2 (the P4 clamp rides C3(a)): vanished between the
+            # exists-check and the read, OR non-UTF8 content — both are
+            # reclaimable stale states; the UnicodeDecodeError leg retires the
+            # «clamps all CLI» crash class from a corrupt lockfile.
+            return _STALE
         data = _parse_lock_payload(raw)
         if data is not None:
             break
@@ -452,6 +456,14 @@ class AtticLock:
         The unlink is skipped when the lockfile's recorded PID is not this
         process — after a TTL theft the new holder's lock must survive.
         """
+        # v1.4 A12 §2 (C3(a)): the guard the docstring always promised — an
+        # instance that never acquired (or already released) is a NO-OP. Without
+        # it a FOREIGN instance on the same path decremented the holder's
+        # process-global depth to 0 and unlinked the holder's lockfile (the
+        # PID guard is same-process-blind). Barge-acquire (documented
+        # same-process reentrancy) is UNCHANGED.
+        if not self._held:
+            return
         with _LOCK_DEPTH_MUTEX:
             depth = _LOCK_DEPTH.get(self._key, 0)
             if depth <= 0:
