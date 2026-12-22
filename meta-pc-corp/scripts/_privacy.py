@@ -378,7 +378,19 @@ def _raw_candidates(text: str) -> list[_Candidate]:
 
 def _resolve(candidates: list[_Candidate]) -> list[_Candidate]:
     chosen: list[_Candidate] = []
-    ordered = sorted(candidates, key=lambda c: (c[2], -(c[1] - c[0]), c[0]))
+    # v1.4 A12 §3 (C2 — audit finding): REFUSE-FIRST ordering. A refuse
+    # candidate (category in REFUSE_CATEGORIES — secrets, PRIVATE_PII) must
+    # win an overlap against ANY non-refuse candidate regardless of pattern
+    # index: pre-fix the bare ``(priority, -length, start)`` key let
+    # INTERNAL_IP/INTERNAL_DNS/LOCAL_USER_PATH suppress an overlapping
+    # S1/S2 CREDENTIAL or PRIVATE_PII match, downgrading a refusal to a
+    # lower-severity (or, under corp-attic, zero) finding. The refuse-first
+    # boolean leads; within each tier the original deterministic order
+    # (pattern priority, longest-first, leftmost-first) is preserved.
+    ordered = sorted(
+        candidates,
+        key=lambda c: (c[3] not in REFUSE_CATEGORIES, c[2], -(c[1] - c[0]), c[0]),
+    )
     for cand in ordered:
         start, end = cand[0], cand[1]
         if all(end <= c[0] or start >= c[1] for c in chosen):

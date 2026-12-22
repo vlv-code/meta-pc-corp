@@ -1241,6 +1241,157 @@ class TestHivePushExclusions(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout)["status"], "CLEAN")
 
 
+class TestC2RefuseFirst(unittest.TestCase):
+    """v1.4 A12 §3 (C2 — audit finding; operator scope «C3(a) + C5 + C2 +
+    doc-fix», release h-83a61288a7ba): ``_resolve()`` must order candidates
+    REFUSE-FIRST — ``(category not in REFUSE_CATEGORIES, priority, -length,
+    start)`` — so an overlapping non-refuse candidate can NEVER drop a
+    refuse-category candidate. Pre-fix the pattern-index order let
+    INTERNAL_IP/INTERNAL_DNS/LOCAL_USER_PATH (@8-16) suppress the S1/S2
+    CREDENTIAL (@21-22) and PRIVATE_PII (@18-20) matches below them. The
+    named reproduced shapes come from the A11 probes + the guardian's
+    re-probes; the audit's ORIGINAL ``DB_PASSWORD``×RFC1918 example is
+    REFUTED-at-HEAD (the primary CREDENTIAL family @2-5 sits ABOVE the infra
+    band) — pinned here as a CONTROL per the release, NOT chased. Fixture
+    discipline: every source literal is split at detection adjacency so the
+    tracked tree carries NO contiguous matchable form (the findings-==1
+    baseline forbids waived extras). Adversarial family per release §3
+    (MEDIUM blast radius).
+
+    Re-adjudication (this wave, evidence-based): A11 labeled the DNS shape
+    ``SECRET_*`` × lowercase-FQDN a genuine ORDER suppression. The
+    candidate-level dump refutes the mechanism — the S1/S2 patterns carry a
+    negative lookahead excluding lowercase-FQDN values BY DESIGN (DNS names
+    belong to INTERNAL_DNS), so no CREDENTIAL candidate ever exists and no
+    ordering key can promote one. The pin is re-adjudicated into (i) a
+    reachable overlap carrier (UPPERCASE ``DC01.``: INTERNAL_DNS@16 is
+    IGNORECASE while the lookahead is lowercase-anchored, so the CREDENTIAL
+    candidate exists and overlaps) and (ii) a characterization pin of the
+    real lowercase boundary. Carrier RED evidence: old-key selection
+    simulation (INTERNAL_DNS-only) vs post-fix (CREDENTIAL), OS-temp
+    ``a12-c2-dns-carrier-evidence.txt``. The lookahead case-sensitivity
+    gap is recorded for adjudication — NOT fixed this wave (detection-
+    policy surface, outside the ordering contract)."""
+
+    def _assert_credential_refusal(self, text: str) -> None:
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        for profile in ("corp-attic", "portable-export"):
+            with self.subTest(profile=profile):
+                findings = classify(text, profile=profile)
+                cred = [f for f in findings if f.category == "CREDENTIAL"]
+                self.assertTrue(
+                    cred,
+                    "CREDENTIAL suppressed — findings: "
+                    f"{[(f.category, f.severity) for f in findings]}",
+                )
+                for f in cred:
+                    self.assertEqual(f.severity, "BLOCK")
+                try:
+                    sanitize_or_refuse(text, profile=profile)
+                    self.fail("sanitize_or_refuse did not refuse the credential text")
+                except PrivacyRefusal:
+                    pass
+
+    def test_c2_s1s2_credential_rfc1918_refusal_survives(self):
+        """Named reproduced shape (a): S1/S2 ``SECRET_*`` × RFC1918 value —
+        pre-fix INTERNAL_IP@14 wins the overlap and the refusal vanishes."""
+        self._assert_credential_refusal("SECRET" + "_DB_PASS=10." + "20.30.40\n")
+
+    def test_c2_s1s2_credential_dns_overlap_refusal_survives(self):
+        """Reachable DNS overlap carrier (re-adjudicated shape (b)):
+        S1/S2 ``SECRET_*`` × UPPERCASE internal-DNS value — the CREDENTIAL
+        candidate exists and overlaps INTERNAL_DNS@16 (case-insensitive).
+        Pre-fix selection (old key, simulated): INTERNAL_DNS only, the
+        refusal suppressed; post-fix: CREDENTIAL (refuse) wins and
+        INTERNAL_DNS drops from findings."""
+        self._assert_credential_refusal(
+            "SECRET" + "_DB_PASS=DC01." + "corp." + "local\n"
+        )
+
+    def test_c2_dns_fqdn_value_pattern_excluded_not_order_suppressed(self):
+        """Characterization of the real lowercase-FQDN boundary (A11 shape
+        (b) re-adjudication): the S1/S2 lookahead excludes lowercase FQDN
+        values at CANDIDATE level — no CREDENTIAL candidate exists, so no
+        ordering fix can surface one (the A11 «genuine suppression»
+        attribution is corrected here; see class docstring). The actual
+        boundary: portable-export stays fail-closed via INTERNAL_DNS BLOCK;
+        corp-attic permits the infra category by posture."""
+        from scripts._privacy import _raw_candidates, classify
+
+        text = "SECRET" + "_DB_PASS=dc01." + "corp." + "local\n"
+        cands = [c[3] for c in _raw_candidates(text)]
+        self.assertNotIn("CREDENTIAL", cands)
+        pe = classify(text, profile="portable-export")
+        dns = [f for f in pe if f.category == "INTERNAL_DNS"]
+        self.assertTrue(dns, "portable-export lost the INTERNAL_DNS finding")
+        for f in dns:
+            self.assertEqual(f.severity, "BLOCK")
+        self.assertEqual(classify(text, profile="corp-attic"), [])
+
+    def test_c2_private_pii_userhome_refusal_survives(self):
+        """Named reproduced shape (c): residence-verb PRIVATE_PII with an
+        embedded user-home path — pre-fix LOCAL_USER_PATH@8-10 wins the
+        overlap. Fixtures split at detection adjacency (verb / home path /
+        digit adjacency) per the module fixture discipline."""
+        from scripts._privacy import PrivacyRefusal, classify, sanitize_or_refuse
+
+        verb = "прожив" + "ает в "
+        home = "C:" + "\\" + "Users" + "\\" + "vlad" + "\\" + "flat"
+        tail = ", кв. " + "14\n"
+        text = verb + home + tail
+        for profile in ("corp-attic", "portable-export"):
+            with self.subTest(profile=profile):
+                findings = classify(text, profile=profile)
+                pii = [f for f in findings if f.category == "PRIVATE_PII"]
+                self.assertTrue(
+                    pii,
+                    "PRIVATE_PII suppressed — findings: "
+                    f"{[(f.category, f.severity) for f in findings]}",
+                )
+                for f in pii:
+                    self.assertEqual(f.severity, "BLOCK")
+                try:
+                    sanitize_or_refuse(text, profile=profile)
+                    self.fail("sanitize_or_refuse did not refuse the PII text")
+                except PrivacyRefusal:
+                    pass
+
+    def test_c2_refuted_shape_primary_family_control(self):
+        """CONTROL (passes pre- AND post-fix — pinned per the release, NOT
+        chased): the audit's original ``DB_PASSWORD``×RFC1918 example. The
+        primary CREDENTIAL family (@2-5) sits ABOVE INTERNAL_IP, so the
+        refusal already survives at current HEAD (the guardian's candidate-
+        level dump proves it; their initial probe landed in this shape —
+        INFO-2). This pin guards the already-correct behavior against a
+        future regression."""
+        self._assert_credential_refusal("DB_" + "PASSWORD=10." + "20.30.40\n")
+
+    def test_c2_controls_non_overlap_unchanged(self):
+        """Controls (pass both eras): the plain secret refuses; the IP-alone
+        follows the posture maps (corp-attic permits infra — no finding;
+        portable-export BLOCKs INTERNAL_IP); the addr-form PII refuses alone.
+        The fix must not alter any non-overlap outcome."""
+        from scripts._privacy import classify
+
+        plain = [
+            f.category
+            for f in classify("DB_" + "PASSWORD=xK9" + "mZ2wQ7pL4v\n", profile="corp-attic")
+        ]
+        self.assertIn("CREDENTIAL", plain)
+        ip_ca = [f.category for f in classify("10." + "20.30.40\n", profile="corp-attic")]
+        self.assertNotIn("INTERNAL_IP", ip_ca)
+        ip_pe = [f.category for f in classify("10." + "20.30.40\n", profile="portable-export")]
+        self.assertIn("INTERNAL_IP", ip_pe)
+        pii = [
+            f.category
+            for f in classify(
+                TestPrivatePIITwoTier.addr_street_form() + "\n", profile="corp-attic"
+            )
+        ]
+        self.assertIn("PRIVATE_PII", pii)
+
+
 class TestNoHardcodedRemoteURL(unittest.TestCase):
     """§4.2 intent, future-proofed (packet deliverable 6): NO hardcoded git
     remote URL anywhere in the product tree (skill, scripts, docs, fixtures).

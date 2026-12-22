@@ -197,6 +197,43 @@ class TestAtticLockUnit(unittest.TestCase):
                         self.assertEqual(_read_lock_payload(root)["pid"], os.getpid())
                     self.assertFalse(_lock_path(root).exists())
 
+    def test_c3a_foreign_release_is_noop_holder_intact(self):
+        """v1.4 A12 §2 (C3(a), release h-83a61288a7ba): a FOREIGN AtticLock
+        instance on the same path that NEVER acquired must NOT decrement the
+        holder's depth or unlink the lockfile — the A11 P3 probe showed the
+        holder's lock destroyed while holder.held=True (the PID guard is
+        same-process-blind). Post-fix the foreign release is a NO-OP and the
+        holder's own release still works exactly once."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            holder = attic_lock(root)
+            holder.acquire()
+            self.assertTrue(_lock_path(root).is_file())
+            foreign = attic_lock(root)
+            foreign.release()  # never acquired — must be a NO-OP
+            self.assertTrue(holder.held, "foreign release cleared the holder")
+            self.assertTrue(
+                _lock_path(root).is_file(),
+                "foreign release destroyed the holder's lockfile",
+            )
+            holder.release()
+            self.assertFalse(_lock_path(root).exists())
+
+    def test_c3a_corrupt_non_utf8_lockfile_does_not_crash(self):
+        """v1.4 A12 §2 (the P4 clamp RIDES C3(a)): a non-UTF8 lockfile must
+        NOT raise UnicodeDecodeError out of _inspect_lock_file (the A11 P4
+        probe: «clamps all CLI»); the corrupt file is reclaimed like any
+        other stale state and the acquisition proceeds."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".attic").mkdir()
+            _lock_path(root).parent.mkdir(parents=True, exist_ok=True)
+            _lock_path(root).write_bytes(b"\xff\xfe\x00not-utf8\x00")
+            with attic_lock(root, timeout=2.0, poll=0.05):
+                self.assertEqual(_read_lock_payload(root)["pid"], os.getpid())
+            self.assertFalse(_lock_path(root).exists())
+
     def test_foreign_host_lock_waits_until_ttl_expiry(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

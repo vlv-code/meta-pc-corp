@@ -1295,6 +1295,157 @@ class TestStableIdsAndMigration(unittest.TestCase):
         self.assertEqual(entries2.get("SOL-0003"), "experience/solutions.md")
 
 
+class TestIndexValidationC5(unittest.TestCase):
+    """v1.4 A12 §1 (C5 — audit finding; operator scope «C3(a) + C5 + C2 +
+    doc-fix», release h-83a61288a7ba): ``.attic/runtime/experience_ids.json``
+    is Green-Zone writable, and ``_load_index`` must validate EVERY entry —
+    str→str only, ``normalize_relpath`` normalization, and the experience-book
+    allowlist (live ``experience/{solutions,failures,observations}.md`` +
+    ``archive/experience/{...}_*.md``). Anything else is DROPPED (no crash —
+    the bounded-scan fallback stays for the surviving entries; the index is a
+    regenerable cache, so silent drop is the honest-visibility-neutral choice,
+    disclosed). The three reproduced scenarios (A11 probes + guardian
+    re-probes): traversal read outside the workspace · tasks/ push-exclusion
+    bypass · non-string value TypeError. PIN HOME (disclosed): the fix lives
+    in record_exp._load_index, the observable surface is recall — this module
+    is record_exp's home; the battery stays 12.
+    """
+
+    MARKER = "OUTSIDE-LEAK-MARKER-a12"
+
+    def _base(self, tmp: str) -> Path:
+        base = Path(tmp)
+        root = base / "attic"
+        (root / ".attic" / "runtime").mkdir(parents=True)
+        (root / "experience").mkdir(parents=True)
+        (root / "experience" / "solutions.md").write_text(
+            "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- | --- |\n",
+            encoding="utf-8",
+        )
+        return base, root
+
+    def _poison(self, root: Path, entries: dict) -> None:
+        idx = root / ".attic" / "runtime" / "experience_ids.json"
+        idx.write_text(
+            json.dumps({"schema": 1, "generated_utc": "2026-12-22T00:00:00Z",
+                        "entries": entries}),
+            encoding="utf-8",
+        )
+
+    def test_c5_traversal_entry_never_surfaces(self):
+        """Scenario (a): an ``../outside`` entry must be DROPPED — content
+        outside the workspace never surfaces through the index fast path."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base, root = self._base(tmp)
+            (base / "outside_secret.md").write_text(
+                f"| SOL-0001 | 2026-12-01 | [c] | t | s | {self.MARKER} |\n",
+                encoding="utf-8",
+            )
+            self._poison(root, {"SOL-0001": "../outside_secret.md"})
+            out = recall_workspace(root, "SOL-0001")
+            self.assertNotIn(
+                self.MARKER, json.dumps(out, ensure_ascii=False),
+                "traversal entry surfaced outside-workspace content",
+            )
+
+    def test_c5_tasks_bypass_entry_never_surfaces(self):
+        """Scenario (b): a ``tasks/`` entry must be DROPPED — the push-
+        exclusion lane stays out of recall even through a poisoned index."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _base, root = self._base(tmp)
+            self._poison(root, {"SOL-0002": "tasks/user.md"})
+            (root / "tasks").mkdir(parents=True, exist_ok=True)
+            (root / "tasks" / "user.md").write_text(
+                f"| SOL-0002 | 2026-12-01 | [c] | t | s | {self.MARKER} |\n",
+                encoding="utf-8",
+            )
+            out = recall_workspace(root, "SOL-0002")
+            self.assertNotIn(
+                self.MARKER, json.dumps(out, ensure_ascii=False),
+                "tasks/ entry bypassed the push exclusion via the index",
+            )
+
+    def test_c5_non_string_value_never_crashes(self):
+        """Scenario (c): a non-string value (int) must be DROPPED — no
+        unhandled TypeError out of ``root_res / rel``."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _base, root = self._base(tmp)
+            self._poison(root, {"SOL-0003": 123})
+            try:
+                out = recall_workspace(root, "SOL-0003")
+            except TypeError as exc:
+                self.fail(f"unhandled TypeError from a poisoned index: {exc}")
+            self.assertNotIn(self.MARKER, json.dumps(out, ensure_ascii=False))
+
+    def test_c5_normal_entry_still_resolves(self):
+        """Control (passes both eras): a canonical entry resolves exactly as
+        before — the validation must not break legitimate indexes."""
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            _base, root = self._base(tmp)
+            self._poison(root, {"SOL-0004": "experience/solutions.md"})
+            (root / "experience" / "solutions.md").write_text(
+                "| ID | Date | Category | Target | Problem | Verified Solution |\n"
+                "| --- | --- | --- | --- | --- | --- |\n"
+                f"| SOL-0004 | 2026-12-01 | [c] | t | s | {self.MARKER} |\n",
+                encoding="utf-8",
+            )
+            out = recall_workspace(root, "SOL-0004")
+            self.assertIn(self.MARKER, json.dumps(out, ensure_ascii=False))
+
+    def test_c5_load_index_validation_unit(self):
+        """Drop-behavior pin (design disclosed in the class docstring):
+        the allowlist keeps live book paths + the archive ``_<month>.md``
+        pattern (backslash-normalized, absolute-inside-root); it drops
+        traversal, tasks/, personalization/, non-strings, absolute-OUTSIDE-
+        root, and archive subdirectories. Case-variant casing is deliberately
+        NOT pinned: Windows ``resolve()`` canonicalizes existing paths to the
+        on-disk spelling (a case variant of a REAL book resolves to the
+        canonical book — filesystem reflection, not a bypass), POSIX fails
+        them closed — platform-dependent, so no pin encodes either side."""
+        from scripts.record_exp import _load_index
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base, root = self._base(tmp)
+            outside_abs = str(base / "elsewhere.md")
+            inside_abs = str(root / "experience" / "solutions.md")
+            entries_in = {
+                "SOL-0001": "experience/solutions.md",           # KEEP
+                "FAIL-0001": "experience/failures.md",           # KEEP
+                "OBS-0001": "archive/experience/observations_202611.md",  # KEEP
+                "SOL-0009": "experience\\solutions.md",           # KEEP (normalized)
+                "SOL-0010": inside_abs,                          # KEEP (abs inside)
+                "SOL-0002": "../outside_secret.md",              # DROP traversal
+                "SOL-0003": "tasks/user.md",                     # DROP allowlist
+                "SOL-0004": 123,                                 # DROP non-str
+                "SOL-0005": None,                                # DROP non-str
+                "SOL-0006": outside_abs,                         # DROP abs outside
+                "SOL-0007": "personalization/preferences.md",    # DROP privacy lane
+                "SOL-0008": "archive/experience/solutions_sub/deep.md",  # DROP subdir
+            }
+            self._poison(root, entries_in)
+            loaded = _load_index(root)
+            self.assertEqual(loaded.get("SOL-0001"), "experience/solutions.md")
+            self.assertEqual(loaded.get("FAIL-0001"), "experience/failures.md")
+            self.assertEqual(
+                loaded.get("OBS-0001"), "archive/experience/observations_202611.md"
+            )
+            self.assertEqual(loaded.get("SOL-0009"), "experience/solutions.md")
+            self.assertEqual(loaded.get("SOL-0010"), "experience/solutions.md")
+            for dropped in ("SOL-0002", "SOL-0003", "SOL-0004", "SOL-0005",
+                            "SOL-0006", "SOL-0007", "SOL-0008"):
+                self.assertNotIn(dropped, loaded, f"{dropped} must be dropped")
+            self.assertEqual(len(loaded), 5)
+
+
 # ---------------------------------------------------------------------------
 # C2/H2 PHASE-2 (adjudicated packets h-6fab0e423f69 + Reading C ratification
 # h-dda7583e5e06): instance codes + authorship metadata on the RECORD surface.

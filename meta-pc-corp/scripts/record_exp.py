@@ -17,6 +17,7 @@ try:
         attic_lock,
         atomic_write_text,
         find_attic_root,
+        normalize_relpath,
         today_iso,
         utc_now_iso,
         workspace_lock,
@@ -31,6 +32,7 @@ except ImportError:
         attic_lock,
         atomic_write_text,
         find_attic_root,
+        normalize_relpath,
         today_iso,
         utc_now_iso,
         workspace_lock,
@@ -457,14 +459,52 @@ def _index_path(root_res: Path) -> Path:
     return root_res / INDEX_RELPATH
 
 
+#: v1.4 A12 §1 (C5 — audit finding; operator scope «C3(a) + C5 + C2 +
+#: doc-fix», release h-83a61288a7ba): the book-path allowlist a poisoned
+#: Green-Zone index entry must satisfy. Live books verbatim; archives via the
+#: ``_<month-stamp>.md`` pattern (flat — subdirectories are NOT allowlisted).
+_INDEX_BOOK_ALLOWLIST = frozenset({
+    "experience/solutions.md",
+    "experience/failures.md",
+    "experience/observations.md",
+})
+_INDEX_ARCHIVE_BOOK_RE = re.compile(
+    r"^archive/experience/(solutions|failures|observations)_[^/]+\.md$"
+)
+
+
 def _load_index(root_res: Path) -> dict[str, str]:
+    """Load the id→book index, VALIDATING every entry (v1.4 A12 C5).
+
+    The index file is Green-Zone writable, so every value is untrusted:
+    non-string values, traversal/absolute-outside paths, and any rel outside
+    the experience-book allowlist are DROPPED (the index is a disposable
+    cache — the bounded-scan fallback stays for the surviving entries and
+    the repair path rewrites clean entries; silent drop is disclosed). Each
+    survivor is normalized through ``normalize_relpath`` (backslashes →
+    POSIX; absolute-inside-root collapses to its relative form; POSIX fails
+    non-canonical case closed, while Windows canonicalizes existing paths to
+    the on-disk spelling — a filesystem reflection, not a bypass).
+    """
     path = _index_path(root_res)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
         return {}
     entries = data.get("entries") if isinstance(data, dict) else None
-    return entries if isinstance(entries, dict) else {}
+    if not isinstance(entries, dict):
+        return {}
+    validated: dict[str, str] = {}
+    for key, value in entries.items():
+        if not isinstance(value, str):
+            continue
+        try:
+            rel = normalize_relpath(value, root_res)
+        except (ValueError, OSError):
+            continue
+        if rel in _INDEX_BOOK_ALLOWLIST or _INDEX_ARCHIVE_BOOK_RE.match(rel):
+            validated[key] = rel
+    return validated
 
 
 def _save_index(root_res: Path, entries: dict[str, str]) -> None:

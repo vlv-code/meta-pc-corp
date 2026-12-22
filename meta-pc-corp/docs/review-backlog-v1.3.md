@@ -25,7 +25,7 @@
 
 ## Список «не сломать» (регрессионный базис, подтверждён аудитором)
 
-Батарея 323 теста / 12 модулей; конкурентная запись 6×50 = 300/300; e2e-переиспользование (`test_acceptance_e2e.py`); `tune --confirm-sha256` + Red-policy gate; privacy CLEAN (91 walk / 215 tracked на базе).
+Батарея 323 теста / 12 модулей; конкурентная запись 6×4 = 24/24; e2e-переиспользование (`test_acceptance_e2e.py`); `tune --confirm-sha256` + Red-policy gate; privacy CLEAN (96 walk / 221 tracked на базе 2026-12-22).
 
 ---
 
@@ -80,7 +80,7 @@ Close-строки ledger (tasks.md) + профиль dispatcher'а после A
 **Основание:** вердикт D2 INFO-1 (guardian): текст v1.1 «13 mutating entry points / 7 mutator scripts» (weak_spots L11 + README-секции) устарел — сегодня **9 lock-engaging mutator-скриптов** (`task_ledger` s3 + `pref_ledger` s5 присоединились; `compact_memory`/`build_index` по-прежнему лосят через низкий `attic_lock` L120/L423).
 **Лечение:** evidence-based пересчёт (самостоятельная инвентаризация mutator-входов + механизмов блокировки), синхронизация weak_spots L11 + фразы покрытия в README/README.ru v1.1-секций (с сохранением исторической рам «на момент v1.1 — N; актуально v1.3 — M»). Docs/knowledge only — ноль правок кода/тестов/манифестов.
 
-### B1 · M1 — позиционные ID меняют смысл после ротации (размер L)
+### B1 · M1 — позиционные ID меняют смысл после ротации (размер L) — ✅ SHIPPED (adjudicated P1, packet h-c39697782b00: постоянные per-book серийники, выдаваемые при создании под блокировкой; композитные ID `CODE-TYPE-NNNN`; evidence: комментарий B1/M1 в `record_exp.py` + stable-ID пины)
 
 **Факт (воспроизведён).** Записи `experience/*.md` пишутся БЕЗ поля ID (`record_exp.py`); `recall.py:338–350` берёт первую ID-подобную строку из ЛЮБОЙ ячейки (упоминание «SOL-001» в тексте ошибки делает её SOL-001) или вычисляет номер по позиции (`f"{prefix}-{position:03d}"`). После `compact_memory --apply` (31 запись, пороги 30/15): case001/SOL-001 → архив; case017 (SOL-017) → становится SOL-001; case031 → SOL-015. Ссылки молча меняют смысл; в Hive — минное поле.
 

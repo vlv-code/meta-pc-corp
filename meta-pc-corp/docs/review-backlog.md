@@ -2,7 +2,7 @@
 
 - **Recorded:** 2026-12-17
 - **Source:** External architectural review of `docs/superpowers/plans/2026-12-17-meta-pc-corp-v1.md` + official hook documentation verification (Codex, Gemini CLI, GitHub Copilot).
-- **Status:** In flight — §1 and §3 shipped 2026-12-18 (v1.1 P0 wave); §2 still gated (access profiles); remainder tracked for the post-v1 hardening wave (note: Task 7 hooks incorporate verified Codex/Gemini/Copilot schemas directly in v1).
+- **Status:** Historical (re-label 2026-12-22; original «In flight») — §1 and §3 shipped 2026-12-18 (v1.1 P0 wave); §2 still gated (access profiles; gating state NOT re-verified this wave); remainder tracked for the post-v1 hardening wave (note: Task 7 hooks incorporate verified Codex/Gemini/Copilot schemas directly in v1).
 
 ---
 

@@ -18,7 +18,7 @@ description: Analyze operational friction across reports, experience logs, and b
 - **Owns:**
   - Read-only friction analysis (`tune_attic.py analyze`) across `.attic/reports/`, `experience/*.md`, and workspace state.
   - Staging approved Red-Zone edits (`AGENTS.md`, `policies/**`, `.gitignore`) into a structured JSON plan in `.attic/reports/tune-<ts>.json` (Yellow Zone).
-  - Applying an operator-approved batch plan via a **single** command (`python .attic/scripts/tune_attic.py apply --plan <report>`), with snapshot-backed rollback (`restore --plan <report>`).
+  - Applying an operator-approved batch plan via a **single** command (`python .attic/scripts/tune_attic.py apply --plan <report> --confirm-sha256 <plan_sha256>`), with snapshot-backed rollback (`restore --plan <report>`).
 - **Must NOT do:**
   - Run `tune_attic.py apply` during background, scheduled, or unprompted passes (unprompted passes MUST remain read-only proposals only).
   - Perform routine `inbox/` curation or delete corporate `knowledge/` / `experience/` content.
@@ -36,7 +36,7 @@ description: Analyze operational friction across reports, experience logs, and b
    - **Manual operator invocation of `tune-attic`:** Draft the scoped Red-Zone changes (`AGENTS.md`, `policies/**`, `.gitignore`) into a plan JSON file `.attic/reports/tune-<YYYYMMDDTHHMMSSZ>.json` (Yellow Zone — zero per-file prompts) with `"plan_id"` and `"edits": [{"path": "...", "content": "..."}]`.
 3. Apply the entire batch in **one** CLI command (triggers at most one confirmation across hook harnesses):
    ```bash
-   python .attic/scripts/tune_attic.py apply --root . --plan .attic/reports/tune-<YYYYMMDDTHHMMSSZ>.json --json
+   python .attic/scripts/tune_attic.py apply --root . --plan .attic/reports/tune-<YYYYMMDDTHHMMSSZ>.json --confirm-sha256 <plan_sha256> --json
    ```
 4. Verify post-apply policy and boundary checks; if anything regresses, roll back immediately:
    ```bash

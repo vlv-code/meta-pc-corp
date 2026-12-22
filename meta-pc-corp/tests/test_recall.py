@@ -2209,9 +2209,19 @@ class TestR2Annotations(unittest.TestCase):
             self.assertEqual(payload["as_of"], datetime.date.today().isoformat())
 
     def test_suffix_probe_composite_fast_path(self):
-        """H6-C2: a composite ID resolves through the index suffix-probe — the
-        archive file name deliberately does NOT match the bounded-scan glob
-        (solutions_*.md), so ONLY the probe can resolve it."""
+        """H6-C2: a composite ID resolves through the index suffix-probe.
+
+        C5 re-adjudication (ruling h-1ee0ed5b0da3 option (i), condition (d)):
+        the archive name is production-canonical now (`solutions_<stamp>.md`
+        — the family every production writer emits, compact_memory.py L208);
+        the old synthetic `rotated_*` name asserted the PRE-C5 direction the
+        sanctioned C5 validation intentionally inverts (non-canonical entries
+        are dropped — see the exclusion pin below). DISCLOSED LOSS (condition
+        (c)): canonical names are scan-visible, so the bounded-scan fallback
+        could also resolve this shape — the scan-blind isolation was a
+        synthetic-fixture property C5 retires by design; the probe fast path
+        still executes on the index hit. All resolution/provenance assertions
+        preserved (condition (b))."""
         from scripts.recall import recall_workspace
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2220,7 +2230,7 @@ class TestR2Annotations(unittest.TestCase):
             (root / "archive" / "experience").mkdir(parents=True)
             (root / ".attic" / "runtime").mkdir(parents=True)
             (root / "experience" / "solutions.md").write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
-            rel = "archive/experience/rotated_202601.md"  # NOT solutions_*.md
+            rel = "archive/experience/solutions_202601.md"  # canonical, allowlisted
             (root / rel).write_text(
                 R2_SOLUTIONS_HDR6
                 + "| A4F0-SOL-0009 | 2026-01-09 | [net] | ws-09 | Resolver lease "
@@ -2238,7 +2248,13 @@ class TestR2Annotations(unittest.TestCase):
 
     def test_suffix_probe_ambiguous_serial_tries_all_matches(self):
         """Two composite keys share one serial: the probe tries every sorted
-        suffix match; the row lives in the SECOND file — resolution holds."""
+        suffix match; the row lives in the SECOND file — resolution holds.
+
+        C5 re-adjudication (ruling h-1ee0ed5b0da3 option (i)): both archive
+        names are production-canonical `solutions_<stamp>.md` now (the old
+        synthetic `empty_*`/`full_*` names asserted the pre-C5 direction —
+        see the exclusion pin below). The distinguishing assertion (the row
+        lives in the SECOND sorted match) is preserved unchanged."""
         from scripts.recall import recall_workspace
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2247,8 +2263,8 @@ class TestR2Annotations(unittest.TestCase):
             (root / "archive" / "experience").mkdir(parents=True)
             (root / ".attic" / "runtime").mkdir(parents=True)
             (root / "experience" / "solutions.md").write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
-            rel_a = "archive/experience/empty_202601.md"
-            rel_b = "archive/experience/full_202601.md"
+            rel_a = "archive/experience/solutions_202601.md"
+            rel_b = "archive/experience/solutions_202602.md"
             (root / rel_a).write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
             (root / rel_b).write_text(
                 R2_SOLUTIONS_HDR6
@@ -2267,6 +2283,67 @@ class TestR2Annotations(unittest.TestCase):
             sols = payload["sections"]["PREVIOUS SOLUTIONS"]
             self.assertEqual([e["id"] for e in sols], ["BBBB-SOL-0010"])
             self.assertEqual(sols[0]["path"], rel_b)
+
+    def test_c5_noncanonical_archive_entry_dropped_does_not_drive_recall(self):
+        """C5 exclusion pin — ruling h-1ee0ed5b0da3 condition (e) (net
+        coverage gain; the existing C5 family does NOT cover this branch —
+        its drops are traversal / tasks-dir / non-str / abs-outside /
+        personalization / archive-SUBDIR, disclosed per the ruling). The
+        inverted-direction counterpart of the two re-adjudicated H6-C2 pins:
+        a syntactically VALID but NON-CANONICAL archive name (the old fixture
+        shape) is DROPPED by `_load_index` and must NOT drive recall — the
+        suffix probe misses gracefully, no crash, the bounded scan is
+        unaffected (its `{stem}_*.md` globs never saw the file). The
+        canonical control entry in the SAME attic still resolves: the drop
+        is name-specific, not blanket. RED accounting: pre-C5 (HEAD f4fe08b)
+        this entry DID drive recall — the old pins' green state at that HEAD
+        is the RED evidence; battery run 1 captured the inversion
+        (a12-battery-run1.txt)."""
+        from scripts.record_exp import _load_index
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "experience").mkdir(parents=True)
+            (root / "archive" / "experience").mkdir(parents=True)
+            (root / ".attic" / "runtime").mkdir(parents=True)
+            (root / "experience" / "solutions.md").write_text(R2_SOLUTIONS_HDR6, encoding="utf-8")
+            noncanonical = "archive/experience/rotated_202601.md"
+            canonical = "archive/experience/solutions_202602.md"
+            (root / noncanonical).write_text(
+                R2_SOLUTIONS_HDR6
+                + "| AAAA-SOL-0011 | 2026-01-11 | [net] | ws-11 | Dropped entry "
+                  "| Never surfaces post-C5 |\n",
+                encoding="utf-8",
+            )
+            (root / canonical).write_text(
+                R2_SOLUTIONS_HDR6
+                + "| BBBB-SOL-0012 | 2026-01-12 | [net] | ws-12 | Canonical control "
+                  "| Resolves post-C5 |\n",
+                encoding="utf-8",
+            )
+            (root / ".attic" / "runtime" / "experience_ids.json").write_text(
+                json.dumps(
+                    {"schema": 1, "entries": {
+                        "AAAA-SOL-0011": noncanonical,
+                        "BBBB-SOL-0012": canonical,
+                    }}
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            # unit half: the loader drops the non-canonical entry
+            loaded = _load_index(root)
+            self.assertNotIn("AAAA-SOL-0011", loaded)
+            self.assertEqual(loaded.get("BBBB-SOL-0012"), canonical)
+            # recall half: the dropped entry does not drive recall — graceful miss
+            payload = recall_workspace(root, "AAAA-SOL-0011", budget=10_000)
+            sols = payload["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols], [])
+            # control: the canonical entry in the same attic still resolves
+            payload2 = recall_workspace(root, "BBBB-SOL-0012", budget=10_000)
+            sols2 = payload2["sections"]["PREVIOUS SOLUTIONS"]
+            self.assertEqual([e["id"] for e in sols2], ["BBBB-SOL-0012"])
 
     def test_c2_outcome_isolation_with_annotations(self):
         """Family (i): the C2 contract holds alongside the R2 annotations —

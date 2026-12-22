@@ -79,7 +79,7 @@
 | `init-attic` | Обследование директории (`inspect_attic.py`), недеструктивная инициализация (`init_attic.py`), read-only проба ОС |
 | `scan-attic` | Read-only аудит целостности, покрытия границ (`--audit-tree`), приватности, `[STALE]`-рецептов, пересборка индекса |
 | `curate-attic` | Разбор `inbox/` и `tools/drafts/`, fail-closed обновление `read_only: true` рецептов, компактификация, архивация |
-| `tune-attic` | Анализ трения (`tune_attic.py analyze`) и пакетное применение/откат правок Red Zone (`apply --plan`) |
+| `tune-attic` | Анализ трения (`tune_attic.py analyze`) и пакетное применение/откат правок Red Zone (`apply --plan --confirm-sha256 <plan_sha256>`) |
 | `harvest-artifact` | Параметризация черновиков, проверка синтаксиса и приватности, подтверждённый перенос в `tools/scripts/`, запись `workflows/` |
 | `export-sanitized` | Безопасный экспорт одного файла или `context-pack` в профиле `portable-export` с пост-проверкой |
 | `ground-attic` | Восстановление контекста после сжатия или смены модели (`AGENTS.md`, `.attic/index.md`, `check-tasks`) |
