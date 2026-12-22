@@ -6,6 +6,7 @@ import json
 import os
 import re
 import socket
+import stat
 import tempfile
 import threading
 import time
@@ -526,6 +527,30 @@ def attic_lock(
     return AtticLock(root, timeout=timeout, stale_ttl=stale_ttl, poll=poll)
 
 
+def _engagement_is_dir(path: Path) -> bool:
+    """Fail-closed directory check for the ``workspace_lock`` engagement.
+
+    v1.4 A13 W7 (adjudication h-893018268979): a CONFIRMED absence
+    (FileNotFoundError / NotADirectoryError) returns False — the designed
+    unlocked passthrough for bare/missing roots. Any other OSError (e.g. a
+    transient Windows sharing violation) PROPAGATES as a contextual OSError
+    instead of being swallowed: silent downgrade to unlocked execution on a
+    stat we cannot verify is the W7 fail-open. Evidence status: the
+    production transient was never observed (HYPOTHESIS-labeled); the
+    hardening rides the fail-closed asymmetry. Mechanism note (probe D/E):
+    py3.14 ``Path.is_dir()`` hides transient OSErrors (C-builtin stat
+    swallow) — an explicit ``os.stat`` keeps the failure visible.
+    """
+    try:
+        return stat.S_ISDIR(os.stat(path).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise OSError(
+            exc.errno, f"workspace_lock: cannot verify {path}: {exc.strerror}"
+        ) from exc
+
+
 def workspace_lock(fn):
     """Decorator serializing ``fn``'s critical section under ``attic_lock``.
 
@@ -535,6 +560,11 @@ def workspace_lock(fn):
     or missing roots pass through unlocked so the function's own validation
     and guards keep reporting errors and no state is scaffolded. Read-only
     functions must NOT carry this decorator.
+
+    A13 W7: the engagement check fails CLOSED on transient stat failures
+    (adjudication h-893018268979, conditions (a)–(d)) — a transient OSError
+    propagates (CLI mains: rc=2) rather than downgrading to unlocked
+    execution; the confirmed-absence passthrough contract is unchanged.
     """
 
     @functools.wraps(fn)
@@ -542,7 +572,7 @@ def workspace_lock(fn):
         root = args[0] if args else kwargs.get("root", kwargs.get("target"))
         if isinstance(root, (str, Path)):
             root_path = Path(root).resolve()
-            if root_path.is_dir() and (root_path / ATTIC_DIR).is_dir():
+            if _engagement_is_dir(root_path) and _engagement_is_dir(root_path / ATTIC_DIR):
                 with attic_lock(root_path):
                     return fn(*args, **kwargs)
         return fn(*args, **kwargs)

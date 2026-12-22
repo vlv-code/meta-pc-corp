@@ -8,6 +8,7 @@ read-only paths never locking, mutator integration, and the mandatory
 
 Windows-compatible: subprocess-based stress (no fork), ctypes PID liveness.
 """
+import contextlib
 import datetime
 import json
 import os
@@ -18,6 +19,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
+
+# A13 W7 family: the real callables, captured before any injection (probe E).
+_PATH_IS_DIR = Path.is_dir
+_OS_STAT = os.stat
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -426,6 +432,165 @@ class TestStressConcurrentWriters(unittest.TestCase):
                 0,
                 f"lost or duplicated updates: {lost_update_count} marker(s) not present exactly once",
             )
+
+
+class TestWorkspaceLockW7FailClosed(unittest.TestCase):
+    """v1.4 A13 §2 W7 (adjudication h-893018268979, conditions (a)–(e)):
+    the ``workspace_lock`` engagement check must FAIL CLOSED on a transient
+    stat failure — unlocked execution on a stat we cannot verify is the W7
+    fail-open — while the designed passthrough for confirmed absence
+    (FileNotFoundError / NotADirectoryError → unlocked pass on uninitialized
+    roots) is PRESERVED (condition (a)).
+
+    Evidence status (condition (e)): the production transient itself was
+    never observed (probe B3: 0/6000 forced stat failures) — W7 stays
+    HYPOTHESIS-labeled; the hardening rides the fail-closed/fail-open
+    asymmetry plus code-shape consistency, NOT demonstrated causality.
+
+    Injection mechanism (probe D + probe E, OS-temp a13-probe-d/e-*): on
+    py3.14 ``Path.is_dir()`` routes through ``os.path.isdir`` but the stat
+    underneath is a C builtin invisible to ``os.stat`` patches (probe D), so
+    a single-level injection cannot reach the pre-fix read point. The
+    transient is therefore injected at BOTH read points: ``Path.is_dir`` →
+    False for the target (simulates the C-builtin swallow = the pre-fix
+    fail-open shape) and ``os.stat`` → raise for the target (drives the
+    post-fix explicit-stat read point). ``Path.resolve()`` survives
+    os.stat injection (probe E (d)), so root-targeted injection is faithful
+    too. Scope: no other lock-core changes this wave (condition (d)).
+    """
+
+    def _make_root(self, tmp: str, initialized: bool = True) -> Path:
+        root = Path(tmp) / "ws"
+        if initialized:
+            (root / ".attic").mkdir(parents=True)
+        else:
+            root.mkdir()
+        return root
+
+    @contextlib.contextmanager
+    def _transient_stat_failure(self, root: Path, exc: OSError, on: str = "attic"):
+        """Dual-level transient-stat injection (see class docstring).
+
+        ``on="attic"`` targets ``<resolved-root>/.attic``; ``on="root"``
+        targets the resolved root itself. Both read points see the same
+        target: is_dir → False (pre-fix swallow simulation), os.stat → raise
+        (post-fix fail-closed driver).
+        """
+        resolved = Path(root).resolve()
+        target = str(resolved if on == "root" else resolved / ".attic").lower()
+
+        def fake_isdir(self):
+            if str(self).lower() == target:
+                return False
+            return _PATH_IS_DIR(self)
+
+        def fake_stat(path, *args, **kwargs):
+            if str(path).lower() == target:
+                raise exc
+            return _OS_STAT(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "is_dir", fake_isdir), \
+                mock.patch("os.stat", side_effect=fake_stat):
+            yield
+
+    def test_w7_transient_attic_stat_failure_fails_closed(self):
+        """Transient OSError on the ``.attic`` engagement stat → fail-closed
+        raise; ``fn`` must NOT execute unlocked (RED pre-fix: the swallow
+        downgrades to passthrough and fn runs)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_root(tmp)
+            ran = []
+
+            @workspace_lock
+            def mutate(r):
+                ran.append(r)
+                return "done"
+
+            with self._transient_stat_failure(root, PermissionError(13, "transient sharing violation")):
+                with self.assertRaises(OSError):
+                    mutate(root)
+            self.assertEqual(ran, [], "unlocked execution proceeded under a transient stat failure")
+
+    def test_w7_transient_root_stat_failure_fails_closed(self):
+        """Same fail-closed contract when the transient hits the ROOT stat."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_root(tmp)
+            ran = []
+
+            @workspace_lock
+            def mutate(r):
+                ran.append(r)
+                return "done"
+
+            with self._transient_stat_failure(root, PermissionError(13, "transient sharing violation"), on="root"):
+                with self.assertRaises(OSError):
+                    mutate(root)
+            self.assertEqual(ran, [], "unlocked execution proceeded under a transient root stat failure")
+
+    def test_w7_file_not_found_keeps_unlocked_passthrough(self):
+        """Condition (a): confirmed absence → the DESIGNED unlocked passthrough
+        (no raise, fn runs) — uninitialized-root validation stays the fn's job."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_root(tmp)
+            calls = []
+
+            @workspace_lock
+            def mutate(r):
+                calls.append(r)
+                return "done"
+
+            with self._transient_stat_failure(root, FileNotFoundError(2, "confirmed absence")):
+                self.assertEqual(mutate(root), "done")
+            self.assertEqual(len(calls), 1, "passthrough contract broken on FileNotFoundError")
+
+    def test_w7_not_a_directory_keeps_unlocked_passthrough(self):
+        """Condition (a): NotADirectoryError on the engagement stat → same
+        designed passthrough class as FileNotFoundError."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_root(tmp)
+            calls = []
+
+            @workspace_lock
+            def mutate(r):
+                calls.append(r)
+                return "done"
+
+            with self._transient_stat_failure(root, NotADirectoryError(20, "not a directory")):
+                self.assertEqual(mutate(root), "done")
+            self.assertEqual(len(calls), 1, "passthrough contract broken on NotADirectoryError")
+
+    def test_w7_initialized_root_still_locks_without_injection(self):
+        """Control (no injection): engagement preserved — fn observes the
+        lockfile inside the critical section; the hardening must not
+        over-block the normal locked path."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_root(tmp)
+            observed = []
+
+            @workspace_lock
+            def mutate(r):
+                observed.append(_lock_path(r).is_file())
+                return "done"
+
+            self.assertEqual(mutate(root), "done")
+            self.assertEqual(observed, [True], "engagement check broke the locked branch")
+            self.assertFalse(_lock_path(root).exists(), "lock leaked after the call")
+
+    def test_w7_bare_root_passes_through_without_injection(self):
+        """Control (no injection): bare root → passthrough, nothing
+        scaffolded, no lock state created."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_root(tmp, initialized=False)
+            calls = []
+
+            @workspace_lock
+            def mutate(r):
+                calls.append(r)
+                return "done"
+
+            self.assertEqual(mutate(root), "done")
+            self.assertEqual(len(calls), 1)
+            self.assertFalse((root / ".attic").exists(), "passthrough scaffolded .attic")
 
 
 if __name__ == "__main__":

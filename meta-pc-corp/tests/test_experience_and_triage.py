@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -838,17 +839,72 @@ class TestStableIdsAndMigration(unittest.TestCase):
         self.assertIn("| 2026-12-18 | [new] | t2 | s2 | o2 |\n", text)
         self.assertNotIn("SOL-0002", text)
 
+    def _collision_forensics(self, ids: list, diag: list) -> str:
+        """Read-only failure diagnostics for the distinctness/range asserts
+        (v1.4 A13 diagnostics, adjudication h-893018268979 — sanctioned).
+
+        Book census + spawn/completion timeline + the W7-vs-rc2 discriminator:
+        11 data rows with one duplicate id and one absent id = lost-update
+        overwrite (two concurrent critical sections both read the same max
+        serial; the full-file atomic_write_text clobbered the loser's row —
+        the W7/W11 transient class shape from the 3rd-occurrence triage,
+        verdicts h-602e9dd28ead); an rc=2 worker carrying a JSON error
+        payload on stdout is the DIFFERENT stat/lock transient class.
+        Computed eagerly as assertion-message context; read-only, never
+        mutates the fixture (zero semantics change)."""
+        lines = ["--- collision forensics (A13 diagnostics) ---"]
+        lines.append(f"payload ids ({len(ids)}): {ids}")
+        distinct = set(ids)
+        dups = sorted({i for i in distinct if ids.count(i) > 1})
+        expected = [f"SOL-{n:04d}" for n in range(1, 13)]
+        missing = [s for s in expected if s not in distinct]
+        if dups:
+            lines.append(f"duplicate ids: {dups}")
+        if missing:
+            lines.append(f"absent ids: {missing}")
+        bad_rc = [(d[0], d[3]) for d in diag if d[3] not in (0, None)]
+        lines.append(f"non-zero-rc workers: {bad_rc or 'none (all payloads OK)'}")
+        lines.append("timeline (worker, spawn_s, done_s, rc):")
+        for d in diag:
+            lines.append(f"  w{d[0]}: spawn={d[1]}s done={d[2]}s rc={d[3]}")
+        try:
+            book = (self.root / "experience" / "solutions.md").read_text(encoding="utf-8")
+            rows = [ln for ln in book.splitlines() if ln.startswith("| 20")]
+            book_ids = re.findall(r"SOL-\d{4}", book)
+            lines.append(
+                f"book census: {len(rows)} data row(s); ids on book: "
+                f"{sorted(set(book_ids))} ({len(book_ids)} occurrence(s))"
+            )
+            if len(rows) == 11 and dups and missing:
+                lines.append(
+                    "SIGNATURE: 11 rows + one duplicate + one absent id = lost-update "
+                    "overwrite (W7/W11 transient class); an rc=2 worker with a JSON "
+                    "error payload would instead be the stat/lock transient class."
+                )
+        except OSError as exc:
+            lines.append(f"book census unreadable: {exc!r}")
+        return "\n".join(lines)
+
     def test_parallel_writer_processes_get_distinct_serials(self) -> None:
         """Adjudicated acceptance: N parallel recorders -> N distinct serials.
         Subprocess-based on purpose: the attic lock is per-process reentrant
         (threads would barge through each other), so real OS processes are
-        required — the same pattern as the test_attic_lock.py stress test."""
+        required — the same pattern as the test_attic_lock.py stress test.
+
+        v1.4 A13 (diagnostics sanctioned, adjudication h-893018268979): the
+        assertion sequence and pass boundary are UNCHANGED (zero semantics);
+        failure diagnostics carry the transient-class forensics — per-worker
+        rc + stdout/stderr tails, spawn/completion timeline, book row census
+        and the 11-row lost-update signature (see _collision_forensics)."""
         script = REPO_ROOT / "scripts" / "record_exp.py"
         workers, per_worker = 4, 3
         procs = []
+        diag = []  # per spawn: [worker, spawn_off, done_off, rc, out_tail, err_tail]
+        t0 = time.monotonic()
         try:
             for w in range(workers):
                 for _j in range(per_worker):
+                    spawn_off = round(time.monotonic() - t0, 3)
                     procs.append(
                         subprocess.Popen(
                             [
@@ -868,16 +924,32 @@ class TestStableIdsAndMigration(unittest.TestCase):
                             errors="replace",
                         )
                     )
+                    diag.append([w, spawn_off, None, None, "", ""])
             ids = []
+            idx = 0
             for proc in procs:
                 out, err = proc.communicate(timeout=120)
-                self.assertEqual(proc.returncode, 0, f"worker failed: {err}")
+                done_off = round(time.monotonic() - t0, 3)
+                diag[idx][2] = done_off
+                diag[idx][3] = proc.returncode
+                diag[idx][4] = out[-600:]
+                diag[idx][5] = err[-400:]
+                idx += 1
+                ctx = (
+                    f"rc={proc.returncode} done@{done_off}s "
+                    f"stdout_tail={out[-600:]!r} stderr_tail={err[-400:]!r}"
+                )
+                self.assertEqual(proc.returncode, 0, f"worker failed: {ctx}")
                 payload = json.loads(out)
-                self.assertEqual(payload["status"], "OK")
+                self.assertEqual(payload["status"], "OK", f"worker status not OK: {ctx}")
                 ids.append(payload.get("id"))
-            self.assertEqual(len(set(ids)), workers * per_worker, f"serial collision: {ids}")
+            forensics = self._collision_forensics(ids, diag)
             self.assertEqual(
-                sorted(ids), [f"SOL-{n:04d}" for n in range(1, workers * per_worker + 1)]
+                len(set(ids)), workers * per_worker, f"serial collision: {ids}\n{forensics}"
+            )
+            self.assertEqual(
+                sorted(ids), [f"SOL-{n:04d}" for n in range(1, workers * per_worker + 1)],
+                f"serial range broken: {ids}\n{forensics}",
             )
         finally:
             for proc in procs:
