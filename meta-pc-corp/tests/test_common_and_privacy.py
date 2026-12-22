@@ -1097,14 +1097,130 @@ class TestHivePushExclusions(unittest.TestCase):
             (root / "waived.md").write_text(
                 f"Contact {phone}  # PRIVACY-WAIVE: PRIVATE_PII\n", encoding="utf-8"
             )
+            # A11 C1 re-adjudication (§1.5 of release h-86ed7b5f3d32): the
+            # corp-attic contrast leg used to pin the C1 DEFECT (marked
+            # PRIVATE_PII waivable inline — rc 0 CLEAN). The operator word
+            # «Верифицировать остаток + фикс C1» makes this an INTENTIONAL
+            # behavior change: the refusal family is never waivable inline, in
+            # ANY internal profile. Semantics preserved-and-strengthened:
+            # markers never apply under hive-push (the leg below, UNCHANGED)
+            # and now never apply to PRIVATE_PII internally either. No
+            # assertion silently deleted — the contrast leg now pins the fix.
             proc_attic = self._run_cli("--profile", "corp-attic", "--path", str(root / "waived.md"), "--json")
-            self.assertEqual(proc_attic.returncode, 0, "corp-attic honors the waiver (INFO)")
-            self.assertEqual(json.loads(proc_attic.stdout)["status"], "CLEAN")
+            self.assertEqual(proc_attic.returncode, 1, "corp-attic never waives PRIVATE_PII (REFUSE_CATEGORIES)")
+            payload_attic = json.loads(proc_attic.stdout)
+            self.assertEqual(payload_attic["status"], "BLOCK")
+            self.assertTrue(any(f["category"] == "PRIVATE_PII" for f in payload_attic["findings"]))
             proc_push = self._run_cli("--profile", "hive-push", "--path", str(root / "waived.md"), "--json")
             self.assertEqual(proc_push.returncode, 1, "hive-push auto-ignores waivers")
             payload = json.loads(proc_push.stdout)
             self.assertEqual(payload["status"], "BLOCK")
             self.assertTrue(any(f["category"] == "PRIVATE_PII" for f in payload["findings"]))
+
+    # -- v1.4 A11 C1 family: the inline PRIVACY-WAIVE marker must NOT demote
+    # REFUSE_CATEGORIES (operator word «Верифицировать остаток + фикс C1»,
+    # release packet h-86ed7b5f3d32 §1; audit finding C1). RED-first: the
+    # carrier FAILS pre-fix (marked PRIVATE_PII demotes to INFO WAIVED-INLINE
+    # under the SECRET_CATEGORIES-only guard); the two guard tests pass
+    # pre-fix BY DESIGN — they pin the semantics that must SURVIVE the fix
+    # (no over-fixing). Fixtures: the v1.2 split-concatenated family helpers.
+
+    def test_c1_marked_private_pii_stays_blocked_in_internal_profiles(self):
+        """RED carrier (A11 C1): PRIVATE_PII ∈ REFUSE_CATEGORIES — a marked
+        PRIVATE_PII line must REMAIN BLOCK / REFUSE-WRITE in BOTH internal
+        profiles (corp-attic + portable-export). Pre-fix the guard exempted
+        only SECRET_CATEGORIES, so PRIVATE_PII demoted to INFO WAIVED-INLINE.
+        Fixture shape = the dispatcher's probe (address-form, v1.2 family)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            address = TestPrivatePIITwoTier.addr_street_form()
+            marked = root / "marked_pii.md"
+            marked.write_text(
+                f"Контакт: {address}  # PRIVACY-WAIVE: PRIVATE_PII\n", encoding="utf-8"
+            )
+            for profile in ("corp-attic", "portable-export"):
+                with self.subTest(profile=profile):
+                    proc = self._run_cli(
+                        "--profile", profile, "--path", str(marked), "--json"
+                    )
+                    self.assertEqual(
+                        proc.returncode, 1,
+                        "marked PRIVATE_PII must stay BLOCK — REFUSE_CATEGORIES "
+                        "are never waivable inline",
+                    )
+                    payload = json.loads(proc.stdout)
+                    self.assertEqual(payload["status"], "BLOCK")
+                    pii = [f for f in payload["findings"]
+                           if f["category"] == "PRIVATE_PII"]
+                    self.assertTrue(pii, payload["findings"])
+                    for f in pii:
+                        self.assertEqual(f["severity"], "BLOCK")
+                        self.assertNotIn("waived", f)
+
+    def test_c1_overfix_guards_export_gate_and_secrets_unchanged(self):
+        """Over-fix guards (a)+(b) — pass PRE-fix and must stay green:
+        (a) marked secrets were already non-waivable (the SECRET_CATEGORIES
+        leg of the old guard); (b) the external postures (--export-
+        verification / hive-push) already auto-ignored markers. The fix must
+        neither weaken nor alter either."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            secret = "ghp_" + "1234567890abcdef1234567890abcdef1234"
+            phone = TestPrivatePIITwoTier.phone_prefixed()
+            (root / "marked_secret.md").write_text(
+                f"{'api'}_token = '{secret}'  # PRIVACY-WAIVE: CREDENTIAL\n",
+                encoding="utf-8",
+            )
+            (root / "marked_pii.md").write_text(
+                f"Contact {phone}  # PRIVACY-WAIVE: PRIVATE_PII\n", encoding="utf-8"
+            )
+            # (a) the marked secret stays BLOCK in the internal profile
+            proc_sec = self._run_cli(
+                "--profile", "corp-attic",
+                "--path", str(root / "marked_secret.md"), "--json",
+            )
+            self.assertEqual(proc_sec.returncode, 1)
+            self.assertEqual(json.loads(proc_sec.stdout)["status"], "BLOCK")
+            self.assertNotIn(secret, proc_sec.stdout + proc_sec.stderr)
+            # (b) the final export gate ignores markers (external posture)
+            proc_ev = self._run_cli(
+                "--profile", "portable-export", "--export-verification",
+                "--path", str(root / "marked_pii.md"), "--json",
+            )
+            self.assertEqual(proc_ev.returncode, 1)
+            payload_ev = json.loads(proc_ev.stdout)
+            self.assertEqual(payload_ev["status"], "BLOCK")
+            for f in payload_ev["findings"]:
+                self.assertNotIn("waived", f)
+
+    def test_c1_review_tier_stays_waivable_in_internal_profiles(self):
+        """Over-fix guard (c) — passes PRE-fix and MUST stay green post-fix:
+        REVIEW-tier categories (DOMAIN_ACCOUNT) remain waivable in the
+        internal profiles. Pins the live tracked-sweep baseline mechanic —
+        the repo's own sole standing finding is a waived INFO DOMAIN_ACCOUNT
+        (digest af19fb81, observations.md); the C1 fix must not break it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dom_user = "CORP" + "\\" + "audituser"
+            marked = root / "marked_review.md"
+            marked.write_text(
+                f"Owner {dom_user}  # PRIVACY-WAIVE: DOMAIN_ACCOUNT\n", encoding="utf-8"
+            )
+            for profile in ("corp-attic", "portable-export"):
+                with self.subTest(profile=profile):
+                    proc = self._run_cli(
+                        "--profile", profile, "--path", str(marked), "--json"
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    payload = json.loads(proc.stdout)
+                    self.assertEqual(payload["status"], "CLEAN")
+                    dom = [f for f in payload["findings"]
+                           if f["category"] == "DOMAIN_ACCOUNT"]
+                    self.assertTrue(dom, payload["findings"])
+                    for f in dom:
+                        self.assertEqual(f["severity"], "INFO")
+                        self.assertEqual(f["action"], "WAIVED-INLINE")
+                        self.assertTrue(f.get("waived"))
 
     def test_export_verification_combination_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
