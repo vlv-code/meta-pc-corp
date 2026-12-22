@@ -262,7 +262,12 @@ class TestIntegrity(unittest.TestCase):
             self.assertEqual(applied["status"], "APPLIED")
             self.assertIn("<!-- e2e-tuned -->", (ws / "AGENTS.md").read_text(encoding="utf-8"))
 
-            restored = restore_tune_plan(ws, plan_path)
+            # Sanctioned pin edit #3 (A15 JC-5, h-6f76a537dbc9 §1): the
+            # restore directive gate is now enforced INSIDE the library —
+            # the e2e authorizes its restore mutation via the env override
+            # (promote_draft precedent shape; zero assertion changes).
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+                restored = restore_tune_plan(ws, plan_path)
             self.assertEqual(restored["status"], "RESTORED")
             self.assertEqual((ws / "AGENTS.md").read_text(encoding="utf-8"), orig_agents)
 

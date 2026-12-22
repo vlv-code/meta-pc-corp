@@ -625,7 +625,7 @@ def apply_tune_plan(
 
 
 @workspace_lock
-def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
+def restore_tune_plan(root: Path, plan_path: Path, *, confirm: bool = False) -> dict[str, object]:
     """Restore workspace files to their pre-apply snapshot for a tune plan or manifest.
 
     v1.4 A14 Phase-2 (C4-full, audit L38 «проверено»): the restore bypasses
@@ -638,17 +638,30 @@ def restore_tune_plan(root: Path, plan_path: Path) -> dict[str, object]:
     the pre-fix raw-bytes fallback carried unverifiable content straight
     into the Red Zone).
 
-    Gate placement (v1.4 realignment — battery evidence): the deployed-
-    workspace Write-Policy directive gate lives at the CLI boundary
-    (``restore --confirm-write``), mirroring the adjudicated s2 split for
-    ``apply_tune_plan`` (policy gate CLI-side; library binding =
-    provenance/validation). The bare library call is pinned by the
-    Red-Zone e2e (``test_end_to_end_init_curate_tune_export_lifecycle``)
-    and stays functional for legitimate workspace-local restores; the
-    containment + validation layers cover the audit's forged/external-
-    snapshot probe shape at every caller.
+    Gate placement (v1.4 A15 JC-5 FINAL — the operator-menu decision on
+    the A14 judgment call 5): the deployed-workspace Write-Policy
+    directive gate is enforced IN THE LIBRARY (s4 in-library enforcement,
+    mirrors ``migrate_ids``: ``authorize_write(confirm, scope="general")``
+    — flag or env; a bare call under deny is REFUSED before any plan read
+    or mutation) AND the CLI gate is KEPT — the two-layer end-state is the
+    migrate_ids shape (CLI authorize_write -> confirm passthrough ->
+    library authorize_write). History: the A14 interim shape kept the
+    directive gate CLI-only because the Red-Zone e2e pinned the bare
+    library call; JC-5 moved the gate library-side with the SANCTIONED
+    single e2e pin edit (env-authorization wrapper, promote_draft
+    precedent). The containment + validation layers are UNCHANGED — they
+    cover the audit's forged/external-snapshot probe shape at every
+    caller (locality: apply/promote/migrate semantics untouched).
     """
     root_res = Path(root).resolve()
+    # JC-5 (A15): library-side Write-Policy directive gate — scope=general
+    # (flag or env); the refusal names BOTH authorization paths and
+    # precedes any mutation (the s4 enforcement pattern, mirrors
+    # migrate_ids — two-layer with the CLI gate, kept as
+    # defense-in-depth).
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
     data, load_err = _load_json_dict(Path(plan_path))
     if load_err or data is None:
         return {"status": "ERROR", "reason": load_err or "invalid JSON"}
@@ -884,17 +897,16 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result.update(write_log)
         else:
-            # v1.4 A14 Phase-2 (C4-full, realigned to the adjudicated s2
-            # split above): the Write-Policy gate stays CLI-side for the
-            # restore surface too; the LIBRARY binding is snapshot
-            # containment + validate-all-then-write (the bare library call
-            # is pinned by the Red-Zone e2e — see restore_tune_plan).
+            # v1.4 A15 JC-5: TWO-LAYER enforcement (the migrate_ids shape) —
+            # the CLI gate stays (defense-in-depth) and the confirm flag is
+            # passed through to the library directive gate
+            # (restore_tune_plan — bare call under deny is REFUSED there).
             auth = authorize_write(root, confirm=bool(args.confirm_write))
             if not auth["allowed"]:
                 result = dict(auth["refusal"])
             else:
                 write_log = write_log_fragment(auth)
-                result = restore_tune_plan(root, Path(args.plan))
+                result = restore_tune_plan(root, Path(args.plan), confirm=bool(args.confirm_write))
                 result.update(write_log)
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)

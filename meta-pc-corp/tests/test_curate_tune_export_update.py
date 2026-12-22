@@ -531,17 +531,20 @@ class TestTuneAttic(unittest.TestCase):
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), before)
 
     def test_c4_restore_under_deny_refused_write_policy(self) -> None:
-        """C4-full (v1.4 realignment): restore is a MUTATOR — the audit probe
-        ran it under ``Write Policy: deny``. Gate placement follows the
-        ADJUDICATED s2 split (policy gate CLI-side; library binding =
-        provenance/validation — see the apply-branch comment in main()):
-        the CLI restore surface refuses under deny without ``--confirm-
-        write`` (zero mutations) and honors the flag with it; the LIBRARY
-        bare call stays functional (containment + validation still guard
-        it) — that bare-call contract is pinned by the Red-Zone e2e
-        (``test_end_to_end_init_curate_tune_export_lifecycle``).
-        RED pre-realignment: the library-side gate refused the bare call
-        the e2e pins (battery first run 10/12)."""
+        """C4-full (JC-5 FINAL contract, v1.4 A15): restore is a MUTATOR —
+        the audit probe ran it under ``Write Policy: deny``. TWO-LAYER
+        enforcement (the migrate_ids precedent shape): the CLI surface
+        refuses under deny without ``--confirm-write`` (zero mutations) and
+        honors the flag; the LIBRARY side carries the directive gate TOO —
+        a bare library call under deny is REFUSED_WRITE_POLICY (s4
+        in-library enforcement, mirrors migrate_ids), and ``confirm=True``
+        authorizes it. BEFORE/AFTER (disclosed per the kickoff §1): the A14
+        interim contract had the library bare call stay functional (CLI-only
+        gate) because the Red-Zone e2e pinned it; JC-5 moves the directive
+        gate to the library with the SANCTIONED single e2e pin edit (the
+        promote_draft-precedent env wrapper) — the e2e authorizes its
+        restore mutation, zero assertion changes.
+        RED pre-JC-5: the library bare call returned RESTORED under deny."""
         import scripts.tune_attic as tune_mod
         from scripts.tune_attic import restore_tune_plan
 
@@ -560,11 +563,15 @@ class TestTuneAttic(unittest.TestCase):
             self.assertEqual(payload.get("status"), "REFUSED_WRITE_POLICY", payload)
             self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), marked)
 
-            # Library surface: the bare call stays functional (e2e-pinned) —
-            # legitimate snapshot content passes containment + validation
-            # and RESTORES even under deny.
+            # Library surface (JC-5): the bare call under deny is REFUSED —
+            # zero mutations (the s4 in-library gate, migrate_ids shape).
             res = restore_tune_plan(self.root, plan_file)
-            self.assertEqual(res["status"], "RESTORED", res)
+            self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+            self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), marked)
+
+            # Library surface with confirm=True: authorized restore under deny.
+            res2 = restore_tune_plan(self.root, plan_file, confirm=True)
+            self.assertEqual(res2["status"], "RESTORED", res2)
         self.assertEqual((self.root / "AGENTS.md").read_text(encoding="utf-8"), _orig)
 
         # CLI surface with the operator flag: authorized restore under deny.
