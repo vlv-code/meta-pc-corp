@@ -4,7 +4,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 
 > Note: This file governs development of the `meta-pc-corp` framework repository itself. Deployed attic workspaces receive their own book manual from `templates/AGENTS.md`.
 
-> **Repository position (restructure 2026-12-17):** This product tree is a self-contained subproject nested inside the meta-project wrapper repository. The repository root hosts the meta-project runtime (`scripts/`, `hooks/`, `skills/`, `templates/`) and the single `.agents/` workspace governing the whole tree (workspace passport: root `AGENTS.md`; knowledge slices: root `.agents/project_knowledge/`). This file remains the product manual. Product commands (test battery, privacy audit, attic CLI) run from **this directory** (`meta-pc-corp/`); wrapper tooling runs from the **repository root** (`python scripts/inspect_meta_project.py` and friends). The distribution manifests (`plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/`) live here — harness installs target this subdirectory; the root marketplace manifests forward to `./meta-pc-corp`.
+> **Repository position:** The published package is FLAT at the repository root — this manual, the distribution manifests (`plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/`), and the runtime trees (`scripts/`, `hooks/`, `skills/`, `templates/`) all live here. All product commands (attic CLI, privacy audit, hook verification) run from **this directory** — the directory containing this manual.
 
 ## North Stars
 
@@ -24,11 +24,11 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 | `scripts/` | Python 3.10+ stdlib CLI suite (`_common.py` — incl. cross-process `attic_lock()` / `@workspace_lock`, `_privacy.py`, `_toolcards.py`, `_workpolicy.py`, `init_attic.py`, `inspect_attic.py`, `build_index.py`, `check_boundaries.py`, `check_access.py`, `check_privacy.py`, `record_exp.py`, `curate_inbox.py`, `compact_memory.py`, `triage_incident.py`, `tune_attic.py`, `export_sanitized.py`, `update_attic.py`, `task_ledger.py`, `pref_ledger.py`, `recall.py` — deterministic prior-art recall) |
 | `templates/` | Canonical workspace templates (`AGENTS.md`, `policies/`, `knowledge/`, `experience/`, `tools/`, `workflows/`, `inbox/`, `reports/*.json`, `gitignore.tmpl`) |
 | `hooks/` | Thin cross-harness hook adapter (`dispatch.py`, `install.py`, `hooks.json`, `README.md`) |
-| `tests/` | Stdlib `unittest` suite (`test_*.py`) and parallel runner (`tests/run_parallel.py`) |
+| `tests/` | Stdlib `unittest` suite (`test_*.py`) and parallel runner — development repository only; the published package excludes `tests/` |
 | `plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/` | Multi-harness plugin and marketplace manifests (`name: "meta-pc-corp"`) |
-| `docs/superpowers/specs/` | Design specification (`2026-12-17-meta-pc-corp-design.md`) |
-| `docs/superpowers/plans/` | Implementation plan (`2026-12-17-meta-pc-corp-v1.md`) |
-| `docs/review-backlog.md` | Post-v1 hardening wave backlog (`v1.1` roadmap) |
+| `docs/superpowers/specs/` | Design specification — development repository only (`docs/` is excluded from the published package) |
+| `docs/superpowers/plans/` | Implementation plan — development repository only |
+| `docs/review-backlog.md` | Post-v1 hardening wave backlog (`v1.1` roadmap) — development repository only |
 
 ## Canonical Skills (11)
 
@@ -48,24 +48,17 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 
 ## Local Verification Commands
 
-Run from this directory (`meta-pc-corp/`):
+Run from this directory (the directory containing this manual):
 
 ```bash
-# Run all 12 unittest modules in parallel
-python tests/run_parallel.py
-
-# Run integrity & packaging contract tests
-python -m unittest tests/test_integrity.py -v
-
 # Audit entire repository under strict portable-export privacy profile
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
-
-# Run multi-harness hook dispatcher & installer verification tests
-python -m unittest tests/test_hooks.py -v
 ```
+
+> The unittest suite (12 modules — parallel runner `tests/run_parallel.py`, integrity and hooks modules) ships in the development repository and is intentionally excluded from the published package.
 
 > For a deployed attic workspace (after running `hooks/install.py install --harness all --target <attic-dir>`), verify installed hook configs via `python hooks/install.py verify --harness all --target <attic-dir> --json`.
 
-## Roadmap & Review Backlog
+## Hardening Status
 
-Post-v1 hardening status (2026-12-20): `recall.py` (deterministic recall) and cross-process `attic_lock()` shipped (v1.1 P0 wave); fail-closed `corp-strict`/`corp-managed` access profiles, SHA-256 tool cards, `--confirm-sha256` on `tune_attic.py apply`, and cross-agent E2E acceptance (`tests/test_acceptance_e2e.py`) have since shipped. Current planning: [docs/review-backlog-v1.3.md](docs/review-backlog-v1.3.md); [docs/review-backlog.md](docs/review-backlog.md) (v1.1) is a historical record.
+Post-v1 hardening status (2026-12-20): `recall.py` (deterministic recall) and cross-process `attic_lock()` shipped (v1.1 P0 wave); fail-closed `corp-strict`/`corp-managed` access profiles, SHA-256 tool cards, `--confirm-sha256` on `tune_attic.py apply`, and cross-agent E2E acceptance have since shipped. Planning backlogs live in the development repository's `docs/` tree (excluded from the published package).

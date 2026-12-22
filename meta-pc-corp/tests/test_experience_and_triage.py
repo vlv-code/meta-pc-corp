@@ -1141,6 +1141,103 @@ class TestStableIdsAndMigration(unittest.TestCase):
         self.assertEqual(res2["books"]["experience/solutions.md"]["status"], "UP_TO_DATE")
         self.assertIn("FAIL-0001", fail_path.read_text(encoding="utf-8"))
 
+    # ---- v1.4 Bug 6: CLI rc must reflect the library status (no rc-0 masking) ----
+
+    def test_bug6_migrate_cli_refused_validation_exits_1(self) -> None:
+        """RED for A9 item 6: the migrate-ids CLI masked library-level refusals
+        — a hard-coded ``"rc": 0`` over the emitted status. REFUSED_VALIDATION
+        (privacy) must exit 1 (refusal family), in JSON AND text mode, with the
+        JSON rc field equal to the process rc."""
+        from scripts.record_exp import main as record_main
+
+        # Privacy refusal: a legacy book with an embedded fake secret trips the
+        # migration re-sanitizer (same fixture family as the library-level
+        # refusal test above).
+        _write_text(
+            self.root / "experience" / "failures.md",
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | token=abc" + _fake_bearer_tail() + " |\n",
+        )
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc_json = record_main(["migrate-ids", "--root", str(self.root), "--json"])
+        parsed = json.loads(out.getvalue())
+        self.assertEqual(parsed["status"], "REFUSED_VALIDATION")
+        self.assertEqual(rc_json, 1, "REFUSED_VALIDATION must exit 1, not be masked to 0")
+        self.assertEqual(parsed["rc"], rc_json, "JSON rc field must equal the process rc")
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc_text = record_main(["migrate-ids", "--root", str(self.root)])
+        self.assertEqual(rc_text, 1, "text mode must exit 1 on the same refusal")
+
+    def test_bug6_migrate_cli_refused_read_exits_1(self) -> None:
+        """Companion refusal family: an undecodable book yields REFUSED_READ —
+        also must exit 1 (fail-closed), never 0."""
+        from scripts.record_exp import main as record_main
+
+        (self.root / "experience" / "solutions.md").write_bytes(
+            b"| Date | Category | Target | Problem | Verified Solution |\n"
+            b"| --- | --- | --- | --- | --- |\n"
+            b"| 2026-12-05 | [c1] | t1 | \xff\xfe | s1 |\n"
+        )
+        with redirect_stdout(io.StringIO()):
+            rc = record_main(["migrate-ids", "--root", str(self.root), "--json"])
+        self.assertEqual(rc, 1, "REFUSED_READ must exit 1, not be masked to 0")
+
+    def test_bug6_migrate_cli_success_paths_exit_0(self) -> None:
+        """Adversarial complement: the fix must not flip success/no-op statuses
+        — DRY_RUN (JSON) and MIGRATED (--apply) stay rc 0 with a matching JSON
+        rc field."""
+        from scripts.record_exp import main as record_main
+
+        _write_text(
+            self.root / "experience" / "solutions.md",
+            "| Date | Category | Target | Problem | Verified Solution |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| 2026-12-05 | [c1] | t1 | s1 | o1 |\n",
+        )
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc_dry = record_main(["migrate-ids", "--root", str(self.root), "--json"])
+        self.assertEqual(rc_dry, 0)
+        self.assertEqual(json.loads(out.getvalue())["status"], "DRY_RUN")
+
+        out2 = io.StringIO()
+        with redirect_stdout(out2):
+            rc_apply = record_main(
+                ["migrate-ids", "--root", str(self.root), "--apply", "--json"]
+            )
+        parsed2 = json.loads(out2.getvalue())
+        self.assertEqual(rc_apply, 0)
+        self.assertEqual(parsed2["status"], "MIGRATED")
+        self.assertEqual(parsed2["rc"], 0)
+
+    def test_bug6_record_cli_ok_path_rc_consistency(self) -> None:
+        """Second masking site (record path JSON emission): the record CLI's
+        only reachable status today is OK — pin rc 0 + JSON/process rc equality
+        so the shared status→rc table cannot drift the success path."""
+        from scripts.record_exp import main as record_main
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = record_main(
+                [
+                    "--root", str(self.root),
+                    "--kind", "observation",
+                    "--category", "rc",
+                    "--target", "t",
+                    "--summary", "s",
+                    "--outcome", "o",
+                    "--no-index", "--json",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        parsed = json.loads(out.getvalue())
+        self.assertEqual(parsed["status"], "OK")
+        self.assertEqual(parsed["rc"], 0)
+
     def test_migrate_ids_detects_duplicate_ids_without_renumbering(self) -> None:
         from scripts.record_exp import migrate_ids
 

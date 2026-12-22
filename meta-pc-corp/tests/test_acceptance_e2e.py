@@ -705,6 +705,20 @@ class TestDistSyncAcceptance(unittest.TestCase):
             self.assertEqual(manifest["plugins"][0]["source"], "./")
         self.assertIn("${CLAUDE_PLUGIN_ROOT}", dist["hooks/hooks.json"].decode("utf-8"))
 
+    def test_b2_maintainer_tooling_excluded_from_dist_set(self) -> None:
+        """v1.4 item 8 (operator adjudication): ``sync_dist_branch.py`` is the
+        DIST-MAP BUILDER — maintainer tooling for the development repo (it
+        needs ``.git`` + wrapper-layer context the user package lacks). It
+        STAYS in the dev tree (full set) but is EXCLUDED from the dist set.
+        Adversarial complement: ``build_index.py`` (imported by the init /
+        repair flows) and ``repair_attic.py`` (adjudicated F2 feature) must
+        STAY in dist — over-exclusion fails this pin."""
+        full, dist = self._build()
+        self.assertIn("scripts/sync_dist_branch.py", full, "dev tree must keep the tool")
+        self.assertNotIn("scripts/sync_dist_branch.py", dist, "maintainer tooling ships in dist")
+        self.assertIn("scripts/build_index.py", dist)
+        self.assertIn("scripts/repair_attic.py", dist)
+
     # -- (c) clean-root legs ----------------------------------------------------
 
     def test_c1_clean_root_chain_on_dist_set(self) -> None:
@@ -881,6 +895,30 @@ class TestDistSyncAcceptance(unittest.TestCase):
         self.assertIn("hooks/install.py", readme)
         self.assertNotIn("META-PROJECT:ENTRY", readme)
         self.assertNotIn("Built with Meta-Project", readme)
+
+    def test_e2_dist_docs_truth_parity(self) -> None:
+        """v1.4 item 11 (operator adjudication): the DIST-shipped docs
+        (README.md / README.ru.md / AGENTS.md — the published package is a
+        FLAT root with tests/ and docs/ EXCLUDED) must not carry dead
+        references to the excluded trees as executable commands or navigable
+        links, wrapper-layer tool commands, the nested-subdirectory framing,
+        or internal adjudication packet hashes. Working-tree read: the next
+        dist build ships the working tree (honest pre-commit)."""
+        for name in ("README.md", "README.ru.md", "AGENTS.md"):
+            text = (REPO_ROOT / name).read_text(encoding="utf-8")
+            with self.subTest(doc=name):
+                self.assertNotIn("python tests/run_parallel.py", text)
+                self.assertNotIn("python -m unittest tests/", text)
+                self.assertNotIn("](docs/", text)
+                self.assertNotIn("inspect_meta_project", text)
+                self.assertNotIn("(`meta-pc-corp/`)", text)
+                self.assertNotRegex(text, re.compile(r"h-[0-9a-f]{12}"))
+        # The adjudicated internal-artifact «host IS ZCode» lives in the
+        # DIST-shipped hooks/README.md tails — harness-neutral wording bound
+        # (the LIVE stamps + SHA in the same file are verified honest/endorsed:
+        # real product-side legs, ledger-evidenced, regex-pinned — untouched).
+        hooks_text = (REPO_ROOT / "hooks" / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("host IS ZCode", hooks_text)
 
     # -- (f) PENDING stub — double surface ---------------------------------------
 
@@ -1240,8 +1278,15 @@ def _a1_flip_push_policy(ws: Path, hive: Path) -> None:
     text = acc.read_text(encoding="utf-8")
     text = text.replace("push_policy: disabled", "push_policy: enabled")
     text = text.replace("git_remote_policy: forbid", "git_remote_policy: allowlist")
+    # v1.4 Bug 2b re-adjudication: the verdict lane now compares the policy
+    # allowlist against `git remote get-url` output — the EXACT form git
+    # stored at `remote add str(hive)`. The posix-slash spelling never
+    # mattered while the lane ignored remote_url (the Bug 2b defect); it now
+    # must round-trip through JSON, so the entry is written in the sanctioned
+    # json.dumps form (same shape as the test_common_and_privacy cascade
+    # fixtures). The fixture's INTENT is unchanged: admit its own hive remote.
     text = text.replace("allowed_git_remotes: []",
-                        f'allowed_git_remotes: ["{hive.as_posix()}"]')
+                        f"allowed_git_remotes: {json.dumps([str(hive)])}")
     acc.write_text(text, encoding="utf-8")
 
 

@@ -878,6 +878,34 @@ class TestAgentBookOpenTasks(unittest.TestCase):
             state = collect_book_state(root)
             self.assertEqual(state["open_tasks"], 1)  # user rows leak nowhere
 
+    def test_rendered_tasks_section_attributes_each_source(self):
+        """v1.4 item 10 (operator adjudication): the rendered "Tasks &
+        Probes" section must attribute EACH metric to its own book — the
+        canonical tasks source is tasks/agent.md (adjudicated F5-A), the
+        probes source is experience/tasks.md. The single ambiguous
+        "- Source: `experience/tasks.md`" line misattributed the tasks
+        count and is retired."""
+        from scripts.build_index import collect_book_state, render_index_markdown
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp)
+            self._write_agent_book(
+                root,
+                "- [ ] [agent @ 2026-12-20 10:00] Open one\n"
+                "- [ ] [agent @ 2026-12-20 10:01] Open two\n"
+                "- [>] [agent @ 2026-12-20 10:02] In-flight one\n",
+            )
+            (root / "experience" / "tasks.md").write_text(
+                "- [ ] [PROBE] Hypothesis one\n", encoding="utf-8"
+            )
+            state = collect_book_state(root)
+            self.assertEqual(state["open_tasks"], 3)
+            self.assertEqual(state["open_probes"], 1)
+            index_md = render_index_markdown(state)
+            self.assertIn("- Open tasks: 3 (`tasks/agent.md`)", index_md)
+            self.assertIn("- Open probes: 1 (`experience/tasks.md`)", index_md)
+            self.assertNotIn("- Source: `experience/tasks.md`", index_md)
+
 
 if __name__ == "__main__":
     unittest.main()

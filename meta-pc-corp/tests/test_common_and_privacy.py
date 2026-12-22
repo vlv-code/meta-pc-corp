@@ -1259,7 +1259,17 @@ class TestPushVerdictLane(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         return proc.stdout
 
-    def _write_access_policy(self, root: Path, *, push_policy: str) -> None:
+    def _write_access_policy(
+        self,
+        root: Path,
+        *,
+        push_policy: str,
+        remotes: list[str] | None = None,
+        grp: str = "allowlist",
+    ) -> None:
+        # v1.4 Bug 2b: the fixture policy can now carry a git-remote posture
+        # (grp + allowed_git_remotes) — the verdict lane consults it. The
+        # defaults preserve the historical shape (allowlist + EMPTY remotes).
         pol = root / "policies"
         pol.mkdir(parents=True, exist_ok=True)
         (pol / "access.md").write_text(
@@ -1268,8 +1278,8 @@ class TestPushVerdictLane(unittest.TestCase):
             'allowed_models: ["local/*"]\n'
             "unknown_model_policy: deny\n"
             'allowed_endpoints: ["http://127.0.0.1:*"]\n'
-            "git_remote_policy: allowlist\n"
-            "allowed_git_remotes: []\n"
+            f"git_remote_policy: {grp}\n"
+            f"allowed_git_remotes: {json.dumps(remotes or [])}\n"
             f"push_policy: {push_policy}\n"
             "---\n"
             "# Fixture access policy (verdict-lane tests only)\n",
@@ -1436,7 +1446,13 @@ class TestPushVerdictLane(unittest.TestCase):
             # verdict lane reads git objects only (an untracked policies/ page
             # is outside every range), while the push-gate reads it from disk —
             # exactly the real-workspace posture
-            self._write_access_policy(root, push_policy="enabled")
+            # v1.4 Bug 2b re-adjudication: the creation lane now consults the
+            # policy — the fixture's own origin remote is admitted explicitly
+            # (the test's INTENT stays the push-gate dimension, not remotes).
+            self._write_access_policy(
+                root, push_policy="enabled",
+                remotes=[str(root.parent / "remote.git")],
+            )
             payload = self._verdict(root, "--remote", "origin", "--first-push")
             self.assertEqual(payload["status"], "ALLOWED")
             vpath, vhash = payload["verdict_path"], payload["verdict_hash"]
@@ -1512,7 +1528,13 @@ class TestPushVerdictLane(unittest.TestCase):
             sha_b = self._commit(root, "commit B: second")
             # policy lands after the commits, UNTRACKED (verdict lane reads git
             # objects only; the push-gate reads the file from disk)
-            self._write_access_policy(root, push_policy="enabled")
+            # v1.4 Bug 2b re-adjudication: the creation lane now consults the
+            # policy — the fixture's own origin remote is admitted explicitly
+            # (the test's INTENT stays the push-gate dimension, not remotes).
+            self._write_access_policy(
+                root, push_policy="enabled",
+                remotes=[str(root.parent / "remote.git")],
+            )
 
             payload = self._verdict(root, "--remote", "origin", "--ref", "main")
             self.assertEqual(payload["status"], "ALLOWED")
@@ -1544,7 +1566,13 @@ class TestPushVerdictLane(unittest.TestCase):
             sha_b = self._commit(root, "commit B: second")
             # policy lands after the commits, UNTRACKED (verdict lane reads git
             # objects only; the push-gate reads the file from disk)
-            self._write_access_policy(root, push_policy="enabled")
+            # v1.4 Bug 2b re-adjudication: the creation lane now consults the
+            # policy — the fixture's own origin remote is admitted explicitly
+            # (the test's INTENT stays the push-gate dimension, not remotes).
+            self._write_access_policy(
+                root, push_policy="enabled",
+                remotes=[str(root.parent / "remote.git")],
+            )
 
             payload = self._verdict(root, "--remote", "origin", "--ref", "main")
             self.assertEqual(payload["status"], "ALLOWED")
@@ -1807,6 +1835,161 @@ class TestPushVerdictLane(unittest.TestCase):
                 # composition; the new path binds the tip blob
                 self.assertIn(cyr2, artifact["composition_map"])
                 self.assertNotIn(cyr, artifact["composition_map"])
+
+    # -- v1.4 Bug 2a (h-453151f67faf): --allow entries are COMPONENT PREFIXES
+
+    def test_bug2a_nested_allow_entries_match_by_prefix(self):
+        # The dead-first-component matcher (`parts[0] in allowed`) made every
+        # nested allow-entry unreachable. Operator adjudication: PREFIX-MATCH
+        # — an entry matches when the path's components START WITH the entry's
+        # components; single-component entries keep covering their subtree
+        # (backward-compatible superset).
+        clean = "# Clean knowledge\n\nNothing sensitive here.\n"
+
+        def one_commit(root: Path, rel: str) -> None:
+            self._clean_workspace(root, rel, clean)
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: " + rel)
+
+        # (a) nested EXACT entry outside the base prefixes: dead today
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            one_commit(root, "reports/weekly.md")
+            payload = self._verdict(root, "--remote", "origin", "--first-push",
+                                    "--allow", "reports/weekly.md")
+            with self.subTest(scenario="nested-exact"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+
+        # (b) nested SUBTREE entry covers everything beneath it
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            one_commit(root, "reports/drafts/x.md")
+            payload = self._verdict(root, "--remote", "origin", "--first-push",
+                                    "--allow", "reports/drafts")
+            with self.subTest(scenario="nested-subtree"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+
+        # (c) backward-compat pin: a single-component entry still covers its
+        #     whole subtree (unchanged behavior before/after the fix)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            one_commit(root, "reports/deep/page.md")
+            payload = self._verdict(root, "--remote", "origin", "--first-push",
+                                    "--allow", "reports")
+            with self.subTest(scenario="single-component"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+
+        # (d) G5 invariant pin: push-excluded prefixes are NEVER admissible
+        #     even when explicitly declared via --allow (unchanged)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            one_commit(root, "tasks/x.md")
+            payload = self._verdict(root, "--remote", "origin", "--first-push",
+                                    "--allow", "tasks")
+            with self.subTest(scenario="g5-override"):
+                self.assertEqual(payload["status"], "REFUSED_UNKNOWN_COMPOSITION", payload)
+                self.assertIn("tasks/x.md", payload["outside_allowlist"])
+
+    # -- v1.4 Bug 2b (h-453151f67faf): the verdict lane consults the policy
+
+    def test_bug2b_verdict_consults_access_policy(self):
+        # The sealed ALLOWED verdict recorded `remote_url` but NOTHING ever
+        # compared it against `allowed_git_remotes`. The lane now consults
+        # <root>/policies/access.md (root = the pushed tree) through the
+        # EXISTING check_access push-segment semantics: absent -> no
+        # constraint + the artifact records the posture; present -> the
+        # policy decides, fail-closed (malformed policy refuses).
+        clean = "# Clean knowledge\n\nNothing sensitive here.\n"
+
+        def committed(root: Path) -> None:
+            self._clean_workspace(root, "experience/clean.md", clean)
+            self._git(root, "add", "-A")
+            self._commit(root, "commit A: clean knowledge")
+
+        # (a) allowlist + EMPTY allowed_git_remotes: the destination is not
+        #     admissible (today: seals ALLOWED — no enforcement at all)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            committed(root)
+            # The DEFAULT helper shape: allowlist + EMPTY allowed_git_remotes
+            # — the destination is not admissible under the consulted policy.
+            self._write_access_policy(root, push_policy="enabled")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="allowlist-empty"):
+                self.assertEqual(payload["status"], "REFUSED_ACCESS_POLICY", payload)
+                self.assertEqual(payload["_rc"], 1)
+
+        # (b) allowlist + the ACTUAL remote URL -> ALLOWED, artifact carries
+        #     the enforced posture (sealed under the verdict_hash)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            committed(root)
+            bare = root.parent / "remote.git"
+            self._write_access_policy(
+                root, push_policy="enabled", remotes=[str(bare)]
+            )
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="allowlist-match"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+                artifact = json.loads(
+                    Path(payload["verdict_path"]).read_text(encoding="utf-8")
+                )
+                self.assertEqual(artifact["access_policy"], "enforced")
+
+        # (b2) adversarial: allowlist + a NON-matching remote -> REFUSED
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            committed(root)
+            self._write_access_policy(
+                root, push_policy="enabled",
+                remotes=["https://example.invalid/other.git"],
+            )
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="allowlist-mismatch"):
+                self.assertEqual(payload["status"], "REFUSED_ACCESS_POLICY", payload)
+                self.assertEqual(payload["_rc"], 1)
+
+        # (c) forbid + ANY remote -> REFUSED (consistent with the shell-guard
+        #     semantics for git push)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            committed(root)
+            self._write_access_policy(root, push_policy="enabled", grp="forbid")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="forbid"):
+                self.assertEqual(payload["status"], "REFUSED_ACCESS_POLICY", payload)
+
+        # (d) malformed policy -> fail-closed REFUSED (check_access doctrine)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            committed(root)
+            self._write_access_policy(root, push_policy="enabled", grp="maybe")
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="malformed"):
+                self.assertEqual(payload["status"], "REFUSED_ACCESS_POLICY", payload)
+
+        # (e) ABSENT policy -> ALLOWED + the artifact records «absent»
+        #     (backward-compatible; the disclosed judgment of the design)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._fixture(root)
+            committed(root)
+            payload = self._verdict(root, "--remote", "origin", "--first-push")
+            with self.subTest(scenario="absent"):
+                self.assertEqual(payload["status"], "ALLOWED", payload)
+                artifact = json.loads(
+                    Path(payload["verdict_path"]).read_text(encoding="utf-8")
+                )
+                self.assertEqual(artifact["access_policy"], "absent")
 
 
 # ---------------------------------------------------------------------------

@@ -104,7 +104,7 @@ class TestIntegrity(unittest.TestCase):
                 self.assertGreater(len(plugins), 0)
                 self.assertEqual(plugins[0].get("name"), "meta-pc-corp")
             else:
-                self.assertEqual(data.get("version"), "1.0.0")
+                self.assertEqual(data.get("version"), "1.3.1")
                 self.assertEqual(data.get("license"), "MIT")
 
         ag_hooks_path = REPO_ROOT / "hooks.json"

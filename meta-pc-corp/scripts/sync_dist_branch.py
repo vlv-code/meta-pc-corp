@@ -61,6 +61,14 @@ PENDING_UNBLOCK_CONDITION = "repository remote appears + operator word (activati
 # product-only by construction — Fact 3, packet h-744628ed8db7).
 DIST_EXCLUDE_TOPLEVEL = ("docs/", "tests/")
 
+# v1.4 item 8 (operator adjudication): curated SCRIPT-level exclusion —
+# sync_dist_branch.py is the DIST-MAP BUILDER itself (maintainer tooling for
+# the development repo: it requires .git + wrapper-layer context the user
+# package deliberately lacks). The script STAYS in the dev tree; only the
+# user package excludes it. build_index.py STAYS (imported by the init /
+# repair flows) and repair_attic.py STAYS (adjudicated F2 feature).
+DIST_EXCLUDE_SCRIPTS = ("scripts/sync_dist_branch.py",)
+
 TARGET_BRANCH_DEFAULT = "dist"
 PRODUCT_SUBTREE = "meta-pc-corp"
 
@@ -153,6 +161,7 @@ def build_archive(
     dist = {
         rel: data for rel, data in full.items()
         if not rel.startswith(DIST_EXCLUDE_TOPLEVEL)
+        and rel not in DIST_EXCLUDE_SCRIPTS
     }
     return full, dist
 

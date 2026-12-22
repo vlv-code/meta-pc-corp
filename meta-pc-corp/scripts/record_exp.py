@@ -1061,6 +1061,36 @@ def migrate_ids(root: Path, *, dry_run: bool = True, confirm: bool = False) -> d
     return report
 
 
+# v1.4 Bug 6 (operator-adjudicated P1): ONE status→rc table is the sole
+# authority for the CLI exit code — the previous emission sites hard-coded
+# rc 0 over whatever status the library produced, masking refusals (audit (a)
+# of packet h-453151f67faf). The table covers every TOP-LEVEL CLI status;
+# per-book statuses (UP_TO_DATE / PLANNED / REFUSED_PRIVACY inside ``books``)
+# are payload data, never exit codes. Refusal family fails closed to 1;
+# success / no-op family exits 0; infrastructure errors exit 2. An UNMAPPED
+# status is treated as refusal-family (1) — never success.
+_STATUS_RC: dict[str, int] = {
+    # success / no-op family
+    "OK": 0,
+    "DRY_RUN": 0,
+    "NO_CHANGES": 0,
+    "MIGRATED": 0,
+    # refusal family (fail-closed)
+    "REFUSED_WRITE_POLICY": 1,
+    "PRIVACY_REFUSAL": 1,
+    "IDENTITY_UNRESOLVED": 1,
+    "REFUSED_VALIDATION": 1,
+    "REFUSED_READ": 1,
+    # infrastructure / usage errors
+    "ERROR": 2,
+}
+
+
+def _rc_for_status(status: str) -> int:
+    """Exit code for one result status; unmapped statuses fail closed to 1."""
+    return _STATUS_RC.get(status, 1)
+
+
 def _migrate_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="record_exp migrate-ids",
@@ -1114,14 +1144,17 @@ def _migrate_main(argv: list[str]) -> int:
 
     result.update(write_log)
 
+    # v1.4 Bug 6: the CLI rc reflects the library status (the previous
+    # hard-coded rc 0 masked REFUSED_VALIDATION / REFUSED_READ as success).
+    rc = _rc_for_status(str(result.get("status", "")))
     if args.json:
-        print(json.dumps({**result, "rc": 0}, indent=2, ensure_ascii=False))
+        print(json.dumps({**result, "rc": rc}, indent=2, ensure_ascii=False))
     else:
         print(
             f"[MIGRATE-IDS] status={result['status']} dry_run={result['dry_run']} "
             f"books={len(result['books'])} references={len(result['cross_references'])}"
         )
-    return 0
+    return rc
 
 
 def _emit_error(status: str, message: str, *, as_json: bool, rc: int) -> int:
@@ -1256,8 +1289,12 @@ def main(argv: list[str] | None = None) -> int:
     # inactive — byte-identical results for policy-free workspaces).
     result.update(write_log)
 
+    # v1.4 Bug 6 (second masking site): the same status→rc table — the record
+    # path's only reachable status today is OK, but the emission can never
+    # mask a future refusal-family status as success.
+    rc = _rc_for_status(str(result.get("status", "")))
     if args.json:
-        print(json.dumps({**result, "rc": 0}, indent=2, ensure_ascii=False))
+        print(json.dumps({**result, "rc": rc}, indent=2, ensure_ascii=False))
     else:
         reviews = len(result.get("review_findings", []))  # type: ignore[arg-type]
         override_note = ""
@@ -1267,7 +1304,7 @@ def main(argv: list[str] | None = None) -> int:
             f"[RECORD] status=OK file={result['file']} "
             f"review_findings={reviews}{override_note}"
         )
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

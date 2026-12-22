@@ -109,7 +109,7 @@ Row notes (method + honesty qualifiers):
 - «регистрация»: `hooks/install.py verify` per harness — the C30 config-shape + identity + liveness verdicts (7/7 ok=True, config=True, identity=True).
 - «фактическая работа хуков»: synthetic verification — `hooks/dispatch.py --harness <X> --event session-start` driven by synthetic stdin payloads (7/7 rc=0, valid JSON verdict). Real-client hook firing requires a harness runtime → row 6 + the `client unverified` stamp qualifier.
 - «запуск навыка»: file-level pins — the canonical skill-section test (frontmatter + When-to-invoke / Execution-steps / Responsibility-Boundaries) passed rc=0; live census 11/11 SKILL.md. In-client invocation → row 6.
-- «полная задача в клиенте»: PENDING for every client — no harness CLI on this host. ZCode: the host IS ZCode, but the live installation's hook configs are never touched for verification and no live attic workspace exists here — unblock = operator-run live session.
+- «полная задача в клиенте»: PENDING for every client — no harness CLI on this host. ZCode: no live verification performed — the live installation's hook configs are never touched for verification and no live attic workspace exists on the development host; unblock = operator-run live session.
 - «локальный режим без плагина»: harness-agnostic by construction — verified once via the clean-root chain below, cited for all clients.
 
 Clean-root chain evidence (R7, 2026-12-21, OS-temp, archive @ 223b520, dist set = 76 files): init → HEALTHY_ACTIVE · inspect → HEALTHY_ACTIVE · privacy walk → CLEAN scanned=76 · hooks install → OK · hooks verify → ok=True config=True identity=True.

@@ -427,6 +427,148 @@ class TestBudget(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 2)
 
 
+class TestAnswerRenderBudget(unittest.TestCase):
+    """v1.4 Bug 3 (h-453151f67faf): the answer-cap budget must measure the
+    render the CLI ACTUALLY EMITS (compact-aware — the compact render ADDS
+    provenance lines and DROPS the status line/(none) padding, so it is NOT
+    uniformly smaller), and a structural floor over budget must surface as an
+    HONEST over-limit flag — never a silent excess. The drop/tie ordering was
+    probed in Phase-Zero and MATCHES the documented contract (score-first;
+    ties drop the last position of the last section) — pinned below as a
+    regression guard (the triage suspicion is REFUTED; no ordering fix).
+    """
+
+    def _bulk_workspace(self, root: Path, pages: int = 6) -> None:
+        for n in range(pages):
+            _write(
+                root / "knowledge" / "notes" / f"page{n:02d}.md",
+                "---\nkind: note\ntitle: Recall probe page {0:02d}\n---\n"
+                "# Page {0:02d}\n\n"
+                "recallterm hit number {0:02d} with filler words to make the snippet long.\n".format(n),
+            )
+
+    def test_compact_inversion_fixture_shape(self):
+        # Fixture precondition (pinned loudly): with provenance lines the
+        # compact render is BIGGER than the default render — the direction
+        # that makes a non-compact-measured budget emit over-limit output.
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._bulk_workspace(root)
+            payload = recall_workspace(root, "recallterm", budget=10**9)
+            nc = render_recall_text(payload)
+            c = render_recall_text(payload, compact=True)
+            self.assertGreater(len(c), len(nc))
+
+    def test_budget_measures_the_emitted_compact_render(self):
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._bulk_workspace(root)
+            full = recall_workspace(root, "recallterm", budget=10**9)
+            budget = len(render_recall_text(full))  # the non-compact length
+            payload = recall_workspace(
+                root, "recallterm", budget=10**9,
+                max_answer_chars=budget, compact=True,
+            )
+            emitted = render_recall_text(payload, compact=True)
+            # The emitted render respects the cap (today: 1201 > 1041 — the
+            # loop trimmed the NON-compact render and emitted over budget).
+            self.assertLessEqual(len(emitted), budget)
+            self.assertFalse(payload["measure"]["over_limit"])
+
+    def test_floor_over_budget_is_flagged_not_silent(self):
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._bulk_workspace(root, pages=3)
+            payload = recall_workspace(
+                root, "recallterm", budget=10**9, max_answer_chars=10
+            )
+            emitted = render_recall_text(payload)
+            self.assertEqual(sum(len(s) for s in payload["sections"].values()), 0)
+            self.assertGreater(len(emitted), 10)  # the floor exceeds the cap
+            self.assertTrue(payload["measure"]["over_limit"])  # RED: KeyError
+            self.assertEqual(payload["measure"]["text_chars"], len(emitted))
+
+    def test_measure_describes_compact_render_when_compact(self):
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._bulk_workspace(root)
+            payload = recall_workspace(root, "recallterm", budget=10**9, compact=True)
+            self.assertEqual(
+                payload["measure"]["text_chars"],
+                len(render_recall_text(payload, compact=True)),
+            )
+
+    def test_zero_budget_compact_floor_and_negative_clamp(self):
+        from scripts.recall import recall_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._bulk_workspace(root, pages=3)
+            zero = recall_workspace(
+                root, "recallterm", budget=10**9, max_answer_chars=0, compact=True
+            )
+            # The compact floor of an empty payload is "" (0 chars) — 0 <= 0
+            # is honest, NOT over-limit (the non-compact floor WOULD be).
+            self.assertEqual(sum(len(s) for s in zero["sections"].values()), 0)
+            self.assertFalse(zero["measure"]["over_limit"])
+            with self.assertRaises(ValueError):
+                recall_workspace(root, "recallterm", budget=10**9, max_answer_chars=-1)
+
+    def test_worst_entry_ordering_matches_documented_contract(self):
+        # Probe-verified (Phase-Zero): score dominates; ties drop the LAST
+        # position of the LAST section. Pinned — no defect, no fix.
+        from scripts.recall import SECTION_KEYS, _worst_entry
+
+        payload = {
+            "sections": {
+                SECTION_KEYS[0]: [{"score": 5}, {"score": 1}],
+                SECTION_KEYS[1]: [{"score": 5}],
+            }
+        }
+        self.assertEqual(_worst_entry(payload), (SECTION_KEYS[0], 1))
+        tie = {"sections": {SECTION_KEYS[0]: [{"score": 5}], SECTION_KEYS[2]: [{"score": 5}]}}
+        self.assertEqual(_worst_entry(tie), (SECTION_KEYS[2], 0))
+
+    def test_cli_threads_compact_into_measure(self):
+        import json as _json
+
+        from scripts.recall import recall_workspace, render_recall_text
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._bulk_workspace(root)
+            full = recall_workspace(root, "recallterm", budget=10**9)
+            budget = len(render_recall_text(full))  # the non-compact length
+            # TEXT mode: stdout IS the emitted compact render — today it
+            # exceeds the budget (the loop measured the wrong render).
+            rc, out, _err = _run_main(
+                ["--query", "recallterm", "--root", str(root), "--compact",
+                 "--max-answer-chars", str(budget)]
+            )
+            self.assertEqual(rc, 0)
+            self.assertLessEqual(len(out), budget)  # RED today: 1201 > 1041
+            # JSON mode: the measure honestly describes the compact render.
+            rc2, out2, _err2 = _run_main(
+                ["--query", "recallterm", "--root", str(root), "--compact",
+                 "--max-answer-chars", str(budget), "--json"]
+            )
+            self.assertEqual(rc2, 0)
+            payload = _json.loads(out2)
+            self.assertEqual(
+                payload["measure"]["text_chars"],
+                len(render_recall_text(payload, compact=True)),
+            )
+            self.assertLessEqual(payload["measure"]["text_chars"], budget)
+
+
 class TestAdversarialInputs(unittest.TestCase):
     def test_missing_query_exits_with_usage_error(self):
         with self.assertRaises(SystemExit) as ctx:

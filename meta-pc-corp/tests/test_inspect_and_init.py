@@ -1615,6 +1615,75 @@ class TestInitPreservationAndConcurrency(unittest.TestCase):
         # the lockfile is released (unlink at depth 0) — no residue
         self.assertFalse((self.target / ".attic" / "runtime" / "attic.lock").exists())
 
+    # -- v1.4 Bug 6b: CLI rc-mapping for the in-lock refusal family ----------
+
+    def test_bug6b_cli_rc_one_for_inlock_refusal_after_precheck_pass(self) -> None:
+        """RED for A9 item 7 (Bug 6b): the JC3 in-lock Write-Policy recheck can
+        deny AFTER the CLI pre-check passed (the gate-TOCTOU window). The CLI
+        rc-map routed REFUSED_WRITE_POLICY to the else-branch (rc=2) AND
+        overwrote the library's authoritative ``"rc": 1`` — the refusal family
+        must exit 1 and the payload rc must stay the library's."""
+        from scripts import init_attic as init_mod
+        from scripts.init_attic import main as init_main
+
+        self._deploy_deny_work_policy()
+        snap_before = self._content_snapshot()
+        real_authorize = init_mod.authorize_write
+        calls = {"n": 0}
+
+        def flip(root, **kwargs):
+            # Call 1 = CLI pre-check: an authorized session passes (env=1).
+            # Call 2 = the in-lock recheck: authorization lost (env="").
+            calls["n"] += 1
+            env_value = "1" if calls["n"] == 1 else ""
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": env_value}):
+                return real_authorize(root, **kwargs)
+
+        with mock.patch.object(init_mod, "authorize_write", side_effect=flip):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = init_main(["--target", str(self.target), "--harness", "codex", "--json"])
+        self.assertEqual(calls["n"], 2, "expected the pre-check + the in-lock recheck")
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "REFUSED_WRITE_POLICY")
+        self.assertEqual(rc, 1, "in-lock Write-Policy refusal must exit 1, not 2")
+        self.assertEqual(
+            payload["rc"], 1, "the library's authoritative rc must not be overwritten"
+        )
+        self.assertEqual(self._content_snapshot(), snap_before)  # zero mutations
+
+    def test_bug6b_cli_precheck_refusal_rc_one_unchanged(self) -> None:
+        """Regression pin: the EARLY pre-check refusal path (CLI-side gate
+        before init_workspace) already exits 1 — the rc-map fix must not
+        change it."""
+        from scripts.init_attic import main as init_main
+
+        self._deploy_deny_work_policy()
+        snap_before = self._content_snapshot()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = init_main(["--target", str(self.target), "--harness", "codex", "--json"])
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "REFUSED_WRITE_POLICY")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self._content_snapshot(), snap_before)
+
+    def test_bug6b_cli_ok_reinit_rc_zero(self) -> None:
+        """Regression pin: the success side of the rc-map — a healthy re-init
+        under an active write gate with per-call authorization stays
+        status OK / rc 0."""
+        from scripts.init_attic import main as init_main
+
+        self._deploy_deny_work_policy()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = init_main(["--target", str(self.target), "--harness", "codex", "--json"])
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "OK")
+        self.assertEqual(rc, 0)
+
     def test_dry_run_stays_open_under_deny_without_confirm(self) -> None:
         from scripts.init_attic import init_workspace
 
@@ -1818,6 +1887,102 @@ class TestWorkabilityDimension(unittest.TestCase):
             self.assertEqual(work["state"], "degraded")
             self.assertIn("inspect_attic.py", work["checks"]["modules"]["missing"])
             self.assertIn("inspect_attic.py", work["missing"])
+
+    # -- v1.4 Bug 5b + Bug 5a (h-453151f67faf) ------------------------------
+    # Bug 5b: the CLI --source-repo flowed to workability but NOT to the
+    # structural drift inventory (code_vs_source never ran from inspect).
+    # Bug 5a: OPERATOR-ADJUDICATED design change («Смена дизайна: state») —
+    # the state verdict now REFLECTS verifiably MISSING deployed modules:
+    # EXISTING vocabulary PARTIAL_CORRUPTED (exit 1); a NEW state value would
+    # be a contract addition (STOP-and-ask per the release). Evidence path
+    # (disclosed): the workability MODULES check — the only surface proving
+    # absence against a provided source tree; honest-unknown never degrades.
+
+    def test_bug5b_drift_inventory_receives_source_repo(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            res = inspect_workspace(root, harness="codex", source_repo=REPO_ROOT)
+            cvs = res["structural_drift"]["code_vs_source"]
+            self.assertTrue(cvs["compared"])  # RED: False today (never threaded)
+            self.assertIn("recall.py", cvs["drifted"])
+
+    def test_bug5a_state_degrades_on_verifiably_missing_modules(self):
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            res = inspect_workspace(root, harness="codex", source_repo=REPO_ROOT)
+            self.assertEqual(res["state"], "PARTIAL_CORRUPTED")  # RED: HEALTHY_ACTIVE
+            self.assertTrue(
+                any("missing deployed module" in i for i in res["issues"]),
+                res["issues"],
+            )
+            # The workability dimension itself stays as-is (orthogonal metric
+            # preserved — only the STATE verdict now reflects the absence).
+            self.assertEqual(res["workability"]["state"], "degraded")
+
+    def test_bug5a_new_harness_degradation_symmetric(self):
+        # Design choice (disclosed): the degradation is SYMMETRIC across both
+        # healthy states (HEALTHY_NEW_HARNESS degrades identically).
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            res = inspect_workspace(root, harness="zcode", source_repo=REPO_ROOT)
+            self.assertEqual(res["state"], "PARTIAL_CORRUPTED")
+
+    def test_bug5a_honest_unknown_and_corrupted_present_unchanged(self):
+        # Adversarial (packet §2 Bug 5a): (1) no --source-repo -> the
+        # comparison does not run -> state UNCHANGED (honest-unknown never
+        # degrades); (2) corrupted-but-PRESENT modules are drift, NOT
+        # absence -> state UNCHANGED (drift stays an issue-lane signal).
+        from scripts.inspect_attic import inspect_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            # (1) honest unknown
+            res = inspect_workspace(root, harness="codex")
+            self.assertEqual(res["state"], "HEALTHY_ACTIVE")
+            self.assertEqual(
+                res["workability"]["checks"]["modules"]["state"], "unknown"
+            )
+            # (2) a stub-only SOURCE tree with DIFFERENT bytes: everything
+            #     required is present (ok), the deployed copy is drifted.
+            tmp_path = Path(tmp)
+            source = tmp_path / "source"
+            (source / "scripts").mkdir(parents=True)
+            (source / "scripts" / "_common.py").write_text(
+                "# different bytes\n", encoding="utf-8"
+            )
+            res2 = inspect_workspace(root, harness="codex", source_repo=source)
+            self.assertEqual(res2["state"], "HEALTHY_ACTIVE")
+            self.assertEqual(res2["workability"]["checks"]["modules"]["state"], "ok")
+            self.assertTrue(res2["structural_drift"]["code_vs_source"]["compared"])
+            self.assertIn(
+                "_common.py", res2["structural_drift"]["code_vs_source"]["drifted"]
+            )
+
+    def test_bug5a_cli_rc_is_1_on_degradation(self):
+        # exit-1 discipline: PARTIAL_CORRUPTED maps to rc 1 (existing map).
+        from scripts.inspect_attic import main as inspect_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_minimal_healthy_attic(root, harnesses=["codex"])
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = inspect_main(
+                    ["--target", str(root), "--source-repo", str(REPO_ROOT), "--json"]
+                )
+            self.assertEqual(rc, 1)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload["state"], "PARTIAL_CORRUPTED")
 
     def test_workable_with_full_module_set(self):
         from scripts.inspect_attic import inspect_workspace

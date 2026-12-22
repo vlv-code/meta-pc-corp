@@ -372,11 +372,21 @@ def _verdict_base(
 
 def _verdict_path_allowed(rel: str, allowed: tuple[str, ...]) -> bool:
     """G5: push-excluded prefixes are NEVER admissible (even when declared via
-    ``--allow``); otherwise the path's first component must be allowlisted."""
+    ``--allow``); otherwise an allow-entry matches when the path's components
+    START WITH the entry's components (v1.4 Bug 2a prefix-match, operator
+    adjudication «Prefix-match» — a single-component entry keeps covering its
+    whole subtree: a backward-compatible superset of the legacy
+    first-component-only matcher, which made nested entries dead)."""
     if _is_push_excluded(rel):
         return False
     parts = rel.replace("\\", "/").split("/")
-    return parts[0] in allowed
+    for entry in allowed:
+        entry_parts = [p for p in entry.replace("\\", "/").split("/") if p]
+        if not entry_parts:
+            continue
+        if len(entry_parts) <= len(parts) and parts[: len(entry_parts)] == entry_parts:
+            return True
+    return False
 
 
 def _verdict_seal_hash(artifact: dict[str, Any]) -> str:
@@ -719,6 +729,47 @@ def _verdict_create(args: argparse.Namespace, root: Path) -> int:
     # paths and blob hashes, never content). Artifacts are sealed ONLY for
     # ALLOWED verdicts — a BLOCK/refusal never becomes a pushable seal.
     remote_url = _verdict_sha(root, "remote", "get-url", args.remote) or ""
+    # v1.4 Bug 2b (h-453151f67faf): the verdict lane consults the workspace
+    # ACCESS policy (root = the pushed tree) BEFORE sealing — the recorded
+    # remote_url was never compared against allowed_git_remotes. Enforcement
+    # reuses the EXISTING check_access push-segment semantics (lazy import:
+    # check_access has no cycle back; the private segment helper is the exact
+    # matcher the shell guard uses — no re-invented matching). ABSENT policy =
+    # no constraint + the artifact records the posture (backward-compatible);
+    # a malformed policy and an unverifiable (empty) destination fail CLOSED.
+    from scripts.check_access import _check_git_segment, parse_access_policy
+
+    access_path = root / "policies" / "access.md"
+    access_posture = "absent"
+    if access_path.is_file():
+        access_posture = "enforced"
+        policy = parse_access_policy(access_path)
+        _deny: str | None = None
+        if policy.parse_error:
+            _deny = f"access policy malformed — fail-closed: {policy.parse_error}"
+        elif not remote_url:
+            _deny = (
+                f"remote '{args.remote}' has no URL — the push destination "
+                "is unverifiable under an existing access policy; fail-closed"
+            )
+        else:
+            _uncond, _reason = _check_git_segment(
+                policy, ["git", "push", remote_url]
+            )
+            if _reason:
+                _deny = f"push destination denied by the access policy: {_reason}"
+        if _deny is not None:
+            return _verdict_emit(
+                _verdict_base(
+                    root,
+                    args,
+                    status="REFUSED_ACCESS_POLICY",
+                    commit_sha=commit_sha,
+                    range_kind=range_kind,
+                    reason=_deny,
+                ),
+                as_json=args.json,
+            )
     now = datetime.datetime.now(datetime.timezone.utc)
     artifact: dict[str, Any] = {
         "artifact": "hive-push-verdict",
@@ -726,6 +777,7 @@ def _verdict_create(args: argparse.Namespace, root: Path) -> int:
         "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "remote": args.remote,
         "remote_url": remote_url,
+        "access_policy": access_posture,
         "ref": args.ref,
         "commit_sha": commit_sha,
         "tracking_sha": tracking_sha,
