@@ -110,15 +110,50 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 17:02] **Assignment 20:** H4 landing wave — strict name-push denial (T5 prereq set (i)+(ii)+(iii), size M)
   - plan: n/a
   - mode: route
-  - status: open — 0 of 1 tasks closed
-- [>] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:03] Step 145: A20 re-verify — T5 mechanism map at HEAD 6ce478e (check_access push branch + tokenizer stack + pin inventory) + baseline battery
+  - status: open — 5 of 5 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:03] Step 145: A20 re-verify — T5 mechanism map at HEAD 6ce478e (check_access push branch + tokenizer stack + pin inventory) + baseline battery
   - goal: A20: H4 strict name-push denial — full T5 prereq set (i)+(ii)+(iii), FP-impact ZERO landing gate, pin edits sanction-routed, zero commits from dev
   - decided: n/a
   - done: n/a
   - open: n/a
   - next: RED: strict simulation breaking the 3 pin shapes + P09 artifact reproduction
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:08] Step 146: A20 RED — strict-contract harness at BASE (6 FAIL/15 PASS) + persistent family written RED-first
+  - goal: A20: H4 strict name-push denial — full T5 prereq set (i)+(ii)+(iii), FP-impact ZERO gate, pin edits sanction-routed, zero commits from dev
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: GREEN: _reconciled_push_denial + fragment-suspect + check_shell_command hook; then family run → sanction packet → pin edits → sweep → wave-end
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:13] Step 147: A20 GREEN — strict implementation + prereq sweep (FP-impact ZERO certified) + SANCTION packet sent for the 2 pin edits
+  - goal: A20: H4 strict name-push denial — full T5 prereq set (i)+(ii)+(iii), FP-impact ZERO gate, pin edits sanction-routed, zero commits from dev
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: await dispatcher sanction -> apply the 2 pin hunks -> module 72/72 -> battery + gates -> wave-end RESULT
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 20:28] Step 150: A20 wave-end: sanctioned hunks applied -> module 72/72 -> battery 12/12 -> gates -> doc-sync -> RESULT -> done-20
+  - goal: A20 wave-end: apply sanctioned hunks (citation h-8e7a610ebf80, applied) -> module 72/72 -> battery 12/12 TEMP-sandbox -> gates vs baselines -> weak_spots L40 H4 doc-sync (re-read post-activation state) -> RESULT packet -> done-row 20 -> telemetry alignment
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: module run (expect 72/72)
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 20:34] Step 151: A20 dev-side COMPLETE: strict name-push denial LANDED under sanction — awaiting cross-check, guardian verdict, commit-word
 
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 17:07] (C49 CI ACTIVATION — operator «делаем» on the CI-remote-decision item + the upstream-pattern directive «Там льется все в дев. А из дева ci скрипт отсеивает лишнее и зеркалирует в main»): sync-dist.yml adapted INERT→ACTIVATED to the upstream dev→main topology (F1-a2 main+dist-alongside SUPERSEDED — workflow header + architecture.md row + weak_spots §3 bullet updated); origin added = github.com/vlv-code/meta-pc-corp (pre-existing PUBLIC; main = dist mirror ad3f680 UNTOUCHED — NO force-push); publication = `git push origin main:dev` (new remote dev branch, full tree; local work branch stays main pending a separate rename decision). Product legs KEPT: F2-b dist set (meta-pc-corp minus docs/+tests/), F2 battery on FULL pinned rev, X1 LF binding; the no-remote PENDING guard REMOVED (dead code post-activation). Placement ruling (canonical = harness/CLI/shell installation; project-local = optional second scenario) codified in weak_spots L18 — rides this commit. Red-Zone workflow contact: pre-authorized class (h-def9be0a1ba9) + today's activation words. First-run expectation: no-op sync + battery 12/12. H4 wave note: A20 kickoff `h-975d3a5aae8e` sent + doorbell start_now; dev Step 145 (A20 re-verify) already recording.
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 17:35] (C50+C51 CI activation fix-chain — activation words continued): run #2 (rid 51307656497) mirror SUCCESS — C50 `aaef276` proven (dev-tree materialization via archive+tar; DIST_EXCLUDE_SCRIPTS v1.4 item 8 = the machinery is intentionally NOT in the mirror; single-file extraction non-viable — the lazy scripts.update_attic import resolves parents[1] of __file__) -> battery FAILED, THREE classes: (1) git-context x8 — bare archive has no .git (acceptance tests treat WRAPPER_ROOT as the dev repo: SyncDistError 'not a git repository') + raw unittest discover impossible (tests/ is not a package — latent bug of the never-executed INERT original); (2) g1 pin — test_g1_inert_workflow_structural_pins pins the INERT ARTIFACT literal + old needles — the activation broke it = PRODUCT test surface, routing PENDING operator choice (recommendation: dev queue alongside/after A20; alternative: dispatcher-now under a fresh word + guardian scrutiny); (3) LOCAL-SIM artifacts (ABSENT on CI): %TEMP% contamination (KEPT a13r-*/a19rel-* + sim scratch = 'ambiguous source' for temp-scanning tests — the clean-TEMP run recovered the curate module) + Windows worktree autocrlf CRLF smudge (24/24 spurious code_vs_source drift; blobs + live tree LF-proven by the mirror X1 no-op; ubuntu smudge-free) — both recorded via record_obs ([ci] TEMP-sandbox standard, [runtime] smudge artifact). C51 `ee9a40d`: battery = detached worktree of GITHUB_SHA + the canonical tests/run_parallel.py (exit-code contract 0/1). Run #3 (rid 51310645145) = prediction EXACT: mirror no-op SUCCESS + battery 11/12 with the SOLE fail = g1 (failures=1, skipped=3 = existing honest PENDING stubs) + push skipped + main = ad3f680 UNTOUCHED. CI machinery verified end-to-end except g1. Pending: g1 routing (operator); dev A20 in flight (uncommitted product surface — not published).
+
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 17:36] **Assignment 21:** CI activation completion — g1 pin evolution (INERT->ACTIVATED, queued alongside/after A20)
+  - plan: n/a
+  - mode: route
+  - status: open — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:37] Step 148: A21 g1 pin evolution — RED re-verified locally (L961 INERT ARTIFACT fail vs activated header) -> GREEN activated-state pins per packet §3
+  - goal: A21: g1 INERT→ACTIVATED pins for sync-dist.yml — test-side only, no workflow contact, tally-invariant, TEMP-sandbox battery standard, staging separate from A20
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: battery (fresh TEMP/TMP) + gates + A21 RESULT packet
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:50] Step 149: A21 dev-side COMPLETE: g1 ACTIVATED pins GREEN + battery + gates — awaiting dispatcher cross-check + commit word (A21 surface = test_acceptance_e2e.py only; A20 sanction h-e4f818a084d3 still pending)
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 21:46] (A20 SANCTION ruling + wave-end RESULT + cross-check COMPLETE): SANCTION REQUEST h-e4f818a084d3 -> my 3-leg cross-check (TEMP-sandbox module-run: Ran 72 failures=2 = the claimed count; hunk regions == quotes; sweep JSON: FP-impact ZERO CERTIFIED, flips = exactly the sanctioned name-class {P01,P03,P09,P10,P13,P14,P15} + the honest P09 artifact-kill, unexpected_flips [] forbid_flips []) -> **GRANTED `h-8e7a610ebf80`** (exact scope Hunk1+Hunk2+docstring; A16 citation form; conditions: zero other pin contact, then module -> battery -> tally -> gates -> RESULT -> VERIFY -> commit-word; zero commits until my go). Dev executed EXACT scope (citation resolved in-comment, grep x3). **A20 RESULT h-de2a8cde8b3e read+acked**: module 72/72 OK @35.9s; battery 12/12 @225.12s (run1 flake did not reproduce - D8 triage stands); tally **710** = 697+13 (A21 delta 0); walk CLEAN 96 byte-identical; tracked CLEAN 227 sole af19fb81 dirty-key convention (2->7 attributed); --check 0 drift; **numstat verified EXACT**: check_access.py +133/-1 + test_boundaries_and_access.py +345/-5 = +478/-6 (my git diff --stat); 4 evidence logs located (a20-module-run2 / a20-battery-waveend / a20-waveend-walk+tracked); weak_spots L40 H4-header -> LANDED block verified (residual weak spot = CLOSED; reason-residue discipline); JC-1..JC-5 + D1..D8 disclosures ACCEPTED. **MY INDEPENDENT BATTERY (TEMP-sandbox, live tree = committed 0864811 + A20 surface): 12/12 PASS @293.89s rc 0** (evidence %TEMP%/a20-xcheck-battery.txt) - acceptance module PASS (g1 GREEN at committed state), access module PASS (72/72 + family). Cross-check COMPLETE. Next: VERIFY packet -> guardian.
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 21:46] (A21 COMMITTED - operator word «коммит и прродолжай»): **`0864811`** test(product) - g1 pin evolution INERT->ACTIVATED (dev-lead implementation via the A21 chain h-be61a0bba648 kickoff / h-b099f2508a81 ACK / h-6966613daad0 RESULT - all read+acked); surface = test_acceptance_e2e.py ALONE (+17/-11 = dev numstat EXACT); gate pre-commit CLEAN 227 non-INFO 0; committed-state verification = my battery 12/12 (acceptance module PASS - g1 GREEN) + composition argument (dev run2 11/12 sole-fail = A20's RED pins, resolved by sanction; A20 wave-end battery 12/12). Routing per ruling §2.4: A21 standalone NOW, A20 after its verdict. **Push HELD**: push main:dev = re-publish trigger now (CI live - run #3 proved the machinery); the republication decision rides the A20 commit-word moment with operator visibility. C52 = knowledge commit (tasks rows + observations + weak_spots run-history + L40 doc-sync - mixed mine/dev, disclosed).
 
 ---
 
