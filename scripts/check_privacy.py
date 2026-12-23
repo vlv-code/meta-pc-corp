@@ -8,6 +8,12 @@ Audit modes (Step 15, backlog §5 semantics):
   mode with untracked files NOT covered by .gitignore
   (``git ls-files --others --exclude-standard``) for pre-export/publish sweeps;
   it is a documented no-op in walk mode (walk already covers those files).
+  A19 T1.2(b): tracked mode additionally reports ``dirty_tracked_files`` in
+  the JSON payload — the count of tracked paths whose worktree differs from
+  HEAD (staged + unstaged + deleted). Informational honesty signal only:
+  never a verdict input (zero verdict change); strict to ``--audit-tree``
+  tracked mode (the sweep lane and the walk fallback keep their exact
+  shapes); omitted when git cannot answer (e.g. no HEAD yet).
 - ``--staged``: staged git content.
 
 ``--export-verification`` is the FINAL EXPORT GATE posture: PRIVACY-WAIVE
@@ -144,6 +150,25 @@ def _list_untracked_not_ignored(root: Path) -> list[str] | None:
     if out is None:
         return None
     return [p.decode("utf-8", "replace") for p in out.split(b"\x00") if p]
+
+
+def _count_dirty_tracked(root: Path) -> int | None:
+    """Tracked paths whose worktree content differs from HEAD (staged + unstaged).
+
+    A19 T1.2(b): the dirt-aware honesty signal of tracked mode. The audit
+    judges the WORKTREE bytes of the tracked set; this count tells the
+    reader how much of that set the worktree has moved since HEAD — the
+    flip class where a verdict reads as commit-representative while the
+    tree carries uncommitted edits. Informational only: never a verdict
+    input, and None (JSON key omitted) when git cannot answer (e.g. no
+    HEAD yet). ``git diff --name-only`` covers staged and unstaged changes
+    and deletions of tracked paths; untracked files are not tracked paths
+    and never count.
+    """
+    out = _git(root, "-c", "core.quotepath=false", "diff", "--name-only", "-z", "HEAD")
+    if out is None:
+        return None
+    return len([p for p in out.split(b"\x00") if p])
 
 
 def _walk_workspace(root: Path, skip_dirs: frozenset[str] = _WALK_SKIP_DIRS) -> list[str]:
@@ -1159,6 +1184,7 @@ def main(argv: list[str] | None = None) -> int:
 
     targets: list[tuple[str, bytes | None, str | None]] = []
     audit_mode = "path"
+    dirty_tracked: int | None = None  # A19 T1.2(b): tracked-mode dirt signal
 
     if args.staged:
         audit_mode = "staged"
@@ -1190,6 +1216,10 @@ def main(argv: list[str] | None = None) -> int:
                 known = set(files)
                 files = files + [f for f in untracked if f not in known]
                 audit_mode = "tracked+untracked"
+            # A19 T1.2(b): the dirt signal is STRICT to tracked mode (J3 —
+            # the sweep lane and the walk fallback keep their exact shapes).
+            if audit_mode == "tracked":
+                dirty_tracked = _count_dirty_tracked(root)
         else:
             # Walk fallback: ignores .gitignore entirely; --include-untracked is a
             # documented no-op here (walk already covers untracked files).
@@ -1285,6 +1315,11 @@ def main(argv: list[str] | None = None) -> int:
         if push_exclusions is not None:
             # Self-describing exclusion declaration in every hive-push report.
             json_payload["push_exclusions"] = push_exclusions
+        if dirty_tracked is not None:
+            # A19 T1.2(b): dirt-aware honesty signal (ruling h-43f7cdf00e99
+            # §1 J3/J4) — informational, never a verdict input; present-
+            # with-0 when determinable, omitted when git cannot answer.
+            json_payload["dirty_tracked_files"] = dirty_tracked
         print(json.dumps(json_payload, indent=2, ensure_ascii=False))
         return rc
 
