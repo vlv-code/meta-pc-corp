@@ -591,9 +591,13 @@ class TestShellCommandGuard(unittest.TestCase):
                 check_shell_command(pol, f"git push {internal_base}it/attic.git main")["decision"],
                 "allow",
             )
+            # A20 re-adjudication (sanction, packet h-8e7a610ebf80): the strict
+            # name-push denial lands — a remote NAME is statically
+            # unresolvable to a URL; the allowlisted-URL form above is the
+            # allowed push shape under git_remote_policy: allowlist.
             self.assertEqual(
                 check_shell_command(pol, "git push corp main")["decision"],
-                "allow",
+                "deny",
             )
             self.assertEqual(
                 check_shell_command(pol, "git remote add ext https://github.com/org/repo.git")["decision"],
@@ -689,9 +693,11 @@ class TestShellCommandGuard(unittest.TestCase):
         commit --no-verify). RED pre-fix: all ALLOW.
         Characterization (green pre- AND post-fix): `git config user.name X`
         is NOT a sensitive key — stays allowed; the bare remote-NAME push
-        (`git push corp main`) stays ALLOW per the established allowlist pin
-        above — name→URL resolution is not statically possible in the guard;
-        the command-visible redirect vectors are what this family plugs."""
+        (`git push corp main`) is DENIED per the A20 strict name-push
+        re-adjudication (sanction packet `h-8e7a610ebf80`) — name→URL
+        resolution is not statically possible in the guard, so the reconciled
+        layer denies the name class; the command-visible redirect vectors are
+        what this family plugs."""
         from scripts.check_access import check_shell_command, parse_access_policy
 
         internal_base = "https://git." + "corp." + "local/"
@@ -730,8 +736,11 @@ class TestShellCommandGuard(unittest.TestCase):
             self.assertEqual(
                 check_shell_command(pol, "git config user.name X")["decision"], "allow"
             )
+            # A20 re-adjudication (sanction, packet h-8e7a610ebf80): the
+            # bare remote-NAME push is denied under the reconciled strict
+            # layer — a remote NAME is statically unresolvable to a URL.
             self.assertEqual(
-                check_shell_command(pol, "git push corp main")["decision"], "allow"
+                check_shell_command(pol, "git push corp main")["decision"], "deny"
             )
 
     def test_h4_powershell_escaping_and_env_dump_forms(self):
@@ -1048,6 +1057,337 @@ class TestShellCommandGuard(unittest.TestCase):
                     r"git push -o a\b\ c https://internal.example/repo.git main",
                 )["decision"],
                 "allow",
+            )
+
+
+class TestStrictNamePushDenial(unittest.TestCase):
+    """A20 / H4 strict name-push denial (kickoff `h-975d3a5aae8e`; design
+    authority: T5 research `h-31a849b6729e` §2-§3 prereq set, adopted by the
+    operator word «делаем»).
+
+    Under ``git_remote_policy: allowlist`` a NAME-like push target is no
+    longer a silent no-op: `git push <remote-name>` is DENIED — a remote
+    name is statically unresolvable to a URL, and the destination may be
+    pre-configured OUTSIDE the session (the one coverage class the strict
+    variant adds). The denial lands ONLY with the full prereq set:
+
+    (i)  cross-view reconciliation — any URL-like reading across the
+         candidate tokenizations decides the URL class (checked against
+         the allowlist); all-same NAME readings take the strict name
+         check; conflicting readings fail closed;
+    (ii) fragment-suspect indeterminacy — a value-adjacent backslash token
+         before the target (the P09 fragment signature: the posix view
+         swallows the subcommand, the windows view reads the split tail)
+         or a posix naive-fallback on a backslash-bearing segment marks
+         the target INDETERMINATE → fail-closed denial with an honest
+         reason (never a segment echo — the reason-residue discipline);
+    (iii) the FP sweep runs dev-side (the guardian's 15-pin probe
+         methodology, `a18p1-fp-probe.py`); the persistent pins here are
+         the contract surface.
+
+    FP-impact on existing pins = ZERO outside the sanctioned
+    contract-change class (the `git push corp main` ALLOW pins, re-
+    adjudicated under dispatcher sanction — zero unilateral pin contact).
+
+    Fixture discipline: local policy fixtures only — NO network, NO real
+    remote anywhere in this class (R8 attestation). Internal-URL fixture
+    uses the split-concatenation discipline.
+    """
+
+    INTERNAL_BASE = "https://git." + "corp." + "local/"
+    BS = chr(92)
+
+    def _policies(self, tmp: Path):
+        from scripts.check_access import parse_access_policy
+
+        def write(name: str, body: str) -> Path:
+            p = tmp / name
+            p.write_text(body, encoding="utf-8")
+            return p
+
+        allow = write(
+            "allow.md",
+            "---\n"
+            'allowed_harnesses: ["*"]\n'
+            'allowed_models: ["*"]\n'
+            "unknown_model_policy: warn\n"
+            "git_remote_policy: allowlist\n"
+            f'allowed_git_remotes: ["{self.INTERNAL_BASE}*"]\n'
+            "---\n",
+        )
+        forbid = write(
+            "forbid.md",
+            "---\n"
+            'allowed_harnesses: ["*"]\n'
+            'allowed_models: ["*"]\n'
+            "unknown_model_policy: warn\n"
+            "git_remote_policy: forbid\n"
+            "allowed_git_remotes: []\n"
+            "---\n",
+        )
+        empty = write(
+            "empty.md",
+            "---\n"
+            'allowed_harnesses: ["*"]\n'
+            'allowed_models: ["*"]\n'
+            "unknown_model_policy: warn\n"
+            "git_remote_policy: allowlist\n"
+            "allowed_git_remotes: []\n"
+            "---\n",
+        )
+        return (
+            parse_access_policy(allow),
+            parse_access_policy(forbid),
+            parse_access_policy(empty),
+            tmp / "missing.md",
+        )
+
+    def test_name_push_denied_under_allowlist(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            res = check_shell_command(pol_allow, "git push corp main")
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("corp", str(res["reason"]))
+            self.assertIn("allowlist", str(res["reason"]))
+
+    def test_internal_url_allowed_external_denied(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            internal = check_shell_command(
+                pol_allow, f"git push {self.INTERNAL_BASE}it/attic.git main"
+            )
+            self.assertEqual(internal["decision"], "allow")
+            external = check_shell_command(
+                pol_allow, "git push https://github.com/org/repo.git main"
+            )
+            self.assertEqual(external["decision"], "deny")
+
+    def test_cross_view_shape_denied_via_url_reading(self):
+        """P08 class: the denial reason carries the URL-form reading — never
+        the posix-mangled name (the reconciliation fixes the READING)."""
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            res = check_shell_command(
+                pol_allow, "git push external" + self.BS + "repo.git main"
+            )
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("external" + self.BS + "repo.git", str(res["reason"]))
+            self.assertNotIn("externalrepo.git", str(res["reason"]))
+
+    def test_p09_artifact_indeterminate_fail_closed(self):
+        """The artifact class: the windows view reads the split tail `bar`
+        while the true target (the internal URL) is invisible in EVERY view
+        (the posix view swallows the subcommand) — the honest verdict is
+        INDETERMINATE fail-closed, never a name-reading denial and never
+        the current silent allow."""
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            cmd = (
+                "git -C C:" + self.BS + "repo" + self.BS + " push -o foo"
+                + self.BS + " bar " + self.INTERNAL_BASE + "it/attic.git main"
+            )
+            res = check_shell_command(pol_allow, cmd)
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("INDETERMINATE", str(res["reason"]).upper())
+
+    def test_no_target_pushes_stay_strict_noop(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            for cmd in ("git push", "env -C repo" + self.BS + " git push"):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(
+                        check_shell_command(pol_allow, cmd)["decision"], "allow"
+                    )
+
+    def test_dash_dash_separator_not_a_launder(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            url = check_shell_command(
+                pol_allow, "git push -- " + self.INTERNAL_BASE + "it/attic.git"
+            )
+            self.assertEqual(url["decision"], "allow")
+            name = check_shell_command(pol_allow, "git push -- corp")
+            self.assertEqual(name["decision"], "deny")
+
+    def test_wrapper_and_subshell_name_push_denied(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            for cmd in (
+                "command -p git push corp main",
+                "echo $(git push corp main)",
+                'bash -c "git push corp main"',
+            ):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(
+                        check_shell_command(pol_allow, cmd)["decision"], "deny"
+                    )
+
+    def test_windows_path_name_push_denied(self):
+        """P10 class: the posix view swallows the subcommand into the -C
+        value; the windows reading (a clean NAME, not suspect-adjacent)
+        takes the strict name check."""
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            res = check_shell_command(
+                pol_allow,
+                "git -C C:" + self.BS + "repo" + self.BS + " push origin main",
+            )
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("origin", str(res["reason"]))
+
+    def test_fragment_class_with_url_reading_stays_allowed(self):
+        """The L1048-class ALLOW pin survives through URL-priority
+        reconciliation — the windows fragment `c` never becomes the target
+        while the posix URL reading lives. NO assertion weakening."""
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            res = check_shell_command(
+                pol_allow,
+                "git push -o a" + self.BS + "b" + self.BS + " c "
+                + self.INTERNAL_BASE + "it/attic.git main",
+            )
+            self.assertEqual(res["decision"], "allow")
+
+    def test_trailing_backslash_targets_denied(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            cmds = (
+                "git push repo" + self.BS,
+                "git push " + self.BS + "repo.git main",
+                "git push repo" + self.BS + " main",
+                "git push --repo=repo" + self.BS + " main",
+            )
+            for cmd in cmds:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(
+                        check_shell_command(pol_allow, cmd)["decision"], "deny"
+                    )
+
+    def test_policy_layers_precede_strict(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, pol_forbid, pol_empty, _m = self._policies(Path(tmp))
+            res = check_shell_command(pol_forbid, "git push corp main")
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("forbid", str(res["reason"]))
+            res = check_shell_command(pol_empty, "git push corp main")
+            self.assertEqual(res["decision"], "deny")
+            self.assertIn("empty", str(res["reason"]))
+
+    def test_non_push_commands_untouched(self):
+        from scripts.check_access import check_shell_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, _f, _e, _m = self._policies(Path(tmp))
+            for cmd in ("git status", "git status -sb", "echo hello"):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(
+                        check_shell_command(pol_allow, cmd)["decision"], "allow"
+                    )
+
+    def test_reconciled_helper_unit_pins(self):
+        """Direct contract pins on the reconciliation helper (the prereq
+        (i)+(ii) logic in isolation): URL-priority, suspect-fragment,
+        conflicting-name, and the policy guards."""
+        from scripts.check_access import _reconciled_push_denial, parse_access_policy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pol_allow, pol_forbid, pol_empty, _placeholder = self._policies(Path(tmp))
+            broken = parse_access_policy(Path(tmp) / "missing.md")
+            internal = self.INTERNAL_BASE + "it/attic.git"
+            bs = self.BS
+
+            # URL-priority: a URL reading decides the class even when a
+            # suspect-fragment NAME reading also exists — internal URL in
+            # allowlist -> no denial. (The fragment view's target IS the
+            # split tail — extraction stops at the first positional after
+            # the value-opt; the URL reading comes from the posix view,
+            # exactly the L1048 e2e shape.)
+            tokenizations = [
+                ["git", "push", "-o", "a" + bs + "b" + bs, "c", internal, "main"],
+                ["git", "push", "-o", "ab c", internal, "main"],
+            ]
+            seg = (
+                "git push -o a" + bs + "b" + bs + " c " + internal + " main"
+            )
+            self.assertIsNone(_reconciled_push_denial(pol_allow, seg, tokenizations))
+
+            # Suspect fragment (P09 signature): value-adjacent backslash
+            # token before the NAME target, no URL reading anywhere.
+            tokenizations = [
+                ["git", "push", "-o", "foo" + bs, "bar", "x", "main"],
+            ]
+            seg = "git push -o foo" + bs + " bar x main"
+            denial = _reconciled_push_denial(pol_allow, seg, tokenizations)
+            self.assertIsNotNone(denial)
+            self.assertIn("INDETERMINATE", str(denial).upper())
+
+            # Conflicting clean NAME readings across views -> fail closed.
+            tokenizations = [
+                ["git", "push", "origin", "main"],
+                ["git", "push", "corp", "main"],
+            ]
+            denial = _reconciled_push_denial(
+                pol_allow, "git push origin main", tokenizations
+            )
+            self.assertIsNotNone(denial)
+            self.assertIn("INDETERMINATE", str(denial).upper())
+
+            # Clean single NAME -> strict denial naming the remote.
+            denial = _reconciled_push_denial(
+                pol_allow, "git push corp main", [["git", "push", "corp", "main"]]
+            )
+            self.assertIsNotNone(denial)
+            self.assertIn("corp", str(denial))
+
+            # Policy guards: forbid / empty allowlist / parse_error defer to
+            # their own honest lanes; non-push and no-target readings are
+            # strict no-ops.
+            self.assertIsNone(
+                _reconciled_push_denial(
+                    pol_forbid, "git push corp main", [["git", "push", "corp", "main"]]
+                )
+            )
+            self.assertIsNone(
+                _reconciled_push_denial(
+                    pol_empty, "git push corp main", [["git", "push", "corp", "main"]]
+                )
+            )
+            self.assertIsNone(
+                _reconciled_push_denial(
+                    broken, "git push corp main", [["git", "push", "corp", "main"]]
+                )
+            )
+            self.assertIsNone(
+                _reconciled_push_denial(
+                    pol_allow, "git status", [["git", "status"]]
+                )
+            )
+            self.assertIsNone(
+                _reconciled_push_denial(
+                    pol_allow, "git push", [["git", "push"]]
+                )
             )
 
 
