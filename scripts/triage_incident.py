@@ -230,15 +230,25 @@ def open_probe(
     discriminator: str,
     date_str: str | None = None,
     refresh_index: bool = True,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Allocate the next DIAG-NNN probe and append it to experience/tasks.md."""
+    # s4 family, A16 expansion (wave 6, operator ruling (a)): the Write-Policy
+    # gate is enforced HERE, fail-closed — a bare call refuses before any book
+    # read or mutation (the CLI keeps its own gate and passes confirm through;
+    # promote_probe is the in-module precedent).
+    root_res = Path(root).resolve()
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
+
     hyp_clean = _clean_text("hypothesis", hypothesis)
     disc_clean = _clean_text("discriminator", discriminator)
     eff_date = _validate_date(date_str)
 
     sanitize_or_refuse(f"{hypothesis}\n{discriminator}", profile="corp-attic")
 
-    root_res = Path(root).resolve()
     tasks_path = root_res / TASKS_RELPATH
     base_text = _read_tasks_or_header(tasks_path)
     state = _parse_tasks_state(base_text)
@@ -255,6 +265,7 @@ def open_probe(
         "file": TASKS_RELPATH,
         "row": row,
         "review_findings": _serialize_findings(findings),
+        **_fragment,
     }
 
 
@@ -266,15 +277,24 @@ def record_evidence(
     evidence: str,
     date_str: str | None = None,
     refresh_index: bool = True,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Append an observed [EVIDENCE] line for an open DIAG-NNN probe."""
+    # s4 family, A16 expansion (wave 6): the Write-Policy gate is enforced
+    # HERE, fail-closed — the refusal precedes the probe-existence read (the
+    # CLI keeps its own gate and passes confirm through; promote precedent).
+    root_res = Path(root).resolve()
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
+
     pid = _normalize_probe_id(probe_id)
     ev_clean = _clean_text("evidence", evidence)
     eff_date = _validate_date(date_str)
 
     sanitize_or_refuse(evidence, profile="corp-attic")
 
-    root_res = Path(root).resolve()
     tasks_path = root_res / TASKS_RELPATH
     if not tasks_path.is_file():
         return {"status": "UNKNOWN_PROBE", "probe_id": pid, "file": TASKS_RELPATH}
@@ -298,6 +318,7 @@ def record_evidence(
         "file": TASKS_RELPATH,
         "row": row,
         "review_findings": _serialize_findings(findings),
+        **_fragment,
     }
 
 
@@ -369,15 +390,24 @@ def close_probe(
     resolution: str,
     date_str: str | None = None,
     refresh_index: bool = True,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Check off open DIAG-NNN lines and append a [CLOSED] resolution row."""
+    # s4 family, A16 expansion (wave 6): the Write-Policy gate is enforced
+    # HERE, fail-closed — the refusal precedes the probe-existence read (the
+    # CLI keeps its own gate and passes confirm through; promote precedent).
+    root_res = Path(root).resolve()
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
+
     pid = _normalize_probe_id(probe_id)
     res_clean = _clean_text("resolution", resolution)
     eff_date = _validate_date(date_str)
 
     sanitize_or_refuse(resolution, profile="corp-attic")
 
-    root_res = Path(root).resolve()
     tasks_path = root_res / TASKS_RELPATH
     if not tasks_path.is_file():
         return {"status": "UNKNOWN_PROBE", "probe_id": pid, "file": TASKS_RELPATH}
@@ -421,6 +451,7 @@ def close_probe(
         "row": closed_row,
         "closed_lines": closed_count,
         "review_findings": _serialize_findings(findings),
+        **_fragment,
     }
 
 
@@ -481,12 +512,24 @@ def main(argv: list[str] | None = None) -> int:
     p_probe.add_argument("--hypothesis", required=True, help="Failure hypothesis")
     p_probe.add_argument("--discriminator", required=True, help="Command or check that distinguishes it")
     p_probe.add_argument("--date", default=None, help="Entry date YYYY-MM-DD (default: today UTC)")
+    p_probe.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this probe opening under `Write Policy: deny`; logged in the result.",
+    )
 
     p_ev = subparsers.add_parser("record-evidence", help="Record observed evidence for an open probe")
     _add_common(p_ev)
     p_ev.add_argument("--id", required=True, dest="probe_id", help="Probe ID (e.g., DIAG-001)")
     p_ev.add_argument("--evidence", required=True, help="Observed stdout/stderr or artifact confirmation")
     p_ev.add_argument("--date", default=None, help="Entry date YYYY-MM-DD (default: today UTC)")
+    p_ev.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this evidence record under `Write Policy: deny`; logged in the result.",
+    )
 
     p_prom = subparsers.add_parser("promote", help="Promote an evidence-backed probe to [FIX]")
     _add_common(p_prom)
@@ -505,6 +548,12 @@ def main(argv: list[str] | None = None) -> int:
     p_close.add_argument("--id", required=True, dest="probe_id", help="Probe ID (e.g., DIAG-001)")
     p_close.add_argument("--resolution", required=True, help="Final resolution note")
     p_close.add_argument("--date", default=None, help="Entry date YYYY-MM-DD (default: today UTC)")
+    p_close.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this probe closure under `Write Policy: deny`; logged in the result.",
+    )
 
     p_chk = subparsers.add_parser("check-tasks", help="Inspect open probes, fixes, and unverified items")
     _add_common(p_chk)
@@ -525,19 +574,38 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "probe":
-            result = open_probe(
-                root,
-                hypothesis=args.hypothesis,
-                discriminator=args.discriminator,
-                date_str=args.date,
-            )
+            # v1.2 §B (s2) discipline, A16 expansion (wave 6): Write-Policy
+            # gate BEFORE any mutation (the library now enforces the same gate
+            # fail-closed; confirm passes through — the promote branch is the
+            # in-module precedent).
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                probe_log = write_log_fragment(auth)
+                result = open_probe(
+                    root,
+                    hypothesis=args.hypothesis,
+                    discriminator=args.discriminator,
+                    date_str=args.date,
+                    confirm=bool(args.confirm_write),
+                )
+                result.update(probe_log)
         elif args.command == "record-evidence":
-            result = record_evidence(
-                root,
-                probe_id=args.probe_id,
-                evidence=args.evidence,
-                date_str=args.date,
-            )
+            # A16 expansion (wave 6): same two-layer shape as the probe branch.
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                evidence_log = write_log_fragment(auth)
+                result = record_evidence(
+                    root,
+                    probe_id=args.probe_id,
+                    evidence=args.evidence,
+                    date_str=args.date,
+                    confirm=bool(args.confirm_write),
+                )
+                result.update(evidence_log)
         elif args.command == "promote":
             # v1.2 §B (s2): Write-Policy gate BEFORE any mutation (promote is
             # the packet-listed mutating subcommand, spec §2.2). Authorized
@@ -557,12 +625,20 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result.update(promote_log)
         elif args.command == "close-probe":
-            result = close_probe(
-                root,
-                probe_id=args.probe_id,
-                resolution=args.resolution,
-                date_str=args.date,
-            )
+            # A16 expansion (wave 6): same two-layer shape as the probe branch.
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                close_log = write_log_fragment(auth)
+                result = close_probe(
+                    root,
+                    probe_id=args.probe_id,
+                    resolution=args.resolution,
+                    date_str=args.date,
+                    confirm=bool(args.confirm_write),
+                )
+                result.update(close_log)
         else:
             result = check_tasks(root)
     except PrivacyRefusal as exc:

@@ -524,9 +524,17 @@ def promote_draft(
 
 
 @workspace_lock
-def archive_item(root: Path, relpath: str) -> dict[str, object]:
+def archive_item(root: Path, relpath: str, *, confirm: bool = False) -> dict[str, object]:
     """Non-destructively move an inbox or draft file into archive/inbox/."""
+    # s4 family, A16 expansion (wave 6, operator ruling (a)): the Write-Policy
+    # gate is enforced HERE, fail-closed — a bare call refuses before any path
+    # resolution, read, or mutation (the CLI keeps its own gate and passes
+    # confirm through; the promote_draft branch is the in-module precedent).
     root_res = Path(root).resolve()
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+    _fragment = write_log_fragment(auth)
 
     try:
         src_rel = normalize_relpath(relpath, root_res)
@@ -580,6 +588,7 @@ def archive_item(root: Path, relpath: str) -> dict[str, object]:
         "source": src_rel,
         "destination": dest_rel,
         "report_path": report_rel,
+        **_fragment,
     }
 
 
@@ -620,6 +629,12 @@ def main(argv: list[str] | None = None) -> int:
     p_archive = sub.add_parser("archive", help="Archive an inbox/ or tools/drafts/ file")
     p_archive.add_argument("--root", default=None, help="Attic workspace root")
     p_archive.add_argument("--path", required=True, help="Relative path under inbox/ or tools/drafts/")
+    p_archive.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this archive move under `Write Policy: deny`; logged in the result.",
+    )
     p_archive.add_argument("--json", action="store_true", help="Emit JSON output")
 
     args = parser.parse_args(argv)
@@ -656,7 +671,16 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result.update(write_log_fragment(auth))
         else:
-            result = archive_item(root, args.path)
+            # A16 expansion (wave 6): same two-layer shape as the promote
+            # branch — CLI gate BEFORE any mutation, confirm passes through,
+            # the library now enforces the same gate fail-closed.
+            auth = authorize_write(root, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                archive_log = write_log_fragment(auth)
+                result = archive_item(root, args.path, confirm=bool(args.confirm_write))
+                result.update(archive_log)
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)
 
