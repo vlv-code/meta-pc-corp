@@ -45,6 +45,7 @@ This skill ensures disciplined, standardized addition of entries to the project 
      * `--solution`: Practical workaround or fix.
      * `--actor-id`: Optional qualified actor identifier (e.g. `<project_id>::<harness_id>::<installation_id>::<role_id>`) for action attribution (inserts `[actor=<actor_id>]` into the issue field).
      * `--pin`: Optional flag for permanent invariants that must never be rotated by `compact_memory.py` (adds `[pin]` suffix, e.g. `[ci][pin]`).
+     * `--date`: Optional custom ISO date (`YYYY-MM-DD`) for the row (default: current local date).
      * `--obs-file`: Optional custom path (defaults to `.agents/project_knowledge/observations.md`).
 
 3. **Fallback manual entry (only if CLI script unavailable):**  

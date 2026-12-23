@@ -21,7 +21,7 @@ The skill operates in two modes:
 
 * The user requests: "scan-meta-project", "scan meta project", "инспекция мета-знаний", "чекни покрытие", "audit meta-knowledge", "check boundaries coverage", "найди слепые зоны", "verify slices".
 * Pre-release verification, PR reviews, or resuming development after extensive changes made outside the agentic session.
-* Automatically invoked by `init-meta-project` at the conclusion of initialization.
+* Run after `init-meta-project` when the user asks to verify the fresh scaffold (init itself ends by recommending `manage-meta-project`).
 
 ---
 

@@ -11,9 +11,11 @@
   - **Circuit Breaker & Flow Tracing:** repeatedly failing edits targeting one defect, contradictory evidence against the working hypothesis, repeated hypothesis revisions, or new regressions in adjacent code are a semantic signal to STOP editing, audit Error-Path and Fallback-Masking paths, and trace the full data path (origin ➔ transport ➔ persistence ➔ consumer) before the next diff. A normal iterative TDD loop is NOT a violation.
   - **Evidence-First Triage & Probe Discipline:** label unverified causes `HYPOTHESIS`; treat any leading user premise as a testable hypothesis verified by a 1-step discriminator before answering; promote to fixes only with verified `evidence:` via `triage-incident`.
   - **Default Deny Boundaries:** Any directory not explicitly mapped in boundaries is strictly Red Zone.
+  - **Use Is Not Publish:** Permission to use information to solve a task is not permission to publish it.
   - **Default Closed Tooling:** Core framework and agents operate in a zero-dependency closed loop by default. External tools and third-party dependencies are permitted ONLY when explicitly declared (opt-in) in project specification or requested by user. Liability for external tool failures rests on the project/operator.
   - **TDD-First:** Implementation work starts from a failing test: the contract is written RED before implementation code exists, adversarial cases ride the same phase, and GREEN is reached only by making the test pass - no implementation lands without a test that failed first. Docs-only and records work are exempt where no testable contract exists.
   - **Adversarial Testing Invariant:** When applying TDD, write negative/adversarial tests (boundary conditions, malformed input, failure modes) and confirm RED before writing implementation code to transition to GREEN.
+  - **Privacy by Default & Portable Knowledge:** Repository knowledge must remain portable across machines, operators and agent harnesses. Persist technical facts, decisions, verified causes and remediation procedures. Personal identifiers, credentials, machine-specific paths and sensitive infrastructure details must never enter shared knowledge without an explicitly permitted disclosure policy. Local runtime state remains outside version control.
   *(Any decisions contradicting these principles are prohibited)*
 
 ## 2. Repository Meta-Map
@@ -54,8 +56,8 @@ Before taking any action, the agent MUST consult the corresponding knowledge sli
 - `record-observation` — atomic logging of findings and quirks into `observations.md`.
 - `sync-architecture` — updating the component map and data flows in `architecture.md`.
 - `triage-incident` — split-runtime epistemic triage, probe discipline, and evidence-gated handoff.
-- `relay-handoff` — OPTIONAL (scenario `handoff_relay: enabled`): delivers a structured Handoff Packet into another role's session — instantly on a harness with a channel (Claude Code) or with native session tools (ZCode, `orchestrator-hosted`), at the next session start elsewhere.
-- `relaunch-team` — OPTIONAL (installation binding `orchestrator-hosted`): recreates the role chats that manage launched on this installation and records them in a new manage report; touches neither registry, passports, telemetry nor tasks.
+- `relay-handoff` — OPTIONAL (scenario `handoff_relay: enabled`): delivers a structured Handoff Packet into another role's session — instantly on a harness with a channel (Claude Code), with native session tools (ZCode, `orchestrator-hosted`), or via the app's own `agentapi` CLI (the `push` helper, Antigravity `orchestrator-hosted`), at the next session start elsewhere.
+- `relaunch-team` — OPTIONAL (installation binding `orchestrator-hosted`, scenario `handoff_relay: enabled`): recreates the role chats that manage launched on this installation and records them in a new manage report; touches neither registry, passports, telemetry nor tasks.
 
 ### Skill Responsibility Boundaries (invariant):
 | Skill | Owns | Must NOT do |
@@ -70,6 +72,7 @@ Before taking any action, the agent MUST consult the corresponding knowledge sli
 ### Connected stack skills from environment:
 {{STACK_SKILLS}}
 *(Managing build, linting, testing, and framework specifics is delegated to these skills)*
+*(Delegation routing — script / cheap subagent / regular executor / strong model + independent verification, chosen by task certainty — see the `manage-meta-project` skill, Phase 2 "Execution Routing".)*
 
 ## 5. Local Verification Tooling & Autonomous Fallback
 If global agent skills (such as `python-pro` or Meta-Project skills) are unavailable in the host harness, the agent operates in **Base Fallback Mode** using zero-dependency Python 3.10+ stdlib utilities:
@@ -127,7 +130,7 @@ When modifying project goals, North Stars, external dependencies, or component c
 
 ## 7. Project Agent Team & Multi-Harness Identity
 Project roles and multi-harness bindings are authoritative in `.agents/meta-project.json`.
-- **Identity Determination Protocol:** Every agent operating in the repository must resolve its qualified `actor_id` (`<project_id>::<harness_id>::<installation_id>::<role_id>`) from `.agents/meta-project.json` using `scripts/verify_identity.py`.
+- **Identity Determination Protocol:** Every agent operating in the repository must resolve its qualified `actor_id` (`<project_id>::<harness_id>::<installation_id>::<role_id>`) from `.agents/meta-project.json` using `scripts/verify_identity.py --check`.
 - **Invariance of Identity:** Reading another role's passport (`profile.md`) or private workspace (`notes.md`) does NOT alter the active actor's identity. If identity cannot be verified, the agent must fail closed and report an unresolved identity.
 - **Launched Role Chats (`orchestrator-hosted`):** a role may run in a chat that `manage-meta-project` launched and recorded in the latest manage report's `launch` section; its identity is the `ACTIVATED | <actor_id> | ...` verdict line recorded at launch, never a chat title, and session tools stay with the intake dispatcher except the four session tools a role chat may call toward its roster peers under `chain`.
 - **Active Team Roster:**

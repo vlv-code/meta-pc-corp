@@ -5,7 +5,8 @@ compatibility: "Requires Python 3.10+ and Git"
 description: >-
   OPTIONAL skill (scenario handoff_relay: enabled): delivers a structured Handoff Packet
   into another role's session — instantly via a channel provider (Claude Code channel
-  server) or native session tools (ZCode, orchestrator-hosted), otherwise at the next
+  server), native session tools (ZCode, orchestrator-hosted), or the app's own agentapi
+  CLI (the push helper, Antigravity orchestrator-hosted), otherwise at the next
   session start via the session-start hook banner.
   Triggers: "relay handoff", "deliver handoff packet", "send packet to <role>",
   "передай пакет", "handoff relay".
@@ -54,9 +55,11 @@ no skill flips it on its own.
    the user when unsure. Provider by target context: `claude-channel` (Claude Code with
    the channel server running — instant delivery into the open session), `zcode-session`
    (ZCode with native session tools — an `orchestrator-hosted` installation and a live
-   launched chat for the target role), `hook-inbox` (any harness with the session-start
-   hook — delivery at the next session start), otherwise none (fall back to the
-   user-mediated handoff, manage rules 1-2).
+   launched chat for the target role), `antigravity-agentapi` (Antigravity — an
+   `orchestrator-hosted` installation on the `antigravity` harness; the sender pushes into
+   a role conversation through the app's own `agentapi` CLI), `hook-inbox` (any harness
+   with the session-start hook — delivery at the next session start), otherwise none (fall
+   back to the user-mediated handoff, manage rules 1-2).
 
 ### Phase 1: Build the packet from facts, not memory
 Gather facts by commands: raw `git log --oneline <range>` and `git diff --stat` for what
@@ -127,6 +130,25 @@ may mark it.
    its recovery ladder and its escalation: `references/dispatcher-loop.md`; the
    `chain` mode, in which roster peers send to each other:
    `references/chain-protocol.md`.
+
+Under `route` the push leg does not exist for a role chat: the packet waits in
+the inbox, and the target role's chat rings the **report doorbell** —
+`SendToSession` toward the intake dispatcher's recorded chat with the packet
+id + subject as the prompt (Rule 5's one exception, packet h-9e4356c41ae9).
+The doorbell is notification only — it never substitutes the packet — and the
+dispatcher's `watch` is the belt (`references/dispatcher-loop.md`).
+
+#### `antigravity-agentapi`: the sender delivers through the app CLI
+Automatic mode implies `handoff_relay: enabled`, the `orchestrator-hosted` binding and an
+`antigravity` harness on the sender's installation; `doctor` states all three. The sender
+pushes a stored packet into a role conversation through the app's own `agentapi` CLI, then
+marks it: a packet is sent before it is delivered (at-least-once), and only the sender may
+mark it. The `push` helper never reads the CSRF token — the `agentapi` child reads its own
+environment; the dispatcher-only loopback `conv-*` lifecycle commands read the token in
+memory alone, for the request header, and never print or log it.
+1. `python scripts/handoff_channel.py send ...` stores the packet and prints its id.
+2. `python scripts/handoff_channel.py push --from-actor <actor> --role <role_id> --packet <packet_id> [--conversation <id>] [--title <t>] [--model <m>]` starts a role conversation (no `--conversation`; `--title` and `--model` apply there) or sends to a recorded one (`--title` only, `--model` refused); the message is the doorbell — the pointer line plus the subject — and the receiver reads the packet with `read` (`--path-only` / `--out` for a large packet). The push leaves the packet pending. On an `orchestrator-hosted` Antigravity installation the dispatcher also owns the conversation lifecycle through the loopback client: `conv-create-idle`, `conv-status`, `conv-update`, `conv-list` (`references/dispatcher-loop.md`).
+3. `python scripts/handoff_channel.py delivered --from-actor <actor> --role <role_id> --packet <packet_id> --via antigravity-agentapi` moves the packet to `delivered/`.
 
 ### Phase 5: Receiving side
 - Instant (`claude-channel`): the packet arrives as a `notifications/claude/channel`
