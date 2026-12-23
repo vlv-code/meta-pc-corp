@@ -91,14 +91,21 @@ jobs:
         # F2 semantics (disclosed): the docs/+tests/ exclusion applies to the
         # DIST set only — the CI battery composes from the FULL pinned-rev
         # tree (the decision parenthetical: «при выключении — тесты в CI на
-        # том же составе»). X1: the -c core.autocrlf=false LF binding.
+        # том же составе»). Run #2's bare archive had NO git context — the
+        # acceptance tests treat WRAPPER_ROOT as the development repository
+        # (SyncDistError: not a git repository), and raw unittest discover
+        # can never work (tests/ is not a package: no __init__.py). Fix: a
+        # detached worktree of GITHUB_SHA gives BOTH the full composition AND
+        # a real repository (dev layout; LF on the Linux runner — the X1
+        # LF-binding discipline is untouched). Canonical runner:
+        # tests/run_parallel.py (the product's documented entry, exit-code
+        # contract 0/1). Objects are guaranteed by the mirror step's fetch.
         shell: bash
         run: |
           set -eu
-          mkdir -p /tmp/full-rev
-          git -c core.autocrlf=false archive "${GITHUB_SHA}" meta-pc-corp \
-            | tar -x -C /tmp/full-rev --strip-components=1
-          python -B -m unittest discover -s /tmp/full-rev/tests -t /tmp/full-rev -p "test_*.py"
+          git worktree add --detach /tmp/dev-wt "${GITHUB_SHA}"
+          cd /tmp/dev-wt/meta-pc-corp
+          python -B tests/run_parallel.py
       - name: Push synced main
         shell: bash
         run: |
