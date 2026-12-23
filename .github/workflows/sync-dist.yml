@@ -64,11 +64,26 @@ jobs:
         run: |
           set -eu
           git fetch origin dev --quiet
+          # Run #1 (2026-12-23) failed here: the DIST set INTENTIONALLY excludes
+          # the sync machinery itself (v1.4 item 8, DIST_EXCLUDE_SCRIPTS — the
+          # curated user package does not carry it), so the script cannot come
+          # from the checked-out main mirror; and the script's lazy
+          # `scripts.update_attic` import resolves against its own tree
+          # (parents[1] of __file__), so a single-file extraction breaks it.
+          # Materialize the dev tree (the same tar pattern as the battery step)
+          # and run the in-tree copy with --repo-root at this checkout. The
+          # checkout is already on the target branch (main), so the script's
+          # internal target-switch is a no-op. Local simulation of this exact
+          # step (a20-ci-sim): noop=true, rc=0, dist_files=75, zero commits.
+          mkdir -p /tmp/dev-tree
+          git -c core.autocrlf=false archive origin/dev meta-pc-corp \
+            | tar -x -C /tmp/dev-tree --strip-components=1
           # The mirror step commits on main: configure the workflow identity
           # (bare runners have none - 'empty ident name' fatal).
           git config user.name "sync-dist-bot"
           git config user.email "sync-dist-bot@localhost"
-          python meta-pc-corp/scripts/sync_dist_branch.py \
+          python /tmp/dev-tree/scripts/sync_dist_branch.py \
+            --repo-root "${GITHUB_WORKSPACE}" \
             --source origin/dev \
             --target main \
             --execute --commit
