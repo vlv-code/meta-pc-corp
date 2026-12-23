@@ -107,6 +107,19 @@ Before starting work, every agent MUST review the active task list and, if neces
   - next: fill RESULT TODOs from battery #2, send RESULT + doorbell, record_step --done --assignment 19
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 14:43] Step 144: A19 COMPLETE — A18 ruling execution: T3(c) provenance-aware --write guard + T1.2(b) tracked dirt-aware warning
 
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 17:02] **Assignment 20:** H4 landing wave — strict name-push denial (T5 prereq set (i)+(ii)+(iii), size M)
+  - plan: n/a
+  - mode: route
+  - status: open — 0 of 1 tasks closed
+- [>] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 17:03] Step 145: A20 re-verify — T5 mechanism map at HEAD 6ce478e (check_access push branch + tokenizer stack + pin inventory) + baseline battery
+  - goal: A20: H4 strict name-push denial — full T5 prereq set (i)+(ii)+(iii), FP-impact ZERO landing gate, pin edits sanction-routed, zero commits from dev
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: RED: strict simulation breaking the 3 pin shapes + P09 artifact reproduction
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 17:07] (C49 CI ACTIVATION — operator «делаем» on the CI-remote-decision item + the upstream-pattern directive «Там льется все в дев. А из дева ci скрипт отсеивает лишнее и зеркалирует в main»): sync-dist.yml adapted INERT→ACTIVATED to the upstream dev→main topology (F1-a2 main+dist-alongside SUPERSEDED — workflow header + architecture.md row + weak_spots §3 bullet updated); origin added = github.com/vlv-code/meta-pc-corp (pre-existing PUBLIC; main = dist mirror ad3f680 UNTOUCHED — NO force-push); publication = `git push origin main:dev` (new remote dev branch, full tree; local work branch stays main pending a separate rename decision). Product legs KEPT: F2-b dist set (meta-pc-corp minus docs/+tests/), F2 battery on FULL pinned rev, X1 LF binding; the no-remote PENDING guard REMOVED (dead code post-activation). Placement ruling (canonical = harness/CLI/shell installation; project-local = optional second scenario) codified in weak_spots L18 — rides this commit. Red-Zone workflow contact: pre-authorized class (h-def9be0a1ba9) + today's activation words. First-run expectation: no-op sync + battery 12/12. H4 wave note: A20 kickoff `h-975d3a5aae8e` sent + doorbell start_now; dev Step 145 (A20 re-verify) already recording.
+
 ---
 
 ## Delegated Subtasks and Blockers
