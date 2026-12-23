@@ -948,24 +948,30 @@ class TestDistSyncAcceptance(unittest.TestCase):
             "repository remote appears + operator word (activation)",
         )
 
-    # -- (g) inert workflow artifact ---------------------------------------------
+    # -- (g) activated workflow artifact -----------------------------------------
 
-    def test_g1_inert_workflow_structural_pins(self) -> None:
-        """(g/F3-(ii)/X2) the inert workflow artifact — structural pins, NO
-        YAML library (stdlib-only discipline); activation condition documented
-        in the header."""
+    def test_g1_activated_workflow_structural_pins(self) -> None:
+        """(g/F3-(ii)/X2 → ACTIVATED 2026-12-23) the activated dist-sync
+        workflow — structural pins, NO YAML library (stdlib-only discipline).
+        The header carries the activation record: the operator «делаем» words
+        on the CI-remote-decision menu item + the upstream-pattern directive
+        (work flows into dev; the CI filters the dist set and mirrors it into
+        main). Topology needles pin the activated state: dev-triggered,
+        main-mirrored, worktree battery on the full pinned-rev composition.
+        C49/C50/C51 lineage; packet h-be61a0bba648."""
         yaml_path = self.WRAPPER_ROOT / ".github" / "workflows" / "sync-dist.yml"
-        self.assertTrue(yaml_path.is_file(), "inert workflow artifact absent (F3-(ii))")
+        self.assertTrue(yaml_path.is_file(), "sync-dist workflow artifact absent")
         text = yaml_path.read_text(encoding="utf-8")
         self.assertNotIn("\t", text, "YAML forbids tabs")
-        self.assertIn("INERT ARTIFACT", text)
-        self.assertIn("ACTIVATION CONDITION", text)
+        self.assertIn("ACTIVATED 2026-12-23", text)
         first_key = next(
             ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")
         )
         self.assertTrue(first_key.startswith("name:"), first_key)
-        for needle in ("on:", "push:", "workflow_dispatch:", "jobs:", "sync-dist:", "runs-on:",
-                       "actions/checkout", "meta-pc-corp/scripts/sync_dist_branch.py"):
+        for needle in ("branches: [dev]", "ref: main", "--source origin/dev",
+                       "--target main", "workflow_dispatch:", "jobs:", "sync-dist:",
+                       "runs-on:", "actions/checkout", "git worktree add",
+                       "tests/run_parallel.py", "sync_dist_branch.py"):
             self.assertIn(needle, text)
 
 
