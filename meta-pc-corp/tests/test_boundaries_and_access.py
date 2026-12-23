@@ -1742,9 +1742,13 @@ class TestWritePolicyGate(unittest.TestCase):
         from scripts.triage_incident import open_probe
 
         root = self._attic()
-        probe = open_probe(
-            root, hypothesis="WP gate probe", discriminator="disc", date_str="2026-12-19"
-        )
+        # A16 (wave 6): the triage library gate now enforces fail-closed — the
+        # SETUP call carries the env authorization (hermetic _env("1"); zero
+        # assertion changes; the promote CLI legs below are untouched).
+        with mock.patch.dict(os.environ, self._env("1")):
+            probe = open_probe(
+                root, hypothesis="WP gate probe", discriminator="disc", date_str="2026-12-19"
+            )
         self.assertEqual(probe["status"], "OK")
         argv = [
             "promote", "--root", str(root), "--id", "DIAG-001",

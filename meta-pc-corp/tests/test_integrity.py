@@ -256,9 +256,16 @@ class TestIntegrity(unittest.TestCase):
             # enforcement) — pass the SHA-256 of the plan file's RAW bytes.
             import hashlib
 
-            applied = apply_tune_plan(
-                ws, plan_path, confirm_sha256=hashlib.sha256(plan_path.read_bytes()).hexdigest()
-            )
+            # Sanctioned pin edit #4 (A16, h-9b1d38ee27f6 §3): the apply
+            # directive gate is now enforced INSIDE the library (JC-5 shape;
+            # sanction h-7304c7f1c362) — the e2e authorizes its apply
+            # mutation via the env override (the edit-#1 block above stays
+            # untouched; zero assertion changes; the assertions below are
+            # byte-identical).
+            with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": "1"}):
+                applied = apply_tune_plan(
+                    ws, plan_path, confirm_sha256=hashlib.sha256(plan_path.read_bytes()).hexdigest()
+                )
             self.assertEqual(applied["status"], "APPLIED")
             self.assertIn("<!-- e2e-tuned -->", (ws / "AGENTS.md").read_text(encoding="utf-8"))
 

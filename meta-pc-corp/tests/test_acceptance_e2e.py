@@ -808,9 +808,12 @@ class TestDistSyncAcceptance(unittest.TestCase):
             self.assertTrue(journal)
             deployed = ws / ".attic" / "scripts" / "recall.py"
             self.assertTrue(deployed.read_text(encoding="utf-8").startswith(marker))
+            # A16 (wave 6): the restore CLI now gates (two-layer, the apply
+            # call above carries --confirm-write likewise) — the authorized
+            # flag rides the same roundtrip; zero assertion changes.
             rc, d = self._py(
                 ["scripts/update_attic.py", "restore", "--journal", str(ws / journal),
-                 "--target", str(ws), "--json"],
+                 "--target", str(ws), "--confirm-write", "--json"],
                 REPO_ROOT,
             )
             self.assertEqual(rc, 0, d)

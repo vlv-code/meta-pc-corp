@@ -42,6 +42,8 @@ try:
         sanitize_or_refuse,
     )
 
+    from scripts._workpolicy import authorize_write
+
     # Single-source binary sniff shared with the privacy CLI (no duplication;
     # check_privacy imports no export code, so there is no cycle).
     from scripts.check_privacy import _is_binary
@@ -60,6 +62,8 @@ except ImportError:
         classify,
         sanitize_or_refuse,
     )
+
+    from scripts._workpolicy import authorize_write
 
     # Single-source binary sniff shared with the privacy CLI (no duplication;
     # check_privacy imports no export code, so there is no cycle).
@@ -203,6 +207,7 @@ def export_artifact(
     *,
     out_path: Path | None = None,
     allow_overwrite: bool = False,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Redact a single artifact under portable-export and optionally write out_path.
 
@@ -212,6 +217,21 @@ def export_artifact(
     identifier-bearing paths.
     """
     root_res = Path(root).resolve()
+    # A16 (wave 6, operator ruling (a)) — per-surface binding decision: the
+    # directive gate is CONDITIONAL on the in-workspace output class. An
+    # in-ws out_path would create workspace content under deny (the
+    # demonstrated bypass) -> authorize_write FIRST (JC-5 ordering: before
+    # any read or mutation). EXTERNAL out_path targets stay convention-sound
+    # (explicit operator argument; the workspace stays read-only during
+    # export; the E1 collision guard is unchanged). The CLI calls the library
+    # in-process, so the library entry is the single enforcement point.
+    if out_path is not None:
+        out_gate = Path(out_path).resolve()
+        if out_gate == root_res or root_res in out_gate.parents:
+            auth = authorize_write(root_res, confirm=confirm, scope="general")
+            if not auth["allowed"]:
+                return dict(auth["refusal"])
+
     try:
         rel = normalize_relpath(source_relpath, root_res)
     except ValueError as exc:
@@ -401,6 +421,7 @@ def export_context_pack(
     max_chars: int = 8000,
     out_path: Path | None = None,
     allow_overwrite: bool = False,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Assemble and portable-export a bounded multi-source context pack.
 
@@ -409,6 +430,18 @@ def export_context_pack(
     ``allow_overwrite``); every response field carries deterministic safe
     aliases for identifier-bearing paths.
     """
+    # A16 (wave 6): the in-workspace output class is directive-gated (mirror
+    # of the export_artifact block — per-surface binding decision); external
+    # targets stay convention-sound. The gate fires before any argument
+    # validation, read, or mutation (JC-5 ordering).
+    if out_path is not None:
+        root_gate = Path(root).resolve()
+        out_gate = Path(out_path).resolve()
+        if out_gate == root_gate or root_gate in out_gate.parents:
+            auth = authorize_write(root_gate, confirm=confirm, scope="general")
+            if not auth["allowed"]:
+                return dict(auth["refusal"])
+
     if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 1:
         raise ValueError(f"max_chars must be a positive integer, got {max_chars!r}")
 
@@ -631,6 +664,12 @@ def main(argv: list[str] | None = None) -> int:
         "is not an export input; default is refusal with zero writes. An output "
         "colliding with a source is ALWAYS refused (never overwritable).",
     )
+    p_art.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for an in-workspace export target under `Write Policy: deny`.",
+    )
     p_art.add_argument("--json", action="store_true", help="Emit JSON output")
 
     p_pack = sub.add_parser("context-pack", help="Export a sanitized multi-source context pack")
@@ -645,6 +684,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Explicit opt-in (v1.3 E1) for overwriting an EXISTING output file that "
         "is not an export input; default is refusal with zero writes. An output "
         "colliding with a selected page is ALWAYS refused (never overwritable).",
+    )
+    p_pack.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for an in-workspace export target under `Write Policy: deny`.",
     )
     p_pack.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -669,7 +714,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "artifact":
             result = export_artifact(
-                root, args.path, out_path=out_path, allow_overwrite=bool(args.allow_overwrite)
+                root, args.path, out_path=out_path, allow_overwrite=bool(args.allow_overwrite),
+                confirm=bool(args.confirm_write),
             )
         else:
             relpaths: list[str] | None = None
@@ -688,6 +734,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_chars=args.max_chars,
                 out_path=out_path,
                 allow_overwrite=bool(args.allow_overwrite),
+                confirm=bool(args.confirm_write),
             )
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(_scrub_root(str(exc), root), as_json=args.json, rc=2)

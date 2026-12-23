@@ -704,9 +704,17 @@ def _apply_update_locked(
 
 
 @workspace_lock
-def restore_update(target: Path, journal_path: Path) -> dict[str, object]:
+def restore_update(target: Path, journal_path: Path, *, confirm: bool = False) -> dict[str, object]:
     """Restore managed framework files from an update journal and remove newly added files."""
+    # s4 family, A16 expansion (wave 6, operator ruling (a)): the Write-Policy
+    # gate is enforced HERE, fail-closed — a bare call refuses before any
+    # journal read or mutation (the CLI keeps its own gate and passes confirm
+    # through; the apply_update block is the in-module precedent).
     target_res = Path(target).resolve()
+    auth = authorize_write(target_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+
     j_path = Path(journal_path)
     if not j_path.is_file():
         return {"status": "ERROR", "reason": f"journal file not found: {j_path}"}
@@ -1769,7 +1777,7 @@ def _migrate_apply_locked(
     }
 
 
-def migrate_restore(target: Path, manifest_path: Path) -> dict[str, object]:
+def migrate_restore(target: Path, manifest_path: Path, *, confirm: bool = False) -> dict[str, object]:
     """Roll back a migration via its manifest (v1.3 U2 F1: marks ROLLED_BACK).
 
     Confinement mirrors the update-restore discipline: the manifest must sit
@@ -1779,6 +1787,14 @@ def migrate_restore(target: Path, manifest_path: Path) -> dict[str, object]:
     honest no-op.
     """
     target_res = Path(target).resolve()
+    # s4 family, A16 expansion (wave 6): the Write-Policy gate is enforced
+    # HERE, fail-closed — the bare refusal precedes the confinement check and
+    # the manifest read (the CLI keeps its own gate and passes confirm
+    # through; the sanctioned recovery path rides confirm/env).
+    auth = authorize_write(target_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+
     m_path = Path(manifest_path).resolve()
     snap_root = target_res / ATTIC_DIR / "reports" / "update-snapshots"
     try:
@@ -1945,6 +1961,12 @@ def main(argv: list[str] | None = None) -> int:
     p_rest = sub.add_parser("restore", help="Restore managed framework files from an update journal")
     p_rest.add_argument("--journal", required=True, help="Path to .attic/reports/update-<stamp>.json")
     p_rest.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
+    p_rest.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this rollback under `Write Policy: deny`; logged in the result.",
+    )
     p_rest.add_argument("--json", action="store_true", help="Emit JSON output")
 
     # v1.3 U2 (packet h-fe9300062ed3): structural migration family — a SEPARATE
@@ -1997,6 +2019,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to .attic/reports/update-snapshots/migration-<stamp>/manifest.json",
     )
     p_mrest.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
+    p_mrest.add_argument(
+        "--confirm-write",
+        action="store_true",
+        help="Per-call Write-Policy authorization (v1.2 §B): explicit consent "
+        "for this migration rollback under `Write Policy: deny`; logged in the result.",
+    )
     p_mrest.add_argument("--json", action="store_true", help="Emit JSON output")
 
     args = parser.parse_args(argv)
@@ -2073,9 +2101,29 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 result.update(write_log)
         elif args.command == "migrate-restore":
-            result = migrate_restore(target, Path(args.manifest))
+            # A16 expansion (wave 6): same two-layer shape as migrate-apply —
+            # CLI gate BEFORE any mutation; the library now enforces the same
+            # gate fail-closed; confirm passes through.
+            auth = authorize_write(target, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                mrest_log = write_log_fragment(auth)
+                result = migrate_restore(
+                    target, Path(args.manifest), confirm=bool(args.confirm_write),
+                )
+                result.update(mrest_log)
         else:
-            result = restore_update(target, Path(args.journal))
+            # A16 expansion (wave 6): same two-layer shape (journal restore).
+            auth = authorize_write(target, confirm=bool(args.confirm_write))
+            if not auth["allowed"]:
+                result = dict(auth["refusal"])
+            else:
+                restore_log = write_log_fragment(auth)
+                result = restore_update(
+                    target, Path(args.journal), confirm=bool(args.confirm_write),
+                )
+                result.update(restore_log)
     except (ValueError, OSError, UnicodeDecodeError) as exc:
         return _emit_error(str(exc), as_json=args.json, rc=2)
 

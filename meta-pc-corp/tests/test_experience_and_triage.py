@@ -2546,6 +2546,126 @@ class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
         self.assertEqual(res["status"], "OK", res)
         self.assertEqual(res.get("write_authorization"), "env")
 
+    # ---- A16 (wave 6, operator ruling (a)): the triage trio joins the s4 ----
+    # gate family. JC-5-shape library enforcement: a bare call refuses BEFORE
+    # any book read or mutation (the ordering pins below prove it — an
+    # UNKNOWN_PROBE would mean the read ran first); confirm carries the
+    # authorization (env deliberately empty); the CLI legs gate + pass
+    # confirm through (two-layer, the promote branch precedent).
+
+    def test_open_probe_bare_refused_under_deny(self) -> None:
+        from scripts.triage_incident import open_probe
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = open_probe(
+                self.root, hypothesis="A16 RED", discriminator="A16 disc"
+            )
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_record_evidence_bare_refused_under_deny(self) -> None:
+        # Gate-first ordering: the refusal precedes the probe-existence check
+        # (UNKNOWN_PROBE would prove the book read ran ungated first).
+        from scripts.triage_incident import record_evidence
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = record_evidence(
+                self.root, probe_id="DIAG-999", evidence="A16 RED evidence"
+            )
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_close_probe_bare_refused_under_deny(self) -> None:
+        from scripts.triage_incident import close_probe
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = close_probe(
+                self.root, probe_id="DIAG-999", resolution="A16 RED resolution"
+            )
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_trio_authorized_legs_under_deny_env(self) -> None:
+        # confirm=True carries the authorization (env deliberately empty):
+        # the open -> evidence -> close lifecycle succeeds under deny.
+        from scripts.triage_incident import close_probe, open_probe, record_evidence
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            opened = open_probe(
+                self.root, hypothesis="A16 authorized", discriminator="A16 disc",
+                confirm=True,
+            )
+            self.assertEqual(opened["status"], "OK", opened)
+            ev = record_evidence(
+                self.root, probe_id=opened["probe_id"], evidence="A16 observed",
+                confirm=True,
+            )
+            self.assertEqual(ev["status"], "OK", ev)
+            closed = close_probe(
+                self.root, probe_id=opened["probe_id"], resolution="A16 resolved",
+                confirm=True,
+            )
+            self.assertEqual(closed["status"], "CLOSED", closed)
+
+    def test_trio_cli_refusal_and_passthrough_under_deny(self) -> None:
+        # CLI legs (two-layer): bare probe -> refusal rc=1 + zero mutations;
+        # --confirm-write passes the gate through to the library (OK rc=0).
+        # record-evidence/close-probe bare refusals carry the same
+        # gate-first status (REFUSED_WRITE_POLICY, never UNKNOWN_PROBE).
+        import scripts.triage_incident as triage_mod
+
+        tasks_path = self.root / "experience" / "tasks.md"
+        before_text = tasks_path.read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = triage_mod.main(
+                    [
+                        "probe", "--root", str(self.root),
+                        "--hypothesis", "A16 CLI", "--discriminator", "A16 disc",
+                        "--json",
+                    ]
+                )
+        self.assertEqual(rc, 1, err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["status"], "REFUSED_WRITE_POLICY")
+        self.assertEqual(tasks_path.read_text(encoding="utf-8"), before_text)
+
+        out_ev, err_ev = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out_ev), redirect_stderr(err_ev):
+                rc_ev = triage_mod.main(
+                    [
+                        "record-evidence", "--root", str(self.root),
+                        "--id", "DIAG-999", "--evidence", "A16 RED", "--json",
+                    ]
+                )
+        self.assertEqual(rc_ev, 1, err_ev.getvalue())
+        self.assertEqual(json.loads(out_ev.getvalue())["status"], "REFUSED_WRITE_POLICY")
+
+        out_cl, err_cl = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out_cl), redirect_stderr(err_cl):
+                rc_cl = triage_mod.main(
+                    [
+                        "close-probe", "--root", str(self.root),
+                        "--id", "DIAG-999", "--resolution", "A16 RED", "--json",
+                    ]
+                )
+        self.assertEqual(rc_cl, 1, err_cl.getvalue())
+        self.assertEqual(json.loads(out_cl.getvalue())["status"], "REFUSED_WRITE_POLICY")
+
+        # Authorized passthrough leg: the CLI gate opens, the library confirm
+        # kwarg carries the same authorization -> OK rc=0.
+        out_ok, err_ok = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out_ok), redirect_stderr(err_ok):
+                rc_ok = triage_mod.main(
+                    [
+                        "probe", "--root", str(self.root),
+                        "--hypothesis", "A16 CLI authorized",
+                        "--discriminator", "A16 disc", "--confirm-write", "--json",
+                    ]
+                )
+        self.assertEqual(rc_ok, 0, err_ok.getvalue())
+        self.assertEqual(json.loads(out_ok.getvalue())["status"], "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

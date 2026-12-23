@@ -292,6 +292,7 @@ def apply_tune_plan(
     *,
     confirm_sha256: str | None = None,
     write_log: dict[str, object] | None = None,
+    confirm: bool = False,
 ) -> dict[str, object]:
     """Validate, snapshot, and atomically apply a batch Red-Zone tuning plan.
 
@@ -305,12 +306,31 @@ def apply_tune_plan(
 
     ``write_log`` (v1.2 §B / s2, optional keyword): a Write-Policy
     authorization fragment merged into the apply report for honest
-    visibility. The Write-Policy GATE itself stays on the CLI apply surface
-    (adjudicated design, Assignment 4 — the tune library binding is the
-    ``confirm_sha256`` operator hash; a pre-computed fragment passed by the
-    caller is simply merged, byte-identical report when no fragment).
+    visibility; a pre-computed fragment passed by the caller is simply
+    merged, byte-identical report when no fragment. History (re-adjudicated
+    in A16): the Write-Policy directive gate stayed CLI-side under the
+    Assignment-4 adjudication (the s2 library binding was the
+    ``confirm_sha256`` operator hash); the operator ruling (a) — wave-6
+    library-enforcement expansion, packet ``h-6c7833a566d6`` — supersedes
+    that: the directive gate is now enforced HERE as well, fail-closed,
+    before any plan read (JC-5 ordering; ``restore_tune_plan`` is the
+    in-module precedent). The CLI keeps its own gate (two-layer,
+    defense-in-depth) and passes ``confirm`` through; the s2
+    ``confirm_sha256`` binding is UNTOUCHED. The e2e authorizes its apply
+    mutation via the env override under sanctioned pin edit #4
+    (``h-7304c7f1c362``).
     """
     root_res = Path(root).resolve()
+    # s4 family, A16 expansion (wave 6, operator ruling (a) — supersedes the
+    # Assignment-4 CLI-side adjudication): the Write-Policy directive gate is
+    # enforced HERE, fail-closed — a bare call refuses before any plan read,
+    # sha verification, or mutation (the CLI keeps its own gate and passes
+    # confirm through; restore_tune_plan is the in-module precedent; the s2
+    # confirm_sha256 binding is UNTOUCHED — sanction condition).
+    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    if not auth["allowed"]:
+        return dict(auth["refusal"])
+
     try:
         raw_plan = Path(plan_path).read_bytes()
     except OSError as exc:
@@ -880,10 +900,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "analyze":
             result = analyze_friction(root)
         elif args.command == "apply":
-            # v1.2 §B (s2): Write-Policy gate on the CLI apply surface, BEFORE
-            # any mutation (activation: engages when policies/work.md exists).
-            # The gate stays CLI-side by adjudicated design (Assignment 4);
-            # the LIBRARY binding is confirm_sha256 (bare calls fail closed).
+            # v1.2 §B (s2) + A16 (wave 6, operator ruling (a) — supersedes the
+            # Assignment-4 CLI-side adjudication): TWO-LAYER enforcement (the
+            # JC-5 / restore-branch shape) — the CLI gate stays (defense-in-
+            # depth) and confirm passes through to the library directive gate
+            # (a bare call under deny is REFUSED there). The s2
+            # confirm_sha256 binding is UNTOUCHED.
             auth = authorize_write(root, confirm=bool(args.confirm_write))
             if not auth["allowed"]:
                 result = dict(auth["refusal"])
@@ -894,6 +916,7 @@ def main(argv: list[str] | None = None) -> int:
                     Path(args.plan),
                     confirm_sha256=args.confirm_sha256,
                     write_log=write_log,
+                    confirm=bool(args.confirm_write),
                 )
                 result.update(write_log)
         else:

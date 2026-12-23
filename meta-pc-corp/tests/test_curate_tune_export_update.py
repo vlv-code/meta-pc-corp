@@ -3769,6 +3769,364 @@ class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
             res = migrate_apply(self.root, self.root, absent)
         self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
 
+    # ---- A16 (wave 6, operator ruling (a)): archive_item joins the s4 gate ----
+    # family. JC-5-shape library enforcement: the bare refusal precedes ANY
+    # path resolution, read, or mutation (zero-mutation leg below); confirm
+    # carries the authorization (env deliberately empty); the CLI leg gates +
+    # passes confirm through (two-layer, the promote branch precedent).
+
+    def test_archive_item_bare_refused_under_deny(self) -> None:
+        from scripts.curate_inbox import archive_item
+
+        src = self.root / "inbox" / "dump.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("# dump\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = archive_item(self.root, "inbox/dump.txt")
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertTrue(src.is_file(), "refusal must leave the source untouched")
+        # zero-mutation leg: no copy of the source reached the archive (the
+        # archive/ dirs are template-scaffolded — presence proves nothing).
+        arch_dir = self.root / "archive" / "inbox"
+        dumped = list(arch_dir.glob("*dump*")) if arch_dir.is_dir() else []
+        self.assertEqual(dumped, [], "refusal must perform zero mutations")
+
+    def test_archive_item_authorized_leg_under_deny(self) -> None:
+        # confirm=True carries the authorization (env deliberately empty):
+        # the move succeeds and carries the write-log fragment.
+        from scripts.curate_inbox import archive_item
+
+        src = self.root / "inbox" / "dump2.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("# dump2\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = archive_item(self.root, "inbox/dump2.txt", confirm=True)
+        self.assertEqual(res["status"], "ARCHIVED", res)
+        self.assertFalse(src.exists())
+        self.assertTrue((self.root / "archive" / "inbox").is_dir())
+        self.assertEqual(res.get("write_authorization"), "flag")
+
+    def test_archive_cli_refusal_and_passthrough_under_deny(self) -> None:
+        # CLI legs (two-layer): bare archive -> refusal rc=1 + zero mutations;
+        # --confirm-write passes the gate through to the library (rc=0).
+        import scripts.curate_inbox as curate_mod
+
+        src = self.root / "inbox" / "dump3.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("# dump3\n", encoding="utf-8")
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = curate_mod.main(
+                    [
+                        "archive", "--root", str(self.root),
+                        "--path", "inbox/dump3.txt", "--json",
+                    ]
+                )
+        self.assertEqual(rc, 1, err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["status"], "REFUSED_WRITE_POLICY")
+        self.assertTrue(src.is_file(), "CLI refusal must leave the source untouched")
+
+        out2, err2 = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out2), redirect_stderr(err2):
+                rc2 = curate_mod.main(
+                    [
+                        "archive", "--root", str(self.root),
+                        "--path", "inbox/dump3.txt", "--confirm-write", "--json",
+                    ]
+                )
+        self.assertEqual(rc2, 0, err2.getvalue())
+        self.assertEqual(json.loads(out2.getvalue())["status"], "ARCHIVED")
+
+    def test_archive_gate_inactive_allows_bare_call(self) -> None:
+        # Adversarial boundary: with NO work.md the gate is inactive — a bare
+        # archive call is allowed and carries no write-log fragment.
+        from scripts.curate_inbox import archive_item
+
+        (self.root / "policies" / "work.md").unlink()
+        src = self.root / "inbox" / "dump4.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("# dump4\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = archive_item(self.root, "inbox/dump4.txt")
+        self.assertEqual(res["status"], "ARCHIVED", res)
+        self.assertNotIn("write_authorization", res)
+
+    # ---- A16 (wave 6, operator ruling (a)): the update_attic restore pair ----
+    # joins the s4 gate family. The RED contract is the DEMONSTRATED bypass
+    # shape from the probe inventory: valid synthetic journal/manifest fixtures
+    # mutated under deny (RESTORED bare). JC-5-shape: the refusal precedes any
+    # journal/manifest read or mutation; confirm carries the authorization.
+
+    def _tree_snapshot(self) -> dict[str, str]:
+        return {
+            str(p.relative_to(self.root)): p.read_text(encoding="utf-8")
+            for p in sorted(self.root.rglob("*"))
+            if p.is_file()
+        }
+
+    def test_restore_update_bare_refused_under_deny(self) -> None:
+        # Gate-first ordering: the refusal precedes the journal read (an
+        # ERROR journal-not-found would prove validation ran ungated first).
+        from scripts.update_attic import restore_update
+
+        absent = Path(self._tmp.name) / "no-such-journal.json"
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = restore_update(self.root, absent)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+
+    def test_restore_update_valid_journal_bypass_pinned(self) -> None:
+        from scripts.update_attic import restore_update
+
+        snap_dir = self.root / ".attic" / "reports" / "update-snapshots" / "synthetic"
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        (snap_dir / "before.py").write_text(
+            "# before\nPROBE = 'before'\n", encoding="utf-8"
+        )
+        managed = self.root / ".attic" / "scripts" / "probe-restore.py"
+        managed.parent.mkdir(parents=True, exist_ok=True)
+        managed.write_text("# current\nPROBE = 'current'\n", encoding="utf-8")
+        journal = Path(self._tmp.name) / "journal.json"
+        journal.write_text(
+            json.dumps(
+                {
+                    "snapshot_dir": ".attic/reports/update-snapshots/synthetic",
+                    "entries": [
+                        {
+                            "path": ".attic/scripts/probe-restore.py",
+                            "existed": True,
+                            "snapshot_file": "before.py",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        before = self._tree_snapshot()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = restore_update(self.root, journal)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertEqual(
+            self._tree_snapshot(), before, "bare refusal must perform zero mutations"
+        )
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res_ok = restore_update(self.root, journal, confirm=True)
+        self.assertEqual(res_ok["status"], "RESTORED", res_ok)
+        self.assertEqual(managed.read_text(encoding="utf-8"), "# before\nPROBE = 'before'\n")
+
+    def test_migrate_restore_valid_manifest_bypass_pinned(self) -> None:
+        from scripts.update_attic import migrate_restore
+
+        stamp_dir = (
+            self.root / ".attic" / "reports" / "update-snapshots" / "migration-a16"
+        )
+        stamp_dir.mkdir(parents=True, exist_ok=True)
+        victim = self.root / ".attic" / "scripts" / "probe-mig.py"
+        victim.parent.mkdir(parents=True, exist_ok=True)
+        victim.write_text("# created by migration\n", encoding="utf-8")
+        manifest = stamp_dir / "manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "state": "IN_PROGRESS",
+                    "entries": [
+                        {"action": "create", "path": ".attic/scripts/probe-mig.py"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        before = self._tree_snapshot()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = migrate_restore(self.root, manifest)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertEqual(
+            self._tree_snapshot(), before, "bare refusal must perform zero mutations"
+        )
+
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res_ok = migrate_restore(self.root, manifest, confirm=True)
+        self.assertEqual(res_ok["status"], "RESTORED", res_ok)
+        self.assertFalse(victim.exists())
+        self.assertEqual(
+            json.loads(manifest.read_text(encoding="utf-8"))["state"], "ROLLED_BACK"
+        )
+
+    def test_restore_cli_refusal_and_passthrough_under_deny(self) -> None:
+        # CLI legs (two-layer): bare restore -> refusal rc=1; --confirm-write
+        # passes through to the library (missing journal -> ERROR rc=2 — proof
+        # the gate opened and validation ran, not a restore success).
+        import scripts.update_attic as update_mod
+
+        absent = Path(self._tmp.name) / "no-such-journal.json"
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = update_mod.main(
+                    [
+                        "restore", "--root", str(self.root),
+                        "--journal", str(absent), "--json",
+                    ]
+                )
+        self.assertEqual(rc, 1, err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["status"], "REFUSED_WRITE_POLICY")
+
+        out2, err2 = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out2), redirect_stderr(err2):
+                rc2 = update_mod.main(
+                    [
+                        "restore", "--root", str(self.root),
+                        "--journal", str(absent), "--confirm-write", "--json",
+                    ]
+                )
+        self.assertEqual(rc2, 2, err2.getvalue())
+        self.assertEqual(json.loads(out2.getvalue())["status"], "ERROR")
+
+    # ---- A16 (wave 6, operator ruling (a)): the export in-workspace output ----
+    # class joins the gate family. Per-surface binding decision (disclosed):
+    # the directive gate is CONDITIONAL — an in-ws out_path would create
+    # workspace content under deny (the demonstrated bypass), while EXTERNAL
+    # out_path targets stay convention-sound (explicit operator argument; the
+    # workspace is read-only during export). The convention leg below pins the
+    # boundary adversarially: the fix must NOT over-gate external exports.
+
+    def test_export_artifact_in_ws_bare_refused_under_deny(self) -> None:
+        from scripts.export_sanitized import export_artifact
+
+        out = self.root / "tools" / "probe-export.md"
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = export_artifact(self.root, "AGENTS.md", out_path=out)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertFalse(out.exists(), "refusal must perform zero writes")
+
+    def test_export_artifact_external_stays_convention_under_deny(self) -> None:
+        # Adversarial boundary: the external out_path class is NOT gated —
+        # bare export under deny still works and keeps the workspace
+        # byte-identical (read-only convention).
+        from scripts.export_sanitized import export_artifact
+
+        before = self._tree_snapshot()
+        ext = Path(self._tmp.name) / "probe-ext.md"
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = export_artifact(self.root, "AGENTS.md", out_path=ext)
+        self.assertEqual(res["status"], "EXPORTED", res)
+        self.assertTrue(ext.is_file())
+        self.assertEqual(
+            self._tree_snapshot(), before, "external export keeps the workspace read-only"
+        )
+
+    def test_export_artifact_in_ws_authorized_leg_under_deny(self) -> None:
+        from scripts.export_sanitized import export_artifact
+
+        out = self.root / "tools" / "probe-export-auth.md"
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = export_artifact(self.root, "AGENTS.md", out_path=out, confirm=True)
+        self.assertEqual(res["status"], "EXPORTED", res)
+        self.assertTrue(out.is_file())
+
+    def test_export_context_pack_in_ws_bare_refused_under_deny(self) -> None:
+        from scripts.export_sanitized import export_context_pack
+
+        out = self.root / "tools" / "probe-pack.md"
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = export_context_pack(self.root, relpaths=["AGENTS.md"], out_path=out)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertFalse(out.exists(), "refusal must perform zero writes")
+
+    def test_export_cli_in_ws_refusal_and_passthrough_under_deny(self) -> None:
+        # CLI legs: bare in-ws export -> refusal rc=1 + zero writes;
+        # --confirm-write passes the authorization through (rc=0).
+        import scripts.export_sanitized as export_mod
+
+        out = self.root / "tools" / "probe-cli.md"
+        argv_base = [
+            "artifact", "--root", str(self.root), "--path", "AGENTS.md",
+            "--out", str(out), "--json",
+        ]
+        out_c, err_c = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out_c), redirect_stderr(err_c):
+                rc = export_mod.main(list(argv_base))
+        self.assertEqual(rc, 1, err_c.getvalue())
+        self.assertEqual(json.loads(out_c.getvalue())["status"], "REFUSED_WRITE_POLICY")
+        self.assertFalse(out.exists())
+
+        out2, err2 = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            with redirect_stdout(out2), redirect_stderr(err2):
+                rc2 = export_mod.main(list(argv_base) + ["--confirm-write"])
+        self.assertEqual(rc2, 0, err2.getvalue())
+        self.assertEqual(json.loads(out2.getvalue())["status"], "EXPORTED")
+        self.assertTrue(out.exists())
+
+    # ---- A16 (wave 6, SANCTIONED item 5 — pin edit #4, h-7304c7f1c362): ----
+    # apply_tune_plan's directive gate moves INTO the library (JC-5 shape;
+    # the operator ruling (a) supersedes the Assignment-4 CLI-side
+    # adjudication). The s2 confirm_sha256 binding stays UNTOUCHED: an
+    # authorized call with a bad sha still fails closed REFUSED_CONFIRM.
+
+    def test_apply_tune_plan_bare_refused_under_deny(self) -> None:
+        import hashlib
+
+        from scripts.tune_attic import apply_tune_plan
+
+        orig = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        plan = Path(self._tmp.name) / "plan.json"
+        plan.write_text(
+            json.dumps(
+                {
+                    "plan_id": "a16-apply",
+                    "edits": [{"path": "AGENTS.md", "content": orig + "\n<!-- a16 -->\n"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        sha = hashlib.sha256(plan.read_bytes()).hexdigest()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = apply_tune_plan(self.root, plan, confirm_sha256=sha)
+        self.assertEqual(res["status"], "REFUSED_WRITE_POLICY", res)
+        self.assertEqual(
+            (self.root / "AGENTS.md").read_text(encoding="utf-8"),
+            orig,
+            "bare refusal must perform zero mutations",
+        )
+
+    def test_apply_tune_plan_authorized_leg_keeps_s2_binding(self) -> None:
+        # confirm=True carries the directive authorization (env deliberately
+        # empty) -> APPLIED; the s2 sha binding is untouched -> a bad sha on
+        # an authorized call still fails closed REFUSED_CONFIRM.
+        import hashlib
+
+        from scripts.tune_attic import apply_tune_plan
+
+        orig = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        plan = Path(self._tmp.name) / "plan2.json"
+        plan.write_text(
+            json.dumps(
+                {
+                    "plan_id": "a16-apply2",
+                    "edits": [{"path": "AGENTS.md", "content": orig + "\n<!-- a16b -->\n"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        sha = hashlib.sha256(plan.read_bytes()).hexdigest()
+        with mock.patch.dict(os.environ, {"ATTIC_ALLOW_WRITE": ""}):
+            res = apply_tune_plan(self.root, plan, confirm_sha256=sha, confirm=True)
+            self.assertEqual(res["status"], "APPLIED", res)
+            bad = apply_tune_plan(self.root, plan, confirm_sha256="f" * 64, confirm=True)
+            self.assertEqual(bad["status"], "REFUSED_CONFIRM", bad)
+        self.assertEqual(
+            (self.root / "AGENTS.md").read_text(encoding="utf-8"),
+            orig + "\n<!-- a16b -->\n",
+        )
+
     def test_authorized_promote_draft_carries_fragment(self) -> None:
         from scripts.curate_inbox import promote_draft
 
