@@ -1200,13 +1200,145 @@ def _candidate_tokenizations(seg: str) -> list[list[str]]:
     return token_sets
 
 
+def _posix_naive_fallback(seg: str) -> bool:
+    """True when the POSIX tokenizer can only fall back to the naive split.
+
+    A20 H4 prereq (ii): ``shlex`` raises on the segment (trailing/invalid
+    backslash — ``No escaped character``) and the segment carries
+    backslashes: the naive ``seg.split()`` fragments escape-adjacent values
+    (``foo\\ bar`` → ``foo\\`` + ``bar``), so any target read from it is
+    untrustworthy. The sibling artifact class (P09 proper, re-derived in
+    A20): ``shlex`` SUCCEEDS but the escaped space swallows the
+    subcommand token, hiding push from the posix view — that shape is
+    caught by the value-adjacent-backslash rule below, not by this one.
+    """
+    if "\\" not in seg:
+        return False
+    try:
+        shlex.split(seg, posix=True)
+    except ValueError:
+        return True
+    return False
+
+
+def _value_adjacent_backslash(subargs: list[str], target: str) -> bool:
+    """True when the token immediately before the extracted target ends
+    with a backslash — the P09 fragment signature (an escaped-space option
+    value split mid-value, its trailing fragment read as the push target)."""
+    try:
+        idx = subargs.index(target)
+    except ValueError:
+        return False
+    return idx > 0 and subargs[idx - 1].endswith("\\")
+
+
+def _reconciled_push_denial(
+    policy: AccessPolicy, seg: str, tokenizations: list[list[str]]
+) -> str | None:
+    """A20 H4 strict name-push denial — the cross-view reconciled reading.
+
+    Design authority: T5 research packet ``h-31a849b6729e`` §2-§3, adopted
+    by kickoff ``h-975d3a5aae8e`` (operator «делаем»). Under
+    ``git_remote_policy: allowlist`` a NAME-like push target is no longer a
+    silent no-op: a remote name is statically unresolvable to a URL, and
+    the destination may be pre-configured OUTSIDE the session.
+
+    Reconciliation semantics (prereq (i)):
+      * any URL-like reading across the candidate tokenizations decides the
+        URL class — checked against the allowlist (a fragment URL outside
+        the list still denies; an internal URL keeps the L1048-class alive:
+        the windows fragment never becomes the target while a posix URL
+        reading lives);
+      * else all-same clean NAME readings → the strict name check denies
+        (the sanctioned contract-change class);
+      * else (suspect fragment / conflicting readings) the target is
+        INDETERMINATE → fail-closed denial with an honest reason
+        (prereq (ii)).
+
+    Suspect rules: a value-adjacent backslash token before the target, or
+    a posix naive-fallback on a backslash-bearing segment. Reasons never
+    echo the segment (the reason-residue discipline). Policy guards: the
+    parse_error / forbid / empty-allowlist lanes deny first with their own
+    honest reasons — this layer only adds the allowlist name class. A
+    no-target push (bare ``git push``) is a strict no-op (P11/P12).
+    """
+    if policy.parse_error:
+        return None
+    if policy.git_remote_policy != "allowlist":
+        return None
+    if not policy.allowed_git_remotes:
+        # The empty-allowlist lane denies with its own reason first.
+        return None
+
+    urls: list[str] = []
+    names: list[tuple[str, bool]] = []
+    for tokens in tokenizations:
+        git_args = _unwrap_git_tokens(tokens)
+        if git_args is None:
+            continue
+        subcmd, subargs = _extract_git_subcommand(git_args)
+        if subcmd != "push":
+            continue
+        target = _extract_git_push_target(subargs)
+        if target is None:
+            continue  # no target: strict no-op for this reading (P11/P12).
+        if _looks_like_git_url(target):
+            urls.append(target)
+        else:
+            suspect = _posix_naive_fallback(seg) or _value_adjacent_backslash(
+                subargs, target
+            )
+            names.append((target, suspect))
+
+    if urls:
+        for url in urls:
+            if not _matches_any_glob(url, policy.allowed_git_remotes):
+                return f"git push target '{url}' is not in allowed_git_remotes"
+        return None
+
+    if names:
+        if any(suspect for _name, suspect in names):
+            return (
+                "git push target is INDETERMINATE (backslash-escape "
+                "fragmentation suspect) — denied fail-closed under "
+                "git_remote_policy: allowlist"
+            )
+        unique = {name for name, _suspect in names}
+        if len(unique) > 1:
+            return (
+                "git push target is INDETERMINATE (conflicting name readings "
+                "across views) — denied fail-closed under "
+                "git_remote_policy: allowlist"
+            )
+        name = next(iter(unique))
+        if not _matches_any_glob(name, policy.allowed_git_remotes):
+            return (
+                f"git push to remote name '{name}' is denied under "
+                "git_remote_policy: allowlist — a remote name is statically "
+                "unresolvable to a URL; push an allowlisted URL explicitly"
+            )
+        return None
+
+    return None
+
+
 def check_shell_command(policy: AccessPolicy, command: str) -> dict[str, object]:
     """Validate a shell command against security invariants and ``git_remote_policy``."""
     segments = _collect_all_segments(command)
     policy_reason: str | None = None
 
     for seg in segments:
-        for tokens in _candidate_tokenizations(seg):
+        token_sets = _candidate_tokenizations(seg)
+        # A20 H4 strict name-push denial (prereqs (i)+(ii), T5 packet
+        # h-31a849b6729e / kickoff h-975d3a5aae8e): one reconciled
+        # cross-view reading per segment, fed through the DEFERRED
+        # conditional path so parse_error / unconditional / leak
+        # precedence is preserved. The per-tokenization URL check in
+        # _check_git_segment stays as defense in depth.
+        push_denial = _reconciled_push_denial(policy, seg, token_sets)
+        if push_denial and policy_reason is None:
+            policy_reason = push_denial
+        for tokens in token_sets:
             leak_err = _check_token_dump(seg, tokens)
             if leak_err:
                 return {"decision": "deny", "reason": leak_err}
