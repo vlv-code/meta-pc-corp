@@ -16,12 +16,22 @@ Wave U lane U3: --prompts scopes the run to the stored role prompts
 (.agents/team/*/system_prompt.md) — renders of templates/team/system_prompt.md
 that a launch sends verbatim. The pass names every template rule a stored
 prompt lost and repairs it rule by rule; it is the only sanctioned re-sync.
+
+A19 T3(c) (packet h-54ab75795eda §2 option (c); DOCUMENTED WRAPPER DEVIATION —
+sanction h-a506c684fcc7): --write is provenance-aware. A mirror copy under
+.agents/skills/ whose bytes still match the framework-lock installed hash was
+freshly engine-updated and is NOT mirrored over from a stale root canonical
+copy (the rollback class, hash-proven 2026-12-18 + live census 2026-12-23);
+the run reports it as reverse drift instead. Mirroring proceeds only for
+components whose .agents copy is not lock-fresh. The check passes are
+unchanged — the same disk==lock discipline the engine migrate op uses.
 """
 
 from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -116,12 +126,111 @@ def sync_skill_resources(
     return in_sync, drift_messages
 
 
+# A19 T3(c) provenance guard — the engine's .agents/framework-lock.json
+# records the installed hash of every component it deployed. A mirror copy
+# under .agents/skills/ whose bytes still match that hash is engine-fresh;
+# the root canonical copy may be stale (the 2026-12-18 split-brain census:
+# engine updates route to .agents/skills/ while root skills/ stays behind),
+# and mirroring root over a lock-fresh mirror ROLLS BACK the engine update.
+# The guard preserves such copies and reports reverse drift instead;
+# mirroring proceeds only for components whose .agents copy is not
+# lock-fresh. Lock posture — J7 as amended by the veto-window ruling
+# h-43f7cdf00e99: an ABSENT lock stays inert (a distribution checkout
+# carries no .agents/ at all, and the hazard needs the provenance to be
+# provable); a PRESENT-but-unparseable lock FAILS CLOSED — the loader
+# raises _CorruptLockError and the --write lane refuses with an honest
+# diagnostic before any sync (unguarded mirroring on corrupt provenance
+# data is the fallback-masking class).
+class _CorruptLockError(RuntimeError):
+    """The framework lock is present but unparseable — provenance unknown.
+
+    The message names the lock's repo-relative path; run_sync raises it
+    pre-flight and main() turns it into the CLI refusal (fail closed).
+    """
+
+
+def _load_lock_installed(repo_root: Path) -> Dict[str, str]:
+    """Target-relative path -> installed_sha256 from .agents/framework-lock.json.
+
+    {} when the lock is ABSENT (the guard stays inert and --write behaves
+    exactly as before). Raises _CorruptLockError when the lock is PRESENT
+    but cannot be read or parsed. Entry-level junk (a component without a
+    usable target/hash pair) is skipped — partial data is parseable data;
+    the file/JSON/shape level is what corrupt means here.
+    """
+    path = repo_root / ".agents" / "framework-lock.json"
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        raise _CorruptLockError(".agents/framework-lock.json") from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise _CorruptLockError(".agents/framework-lock.json") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("components"), list):
+        raise _CorruptLockError(".agents/framework-lock.json")
+    installed: Dict[str, str] = {}
+    for comp in data.get("components", []):
+        if not isinstance(comp, dict):
+            continue
+        target = comp.get("target")
+        digest = comp.get("installed_sha256")
+        if isinstance(target, str) and target and isinstance(digest, str) and digest:
+            installed[target.replace("\\", "/")] = digest
+    return installed
+
+
+def _lock_fresh_mirrors(repo_root: Path) -> set:
+    """The .agents/skills/ mirror paths whose current bytes match the
+    lock-recorded installed hash — engine-fresh copies the guard preserves.
+
+    Computed once per write run; the read-only passes never call it, so
+    --check keeps its exact pre-A19 shape.
+    """
+    installed = _load_lock_installed(repo_root)
+    if not installed:
+        return set()
+    agent_skills_dir = repo_root / ".agents" / "skills"
+    if not agent_skills_dir.is_dir():
+        return set()
+    fresh: set = set()
+    for path in sorted(agent_skills_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(repo_root).as_posix()
+        digest = installed.get(rel)
+        if digest is None:
+            continue
+        try:
+            if hashlib.sha256(path.read_bytes()).hexdigest() == digest:
+                fresh.add(rel)
+        except OSError:
+            continue
+    return fresh
+
+
+def _reverse_drift_message(mirror_rel: str) -> str:
+    """The reverse-drift report line for one preserved lock-fresh mirror."""
+    return (
+        f"Reverse drift: preserved lock-fresh mirror {mirror_rel} "
+        "(bytes match the framework-lock installed hash — the engine copy is "
+        "newer than root canonical); NOT mirrored; reconcile root via the "
+        "engine update flow"
+    )
+
+
 def sync_skill_mirroring(
     repo_root: Path, write: bool = False
 ) -> Tuple[bool, List[str]]:
     """
     Ensures that every skill in skills/*/SKILL.md has an identical copy in .agents/skills/*/SKILL.md.
     Returns (in_sync, list_of_drift_messages).
+
+    A19 T3(c): under write, a mirror whose bytes match the framework-lock
+    installed hash is preserved and reported as reverse drift instead of
+    being mirrored over; the check passes report raw byte drift as before.
     """
     drift_messages: List[str] = []
     skills_dir = repo_root / "skills"
@@ -143,6 +252,10 @@ def sync_skill_mirroring(
     if not write and not any(agent_skills_dir.glob("*/SKILL.md")):
         return True, []
 
+    # A19 T3(c): the provenance guard is a WRITE-path concern only — the
+    # check passes keep reporting raw byte drift exactly as before.
+    lock_fresh = _lock_fresh_mirrors(repo_root) if write else frozenset()
+
     for skill_file in sorted(skills_dir.glob("*/SKILL.md")):
         skill_name = skill_file.parent.name
         mirror_file = agent_skills_dir / skill_name / "SKILL.md"
@@ -159,13 +272,18 @@ def sync_skill_mirroring(
                 mirror_res = agent_skills_dir / skill_name / "resources" / res_file.name
                 res_bytes = res_file.read_bytes()
                 if not mirror_res.is_file() or mirror_res.read_bytes() != res_bytes:
-                    drift_messages.append(
-                        f"Drift: .agents/skills/{skill_name}/resources/{res_file.name} "
-                        f"is out of sync with skills/{skill_name}/resources/{res_file.name}"
-                    )
-                    if write:
-                        mirror_res.parent.mkdir(parents=True, exist_ok=True)
-                        mirror_res.write_bytes(res_bytes)
+                    mirror_res_rel = mirror_res.relative_to(repo_root).as_posix()
+                    if write and mirror_res_rel in lock_fresh:
+                        # A19 T3(c): engine-fresh copy — preserved, not mirrored over.
+                        drift_messages.append(_reverse_drift_message(mirror_res_rel))
+                    else:
+                        drift_messages.append(
+                            f"Drift: .agents/skills/{skill_name}/resources/{res_file.name} "
+                            f"is out of sync with skills/{skill_name}/resources/{res_file.name}"
+                        )
+                        if write:
+                            mirror_res.parent.mkdir(parents=True, exist_ok=True)
+                            mirror_res.write_bytes(res_bytes)
 
         # References ship WITH the skill (Wave Z2-B progressive disclosure):
         # mirror skills/<name>/references/* into .agents/skills/<name>/references/*.
@@ -177,13 +295,18 @@ def sync_skill_mirroring(
                 mirror_ref = agent_skills_dir / skill_name / "references" / ref_file.name
                 ref_bytes = ref_file.read_bytes()
                 if not mirror_ref.is_file() or mirror_ref.read_bytes() != ref_bytes:
-                    drift_messages.append(
-                        f"Drift: .agents/skills/{skill_name}/references/{ref_file.name} "
-                        f"is out of sync with skills/{skill_name}/references/{ref_file.name}"
-                    )
-                    if write:
-                        mirror_ref.parent.mkdir(parents=True, exist_ok=True)
-                        mirror_ref.write_bytes(ref_bytes)
+                    mirror_ref_rel = mirror_ref.relative_to(repo_root).as_posix()
+                    if write and mirror_ref_rel in lock_fresh:
+                        # A19 T3(c): engine-fresh copy — preserved, not mirrored over.
+                        drift_messages.append(_reverse_drift_message(mirror_ref_rel))
+                    else:
+                        drift_messages.append(
+                            f"Drift: .agents/skills/{skill_name}/references/{ref_file.name} "
+                            f"is out of sync with skills/{skill_name}/references/{ref_file.name}"
+                        )
+                        if write:
+                            mirror_ref.parent.mkdir(parents=True, exist_ok=True)
+                            mirror_ref.write_bytes(ref_bytes)
 
         if not mirror_file.is_file():
             drift_messages.append(
@@ -205,13 +328,18 @@ def sync_skill_mirroring(
         mirrored_bytes = mirror_file.read_bytes()
 
         if canonical_bytes != mirrored_bytes:
-            drift_messages.append(
-                f"Drift: .agents/skills/{skill_name}/SKILL.md is out of sync with skills/{skill_name}/SKILL.md"
-            )
-            if write:
-                # Byte-exact rewrite (EOL contract, same as the resource
-                # path above): write_bytes keeps LF canonical on Windows.
-                mirror_file.write_bytes(canonical_bytes)
+            mirror_rel = mirror_file.relative_to(repo_root).as_posix()
+            if write and mirror_rel in lock_fresh:
+                # A19 T3(c): engine-fresh copy — preserved, not mirrored over.
+                drift_messages.append(_reverse_drift_message(mirror_rel))
+            else:
+                drift_messages.append(
+                    f"Drift: .agents/skills/{skill_name}/SKILL.md is out of sync with skills/{skill_name}/SKILL.md"
+                )
+                if write:
+                    # Byte-exact rewrite (EOL contract, same as the resource
+                    # path above): write_bytes keeps LF canonical on Windows.
+                    mirror_file.write_bytes(canonical_bytes)
 
     in_sync = len(drift_messages) == 0
     return in_sync, drift_messages
@@ -1204,6 +1332,15 @@ def run_sync(
       2. Mirror skills/ (SKILL.md + resources/) into .agents/skills/.
       3. (Optional) Mirror skills/ into global_dir.
     """
+    # A19 T3(c): the corrupt-lock pre-flight — the write lane fails CLOSED
+    # before any sync (ruling h-43f7cdf00e99): zero mirrors touched AND
+    # zero resource writes, instead of silently degrading to unguarded
+    # mirroring on corrupt provenance. _load_lock_installed raises the same
+    # error for direct sync_skill_mirroring callers (defense in depth);
+    # main() turns it into the honest refusal diagnostic.
+    if write:
+        _load_lock_installed(repo_root)
+
     all_drifts: List[str] = []
 
     res_ok, res_drifts = sync_skill_resources(repo_root, write=write)
@@ -1280,22 +1417,45 @@ def main(argv: Optional[List[str]] = None) -> int:
             sync_stored_prompts(repo_root, write=args.write), write=args.write
         )
 
-    in_sync, drifts = run_sync(repo_root, write=args.write, global_dir=global_dir)
+    try:
+        in_sync, drifts = run_sync(repo_root, write=args.write, global_dir=global_dir)
+    except _CorruptLockError as corrupt:
+        # A19 T3(c) — J7 as amended (ruling h-43f7cdf00e99): fail closed
+        # with an honest diagnostic; nothing was synced (the pre-flight
+        # raised before the first write).
+        sys.stderr.write(
+            f"Template Synchronizer: FAILED — {corrupt} is present but "
+            "cannot be read or parsed: engine provenance is unknown, so "
+            "--write refuses and mirrors nothing (fail closed). Restore the "
+            "lock through the engine update flow, or remove it only if this "
+            "checkout is not engine-managed.\n"
+        )
+        return 1
 
     if args.write:
         # Audit §9: unrecoverable errors (missing canonical templates/skills,
         # missing embedded blocks) must yield a non-zero exit — never a
         # success message — and --write must re-verify its own result.
         fatal = [d for d in drifts if d.startswith("Missing") or d.startswith("Error")]
-        fixed = [d for d in drifts if d not in fatal]
+        # A19 T3(c): reverse drift = preserved lock-fresh mirrors — the
+        # guard's intended outcome; reported (J1/J2), never counted as
+        # fixed or as unresolved.
+        reverse = [d for d in drifts if d.startswith("Reverse drift")]
+        fixed = [d for d in drifts if d not in fatal and d not in reverse]
 
         unresolved: List[str] = []
         if fixed and not fatal:
             recheck_ok, recheck_drifts = run_sync(
                 repo_root, write=False, global_dir=global_dir
             )
-            if not recheck_ok:
-                unresolved = recheck_drifts
+            # A19 T3(c): the recheck runs the UNGUARDED check pass — a
+            # preserved lock-fresh mirror still reads as raw drift there.
+            # It is the intended outcome, so filter by the same freshness
+            # proof the write pass used (not a failure).
+            preserved = _lock_fresh_mirrors(repo_root)
+            unresolved = [
+                d for d in recheck_drifts if not any(m in d for m in preserved)
+            ]
 
         if fatal or unresolved:
             for d in fatal:
@@ -1312,7 +1472,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             sys.stdout.write(f"Template Synchronizer: Successfully synchronized {len(fixed)} item(s):\n")
             for d in fixed:
                 sys.stdout.write(f"  [OK] {d}\n")
-        else:
+        if reverse:
+            sys.stdout.write(
+                f"Template Synchronizer: preserved {len(reverse)} lock-fresh mirror "
+                "item(s) — reverse drift (engine copy newer than root canonical; "
+                "NOT mirrored; reconcile root via the engine update flow):\n"
+            )
+            for d in reverse:
+                sys.stdout.write(f"  [KEPT] {d}\n")
+        if not fixed and not reverse:
             sys.stdout.write("Template Synchronizer: All templates and mirrored skills are already up to date.\n")
         return 0
 
