@@ -2664,5 +2664,174 @@ class TestUserBookPrivacyBoundary(unittest.TestCase):
             )
 
 
+class TestTrackedDirtWarning(unittest.TestCase):
+    """A19 / T1.2(b) (packet h-a506c684fcc7; design authority h-35cbafbf69aa
+    §1 item-2 option (b); execution rulings h-43f7cdf00e99 §1 J3/J4): the
+    dirt-aware honesty signal of tracked mode.
+
+    Tracked mode judges the WORKTREE bytes of the tracked set while the
+    push-verdict lane judges committed content — the flip class: a worktree
+    edit makes the tracked verdict silently non-representative of HEAD. The
+    signal reports, in the JSON payload, how many tracked paths differ from
+    HEAD (staged + unstaged + deleted). Informational only: status / counts
+    / findings never change because of it (zero verdict change), and the key
+    is STRICT to audit_mode == "tracked" — the tracked+untracked sweep lane
+    and the walk fallback keep their exact shapes (J3). Present-with-0 when
+    determinable and clean; ABSENT when git cannot answer, e.g. unborn HEAD
+    (J4).
+
+    Fixture discipline: local git repos ONLY — NO network, NO real remote
+    anywhere in this class (R8 attestation, same as TestPushVerdictLane).
+    """
+
+    def _run_cli(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(REPO_ROOT / "scripts" / "check_privacy.py"),
+                "--profile", "portable-export",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+
+    def _audit(self, root: Path, *extra: str) -> dict:
+        proc = self._run_cli("--audit-tree", "--root", str(root), "--json", *extra)
+        payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
+        payload["_rc"] = proc.returncode
+        return payload
+
+    def _git(self, cwd: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+
+    def _repo(self, root: Path) -> None:
+        root.mkdir(parents=True, exist_ok=True)
+        self._git(root, "init", "-q", "-b", "main")
+        self._git(root, "config", "user.name", "dirt-test")
+        self._git(root, "config", "user.email", "dirt-test@example.invalid")
+        (root / "note.md").write_text("# Clean note\n", encoding="utf-8")
+        self._git(root, "add", "note.md")
+        proc = self._git(root, "commit", "-qm", "fixture")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_clean_tree_reports_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._repo(root)
+            payload = self._audit(root)
+            self.assertEqual(payload["status"], "CLEAN")
+            self.assertEqual(payload["audit_mode"], "tracked")
+            self.assertEqual(payload["dirty_tracked_files"], 0)
+
+    def test_dirty_worktree_reports_count_verdict_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._repo(root)
+            clean = self._audit(root)
+            # The flip class: a worktree edit while the committed content
+            # stays judged CLEAN — the signal must make the divergence
+            # visible WITHOUT touching any verdict field.
+            (root / "note.md").write_text(
+                "# Clean note\n# worktree edit\n", encoding="utf-8"
+            )
+            dirty = self._audit(root)
+            self.assertEqual(dirty["dirty_tracked_files"], 1)
+            for key in ("status", "counts", "findings", "scanned_files", "audit_mode"):
+                self.assertEqual(
+                    dirty[key], clean[key], f"verdict field {key} changed with dirt"
+                )
+            self.assertEqual(dirty["status"], "CLEAN")
+            self.assertEqual(dirty["counts"], {"BLOCK": 0, "REVIEW": 0})
+
+    def test_verdict_follows_content_not_git_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._repo(root)
+            (root / "note.md").write_text(
+                "# Clean note\n# worktree edit\n", encoding="utf-8"
+            )
+            dirty = self._audit(root)
+            self._git(root, "add", "note.md")
+            self._git(root, "commit", "-qm", "land the edit")
+            landed = self._audit(root)
+            # Same worktree content, different git state: the verdict is
+            # identical; only the dirt signal moves (1 -> 0).
+            for key in ("status", "counts", "findings", "scanned_files"):
+                self.assertEqual(
+                    dirty[key], landed[key],
+                    f"verdict field {key} moved with git state",
+                )
+            self.assertEqual(dirty["dirty_tracked_files"], 1)
+            self.assertEqual(landed["dirty_tracked_files"], 0)
+
+    def test_staged_dirt_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._repo(root)
+            (root / "note.md").write_text(
+                "# Clean note\n# staged edit\n", encoding="utf-8"
+            )
+            self._git(root, "add", "note.md")
+            payload = self._audit(root)
+            self.assertEqual(payload["dirty_tracked_files"], 1)
+            self.assertEqual(payload["status"], "CLEAN")
+
+    def test_deletion_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._repo(root)
+            (root / "second.md").write_text("# second\n", encoding="utf-8")
+            self._git(root, "add", "second.md")
+            self._git(root, "commit", "-qm", "two files")
+            (root / "second.md").unlink()
+            payload = self._audit(root)
+            self.assertEqual(payload["dirty_tracked_files"], 1)
+            self.assertEqual(payload["status"], "CLEAN")
+
+    def test_unborn_head_omits_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            root.mkdir(parents=True)
+            self._git(root, "init", "-q", "-b", "main")
+            (root / "note.md").write_text("# Clean note\n", encoding="utf-8")
+            self._git(root, "add", "note.md")
+            # No commit: HEAD does not exist, git diff cannot answer —
+            # the key is absent (J4), the audit itself works unchanged.
+            payload = self._audit(root)
+            self.assertEqual(payload["audit_mode"], "tracked")
+            self.assertNotIn("dirty_tracked_files", payload)
+            self.assertEqual(payload["status"], "CLEAN")
+
+    def test_walk_and_untracked_modes_omit_key(self):
+        # J3 strict scope: the key belongs to audit_mode == "tracked" only —
+        # the walk fallback and the tracked+untracked sweep lane keep their
+        # exact pre-A19 JSON shapes.
+        with tempfile.TemporaryDirectory() as tmp:
+            walk_root = Path(tmp) / "plain"
+            walk_root.mkdir()
+            (walk_root / "note.md").write_text("# Clean note\n", encoding="utf-8")
+            payload = self._audit(walk_root)
+            self.assertEqual(payload["audit_mode"], "walk")
+            self.assertNotIn("dirty_tracked_files", payload)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ws"
+            self._repo(root)
+            payload = self._audit(root, "--include-untracked")
+            self.assertEqual(payload["audit_mode"], "tracked+untracked")
+            self.assertNotIn("dirty_tracked_files", payload)
+
+
 if __name__ == "__main__":
     unittest.main()
