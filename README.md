@@ -51,6 +51,16 @@
 3. **Open the workspace in your AI harness:**
    The agent reads `AGENTS.md` and `.attic/index.md` first, recalls prior art with `.attic/scripts/recall.py` (the `Orient → Recall → Reuse → Work → Capture` loop), uses `inbox/` and `tools/drafts/` during work, and records outcomes with `.attic/scripts/record_exp.py`.
 
+4. **The short path an agent walks (plugin install → saved solution → recall in the next chat):**
+   ```bash
+   # a) step 1 (or the init-attic skill) provisions the workspace and deploys .attic/scripts/
+   cd ~/corp-attic
+   # b) capture the solved problem IN THIS SESSION (explicit Write-Policy authorization)
+   python .attic/scripts/record_exp.py --root . --kind solution --category "<cat>" --target "<target>" --summary "<problem>" --outcome "<verified fix>" --confirm-write --json
+   # c) in the NEXT chat, same workspace — recall by keywords or by the issued permanent ID
+   python .attic/scripts/recall.py --root . --query "<problem keywords or SOL-0001>"
+   ```
+
 ---
 
 ## Multi-Harness Installation

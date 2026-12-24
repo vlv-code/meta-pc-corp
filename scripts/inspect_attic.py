@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts._common import ATTIC_DIR, SCHEMA_VERSION
+    from scripts._common import ATTIC_DIR, SCHEMA_VERSION, is_attic_delivery_excluded
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
         parse_work_policy,
@@ -30,7 +30,7 @@ try:
     from scripts.task_ledger import read_entries
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from scripts._common import ATTIC_DIR, SCHEMA_VERSION
+    from scripts._common import ATTIC_DIR, SCHEMA_VERSION, is_attic_delivery_excluded
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
         parse_work_policy,
@@ -330,6 +330,13 @@ def _compare_deployed_code(
     drifted: list[str] = []
     try:
         for src in sorted(source_dir.glob("*.py")):
+            # A24 auditor finding #6a (report §6: ONE delivery composition for
+            # init, update, INSPECT and repair): the dev-side tool is never
+            # expected in a deployed book, so it never counts as drift (a
+            # remnant in an older book is check_update's legacy_components
+            # report, not inspect drift).
+            if is_attic_delivery_excluded(src.name):
+                continue
             dep = deployed_dir / src.name
             if not dep.is_file():
                 drifted.append(src.name)

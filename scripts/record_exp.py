@@ -285,9 +285,15 @@ _C2_HEADER_CELLS = 9
 _C2_TRAILING_HEADER = " Created By | Subject | Derived From |"
 _C2_TRAILING_SEP = " --- | --- | --- |"
 
-_INSTALL_ID_RE = re.compile(r"^-\s*installation_identity:\s*(.*?)\s*$", re.MULTILINE)
-_INSTANCE_CODE_RE = re.compile(r"^-\s*instance_code:\s*(\S+)\s*$", re.MULTILINE)
-_IDENTITY_STATUS_RE = re.compile(r"^-\s*status:\s*(\S+)\s*$", re.MULTILINE)
+# A24 auditor finding #2 (v1.4 HANDOFF.ru.md §2): the identity page is parsed
+# LINE-BY-LINE — the three field patterns match a SINGLE line (no MULTILINE):
+# the old whitespace classes could swallow the newline, so the NEXT line's
+# text became the field value — an empty scaffold page issued a structural
+# pseudo-code (identical across independent books) instead of staying
+# honestly UNRESOLVED.
+_INSTALL_ID_RE = re.compile(r"^-\s*installation_identity:\s*(.*?)\s*$")
+_INSTANCE_CODE_RE = re.compile(r"^-\s*instance_code:\s*(\S+)\s*$")
+_IDENTITY_STATUS_RE = re.compile(r"^-\s*status:\s*(\S+)\s*$")
 _INSTANCE_CODE_SHAPE_RE = re.compile(r"^[0-9A-F]{4}$")
 
 
@@ -327,12 +333,35 @@ def build_identity_scaffold() -> str:
     )
 
 
+def _identity_page_fields(text: str) -> dict[str, list[str]]:
+    """A24 #2: line-by-line field extraction for the identity page — every
+    occurrence of each field is KEPT (an ordered list), so duplicate field
+    lines stay visible instead of a silent first-match guess. The field
+    patterns are single-line (no newline-swallow), so the next line's text
+    can never become a value."""
+    fields: dict[str, list[str]] = {
+        "installation_identity": [],
+        "instance_code": [],
+        "status": [],
+    }
+    for line in text.splitlines():
+        for name, pattern in (
+            ("installation_identity", _INSTALL_ID_RE),
+            ("instance_code", _INSTANCE_CODE_RE),
+            ("status", _IDENTITY_STATUS_RE),
+        ):
+            matched = pattern.match(line)
+            if matched is not None:
+                fields[name].append(matched.group(1))
+    return fields
+
+
 def resolve_identity(root_res: Path) -> tuple[str | None, str | None]:
     """Read + verify the local identity page. Returns ``(code, reason)``:
     ``code`` is the 4-char instance token when a configured, ACTIVE,
     derivation-verified identity exists (``reason`` then None); ``(None,
-    reason)`` is the honest UNRESOLVED class (absent / unfilled /
-    decommissioned — R9 status marking, no revocation invented).
+    reason)`` is the honest UNRESOLVED class (absent / unfilled / ambiguous
+    / decommissioned — R9 status marking, no revocation invented).
 
     Raises ``IdentityUnresolved`` for CORRUPT states (unreadable page;
     ``instance_code`` present but not matching the derivation) — fail-closed,
@@ -345,14 +374,22 @@ def resolve_identity(root_res: Path) -> tuple[str | None, str | None]:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise IdentityUnresolved(f"identity page unreadable: {exc}") from exc
-    match = _INSTALL_ID_RE.search(text)
-    literal = match.group(1).strip() if match else ""
+    fields = _identity_page_fields(text)
+    for name, values in fields.items():
+        if len(values) > 1:
+            # A24 #2: duplicate field lines are AMBIGUOUS — fail-closed
+            # UNRESOLVED, never a silent first-match guess.
+            return None, (
+                f"identity page ambiguous: duplicate {name} line — code path "
+                "refused (fail-closed)"
+            )
+    identity_values = fields["installation_identity"]
+    literal = identity_values[0].strip() if identity_values else ""
     if not literal:
         return None, "identity not configured (installation_identity empty)"
     expected = derive_instance_code(literal)
-    code_match = _INSTANCE_CODE_RE.search(text)
-    if code_match is not None:
-        recorded = code_match.group(1).strip()
+    if fields["instance_code"]:
+        recorded = fields["instance_code"][0].strip()
         if (
             not _INSTANCE_CODE_SHAPE_RE.match(recorded)
             or recorded.upper() != expected
@@ -361,8 +398,8 @@ def resolve_identity(root_res: Path) -> tuple[str | None, str | None]:
                 "identity page corrupted: instance_code does not match the "
                 "deterministic derivation — code path refused (fail-closed)"
             )
-    status_match = _IDENTITY_STATUS_RE.search(text)
-    status = status_match.group(1).strip().lower() if status_match else "active"
+    status_values = fields["status"]
+    status = status_values[0].strip().lower() if status_values else "active"
     if status != "active":
         # R9: decommission = status marking on the identity page — the CODE
         # path refuses while bare B1 issuance continues with the advisory.

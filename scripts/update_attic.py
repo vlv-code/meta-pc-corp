@@ -42,9 +42,11 @@ from typing import Any
 try:
     from scripts._common import (
         ATTIC_DIR,
+        ATTIC_DELIVERY_EXCLUDED_SCRIPTS,
         SCHEMA_VERSION,
         atomic_write_text,
         find_attic_root,
+        is_attic_delivery_excluded,
         normalize_relpath,
         utc_now_iso,
         workspace_lock,
@@ -79,9 +81,11 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import (
         ATTIC_DIR,
+        ATTIC_DELIVERY_EXCLUDED_SCRIPTS,
         SCHEMA_VERSION,
         atomic_write_text,
         find_attic_root,
+        is_attic_delivery_excluded,
         normalize_relpath,
         utc_now_iso,
         workspace_lock,
@@ -125,10 +129,15 @@ _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
 PRODUCT_PACKAGE_NAME = "meta-pc-corp"
 IDENTITY_MANIFEST_NAME = "plugin.json"
 
+# A24 auditor finding #6b (v1.4 HANDOFF.ru.md §6): the floor re-pin — recall
+# and the repair surface NEED _realstate.py and repair_attic.py; an incomplete
+# source that lacks them is REFUSED_SOURCE_COMPOSITION, not a silent update
+# (the inventory comment above mandates the same-step re-pin).
 EXPECTED_MANAGED_SCRIPTS = frozenset({
     "__init__.py",
     "_common.py",
     "_privacy.py",
+    "_realstate.py",
     "_toolcards.py",
     "_workpolicy.py",
     "build_index.py",
@@ -143,6 +152,7 @@ EXPECTED_MANAGED_SCRIPTS = frozenset({
     "pref_ledger.py",
     "recall.py",
     "record_exp.py",
+    "repair_attic.py",
     "task_ledger.py",
     "triage_incident.py",
     "tune_attic.py",
@@ -296,6 +306,18 @@ def _verify_source_composition(pkg: Path) -> None:
         else set()
     )
     missing_skills = sorted(EXPECTED_MANAGED_SKILLS - present_skills)
+    # A24 auditor finding #6b: a skill DIRECTORY is not a skill — every
+    # expected skill must carry its SKILL.md payload (the floor covers what
+    # the recalled skills and the repair surface actually NEED to run).
+    if skills_dir.is_dir():
+        missing_skills = sorted(
+            set(missing_skills)
+            | {
+                name
+                for name in EXPECTED_MANAGED_SKILLS
+                if not (skills_dir / name / "SKILL.md").is_file()
+            }
+        )
     if missing_scripts or missing_skills:
         raise SourceCompositionError(
             "source managed composition does not carry the pinned product inventory "
@@ -316,6 +338,11 @@ def _collect_managed_sources(source_repo: Path) -> list[tuple[Path, str]]:
 
     for src in sorted(scripts_dir.glob("*.py"), key=lambda p: p.name):
         if not src.is_file():
+            continue
+        # A24 #6a: ONE delivery composition for init AND update — the dev-side
+        # tool never enters the managed set (remnants in older books are
+        # REPORTED by check_update legacy_components, never managed).
+        if is_attic_delivery_excluded(src.name):
             continue
         dest_rel = f"{ATTIC_DIR}/scripts/{src.name}"
         if _is_managed_relpath(dest_rel):
@@ -472,6 +499,36 @@ def _verify_check_report(
     return None
 
 
+def _legacy_delivery_components(target_res: Path) -> list[dict[str, Any]]:
+    """A24 auditor finding #6a: dev-side tool remnants inside an installed
+    book — REPORTED (path + sha256 + reason), never silently kept as
+    up-to-date and never silently deleted; removal is an explicit operator
+    decision (the repair/migrate surface owns it)."""
+    out: list[dict[str, Any]] = []
+    scripts_dir = target_res / ATTIC_DIR / "scripts"
+    if not scripts_dir.is_dir():
+        return out
+    for name in sorted(ATTIC_DELIVERY_EXCLUDED_SCRIPTS):
+        remnant = scripts_dir / name
+        if remnant.is_file():
+            try:
+                digest: str | None = _sha256_bytes(remnant.read_bytes())
+            except OSError:
+                digest = None
+            out.append(
+                {
+                    "path": f"{ATTIC_DIR}/scripts/{name}",
+                    "sha256": digest,
+                    "reason": (
+                        "dev-side tool outside the delivery composition — "
+                        "deployed by an older init; removal is an explicit "
+                        "operator decision"
+                    ),
+                }
+            )
+    return out
+
+
 def check_update(target: Path, source_repo: Path) -> dict[str, object]:
     """Read-only SHA-256 comparison of managed framework files.
 
@@ -507,6 +564,9 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         "source_resolved": str(pkg),
         "source_fingerprint": _source_fingerprint(sources),
         "expected_before": _expected_before_map(target_res, plan),
+        # A24 #6a: dev-side remnants in the installed book are REPORTED here
+        # (empty list = clean) — the delivery composition never manages them.
+        "legacy_components": _legacy_delivery_components(target_res),
         "migration_drift": {
             "missing_components": inventory["missing_components"],
             "gitignore_missing_lines": inventory["gitignore_missing_lines"],
@@ -617,6 +677,8 @@ def apply_update(
         write_log=write_log,
         source_resolved=str(pkg),
         re_planned=check_report is None,
+        source_repo=Path(source_repo).resolve(),
+        check_report=check_report,
     )
 
 
@@ -630,9 +692,49 @@ def _apply_update_locked(
     write_log: dict[str, object] | None,
     source_resolved: str,
     re_planned: bool,
+    source_repo: Path | None = None,
+    check_report: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """Write phase under the workspace lock (v1.3 U1: reached only after every
-    verification gate passed — snapshots, journal, atomic replace, index)."""
+    verification gate passed — snapshots, journal, atomic replace, index).
+
+    A24 auditor finding #4 (v1.4 HANDOFF.ru.md §4) — the check→write window:
+    every pre-lock verification ran BEFORE the lock; between a passing check
+    and lock acquisition a competing writer can land. When ``source_repo`` is
+    supplied, the plan is RECOMPUTED and RE-VERIFIED INSIDE THE LOCK, before
+    the first write: a pinned check report re-runs its verification
+    (REFUSED_STALE_CHECK on any drift — zero writes, zero journal), and an
+    unpinned apply plans against the CURRENT target state. The checked bytes
+    are the installed bytes by construction."""
+    if source_repo is not None:
+        try:
+            pkg_locked = _resolve_source_package(Path(source_repo))
+            _verify_source_composition(pkg_locked)
+            sources_locked = _collect_managed_sources(pkg_locked)
+            plan, changed_files, added_files, _ = _plan_managed_diff(
+                target_res, pkg_locked
+            )
+        except SourceIdentityError as exc:
+            return {"status": "REFUSED_SOURCE", "reason": str(exc)}
+        except SourceCompositionError as exc:
+            return {"status": "REFUSED_SOURCE_COMPOSITION", "reason": str(exc)}
+        except (ValueError, OSError) as exc:
+            return {"status": "ERROR", "reason": str(exc)}
+        if check_report is not None:
+            stale = _verify_check_report(
+                target_res, plan, check_report, _source_fingerprint(sources_locked)
+            )
+            if stale is not None:
+                return stale
+        if not plan:
+            return {
+                "status": "UP_TO_DATE",
+                "updated_files": [],
+                "added_files": [],
+                "journal_path": None,
+                "source_resolved": str(pkg_locked),
+                "re_planned": check_report is None,
+            }
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     snapshot_rel = f"{ATTIC_DIR}/reports/update-snapshots/{stamp}"
     journal_rel = f"{ATTIC_DIR}/reports/update-{stamp}.json"
@@ -715,7 +817,13 @@ def restore_update(target: Path, journal_path: Path, *, confirm: bool = False) -
     if not auth["allowed"]:
         return dict(auth["refusal"])
 
+    # A24 auditor finding #6c (v1.4 HANDOFF.ru.md §6): apply RETURNS a
+    # target-relative journal_path — restore resolves a RELATIVE journal path
+    # against the TARGET (not the CWD): the journal handed back by apply must
+    # restore from ANY working folder. Absolute paths are unchanged.
     j_path = Path(journal_path)
+    if not j_path.is_absolute():
+        j_path = target_res / j_path
     if not j_path.is_file():
         return {"status": "ERROR", "reason": f"journal file not found: {j_path}"}
 

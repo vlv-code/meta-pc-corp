@@ -17,6 +17,7 @@ try:
         ATTIC_DIR,
         SCHEMA_VERSION,
         atomic_write_text,
+        is_attic_delivery_excluded,
         normalize_relpath,
         parse_frontmatter,
         today_iso,
@@ -37,6 +38,7 @@ except ImportError:
         ATTIC_DIR,
         SCHEMA_VERSION,
         atomic_write_text,
+        is_attic_delivery_excluded,
         normalize_relpath,
         parse_frontmatter,
         today_iso,
@@ -389,6 +391,12 @@ def _init_write_phase(
     if scripts_src_dir.is_dir() and scripts_src_dir.resolve() != target_scripts_dir.resolve():
         for src in sorted(scripts_src_dir.glob("*.py"), key=lambda p: p.name):
             if not src.is_file():
+                continue
+            # A24 auditor finding #6a (v1.4 HANDOFF.ru.md §6): ONE delivery
+            # composition for init AND update — the dev-side tool never
+            # deploys into a book (remnants in older books are REPORTED by
+            # check_update legacy_components, never silently kept).
+            if is_attic_delivery_excluded(src.name):
                 continue
             dest_rel = f"{ATTIC_DIR}/scripts/{src.name}"
             dest = target_scripts_dir / src.name

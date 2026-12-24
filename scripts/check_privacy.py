@@ -309,8 +309,11 @@ def _read_file_bytes(path: Path) -> tuple[bytes | None, str | None]:
 #: admissible (G4 backstop, fail-closed).
 PUBLICATION_BASE_PREFIXES = ("experience", "knowledge", "workflows", "tools")
 
-#: v1.3 G3 — rules version sealed into every push-verdict artifact.
-PUSH_VERDICT_RULES_VERSION = "1.3"
+#: v1.4 (A24 #1) — rules version sealed into every push-verdict artifact AND
+#: VALIDATED at recheck: an artifact sealed under a superseded version refuses
+#: (re-plan); 1.3 -> 1.4 = the actual-destination semantics (push-URL-aware
+#: resolver at plan creation + destination/policy re-match at recheck).
+PUSH_VERDICT_RULES_VERSION = "1.4"
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 
@@ -322,6 +325,45 @@ def _verdict_sha(root: Path, *args: str) -> str | None:
     if out is None:
         return None
     return out.decode("utf-8", "replace").strip()
+
+
+def _verdict_destination(root: Path, remote: str) -> tuple[str | None, str | None]:
+    """A24 auditor finding #1 (v1.4 HANDOFF.ru.md §1): the ACTUAL push
+    destination resolver — ONE read shared by plan creation AND recheck. The
+    push URL wins when the remote carries one (`git remote set-url --push`
+    semantics via plumbing config reads); otherwise the fetch URL. Returns
+    ``(url, error)`` — exactly one is None: an absent remote or an AMBIGUOUS
+    destination (several push URLs, or several fetch URLs with no push URL)
+    is an error; the lane fails closed because a push verdict may never judge
+    an unknown destination. The old fetch-URL-only read (`remote get-url`)
+    could seal a destination the push would never travel."""
+
+    def _configured(key: str) -> list[str]:
+        out = _verdict_sha(root, "config", "--get-all", key)
+        if not out:
+            return []
+        return [line.strip() for line in out.splitlines() if line.strip()]
+
+    push_urls = _configured(f"remote.{remote}.pushurl")
+    if push_urls:
+        if len(push_urls) > 1:
+            return None, (
+                f"remote '{remote}' carries multiple push URLs — the actual "
+                "push destination is ambiguous; fail-closed"
+            )
+        return push_urls[0], None
+    fetch_urls = _configured(f"remote.{remote}.url")
+    if not fetch_urls:
+        return None, (
+            f"remote '{remote}' is not configured (or carries no URL) — the "
+            "push destination is unverifiable; fail-closed"
+        )
+    if len(fetch_urls) > 1:
+        return None, (
+            f"remote '{remote}' carries multiple fetch URLs and no push URL — "
+            "the actual push destination is ambiguous; fail-closed"
+        )
+    return fetch_urls[0], None
 
 
 def _verdict_rc(status: str) -> int:
@@ -760,7 +802,23 @@ def _verdict_create(args: argparse.Namespace, root: Path) -> int:
     # G3: seal the ALLOWED verdict artifact (R3: .attic/runtime/ transient;
     # paths and blob hashes, never content). Artifacts are sealed ONLY for
     # ALLOWED verdicts — a BLOCK/refusal never becomes a pushable seal.
-    remote_url = _verdict_sha(root, "remote", "get-url", args.remote) or ""
+    # A24 #1: ONE actual-destination resolver gates BOTH plan creation and
+    # recheck — the push URL when the remote carries one, else the fetch URL;
+    # an absent/ambiguous destination refuses BEFORE any sealing (the old
+    # fetch-URL-only read missed `set-url --push` divergence entirely).
+    remote_url, destination_error = _verdict_destination(root, args.remote)
+    if destination_error is not None:
+        return _verdict_emit(
+            _verdict_base(
+                root,
+                args,
+                status="REFUSED_DESTINATION",
+                commit_sha=commit_sha,
+                range_kind=range_kind,
+                reason=destination_error,
+            ),
+            as_json=args.json,
+        )
     # v1.4 Bug 2b (h-453151f67faf): the verdict lane consults the workspace
     # ACCESS policy (root = the pushed tree) BEFORE sealing — the recorded
     # remote_url was never compared against allowed_git_remotes. Enforcement
@@ -808,6 +866,8 @@ def _verdict_create(args: argparse.Namespace, root: Path) -> int:
         "rules_version": PUSH_VERDICT_RULES_VERSION,
         "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "remote": args.remote,
+        # A24 #1: the ACTUAL push destination the resolver judged (push URL
+        # when set, else fetch URL) — re-matched at recheck time.
         "remote_url": remote_url,
         "access_policy": access_posture,
         "ref": args.ref,
@@ -842,13 +902,17 @@ def _verdict_recheck(args: argparse.Namespace, root: Path) -> int:
     """G3 push-time re-judgment of a sealed verdict artifact.
 
     Sequence (fail-closed at every step): artifact readable → seal verifies →
-    ``--expect`` matches → artifact status is ALLOWED → source pin re-resolves
+    ``--expect`` matches → artifact status is ALLOWED → rules version matches
+    (A24 #1: a superseded version refuses — re-plan) → source pin re-resolves
     (moved ref → ``REFUSED_STALE_REV``: re-plan, NEVER silent re-pin) →
     composition re-enumerates equal to the sealed map (drift →
     ``REFUSED_STALE_COMPOSITION``) → push-gate re-runs (G6: re-verified at
-    push time, post-content-gates). Content is NOT re-scanned: the composition
-    map binds every published blob by sha256, so an unchanged map over an
-    unchanged pin is byte-identical to what the create-mode scan judged."""
+    push time, post-content-gates) → destination re-match (A24 #1: the actual
+    destination unchanged AND the current policy still admits it —
+    ``REFUSED_DESTINATION_CHANGED`` / ``REFUSED_ACCESS_POLICY``). Content is
+    NOT re-scanned: the composition map binds every published blob by sha256,
+    so an unchanged map over an unchanged pin is byte-identical to what the
+    create-mode scan judged."""
     if not args.expect:
         return _verdict_error(
             "--recheck requires --expect <verdict_hash> (the push-step hash "
@@ -916,6 +980,23 @@ def _verdict_recheck(args: argparse.Namespace, root: Path) -> int:
                 "status": "REFUSED_VERDICT_HASH",
                 "verdict_hash": stored,
                 "reason": "sealed artifact is not an ALLOWED verdict — malformed seal",
+            },
+            as_json=args.json,
+        )
+    # A24 #1: the rules version is VALIDATED at recheck — an artifact sealed
+    # under a superseded version refuses (re-plan); the version bump never
+    # re-authorizes an old seal silently.
+    if artifact.get("rules_version") != PUSH_VERDICT_RULES_VERSION:
+        return _verdict_emit(
+            {
+                **base,
+                "status": "REFUSED_STALE_RULES",
+                "verdict_hash": stored,
+                "reason": (
+                    f"artifact sealed under rules version "
+                    f"{artifact.get('rules_version')!r}, current is "
+                    f"{PUSH_VERDICT_RULES_VERSION!r} — re-plan required"
+                ),
             },
             as_json=args.json,
         )
@@ -1000,7 +1081,7 @@ def _verdict_recheck(args: argparse.Namespace, root: Path) -> int:
         )
     # G6: push-gate re-run at push time (post-content-gates), through the
     # engine primitive itself (lazy import: check_access has no cycle back).
-    from scripts.check_access import parse_access_policy, push_gate_verdict
+    from scripts.check_access import _check_git_segment, parse_access_policy, push_gate_verdict
 
     policy = parse_access_policy(root / "policies" / "access.md")
     gate = push_gate_verdict(policy)
@@ -1015,6 +1096,47 @@ def _verdict_recheck(args: argparse.Namespace, root: Path) -> int:
             },
             as_json=args.json,
         )
+    # A24 auditor finding #1: destination re-match AT PUSH TIME — the sealed
+    # destination must STILL be the actual destination of the remote (the
+    # push URL wins when set), and the CURRENT access policy must still admit
+    # it. A changed / ambiguous / removed destination or a withdrawn allowlist
+    # refuses the old seal. Position: AFTER the G6 posture re-run (the pinned
+    # recheck sequence keeps its historical order) and BEFORE any PUSH_ALLOWED
+    # authorization.
+    sealed_url = str(artifact.get("remote_url") or "")
+    current_url, destination_error = _verdict_destination(root, remote)
+    if destination_error is not None or current_url != sealed_url:
+        return _verdict_emit(
+            {
+                **base,
+                "status": "REFUSED_DESTINATION_CHANGED",
+                "verdict_hash": stored,
+                "reason": (
+                    destination_error
+                    or "the remote's actual push destination changed since "
+                    "sealing — re-plan required (never silent re-pin)"
+                ),
+            },
+            as_json=args.json,
+        )
+    access_path = root / "policies" / "access.md"
+    if access_path.is_file():
+        _uncond, _reason = _check_git_segment(
+            policy, ["git", "push", current_url or sealed_url]
+        )
+        if policy.parse_error or _reason:
+            return _verdict_emit(
+                {
+                    **base,
+                    "status": "REFUSED_ACCESS_POLICY",
+                    "verdict_hash": stored,
+                    "reason": (
+                        "access policy re-match at push time denies the sealed "
+                        f"destination: {policy.parse_error or _reason}"
+                    ),
+                },
+                as_json=args.json,
+            )
     return _verdict_emit(
         {
             "status": "PUSH_ALLOWED",

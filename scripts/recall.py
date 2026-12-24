@@ -159,6 +159,12 @@ _TOKEN_RE = re.compile(r"[^\W_]{2,}", re.UNICODE)
 _EXP_ID_RE = re.compile(r"\b(?:SOL|FAIL|OBS)-\d+\b", re.IGNORECASE)
 # Capturing form of the query-side token pattern (prefix + serial groups).
 _QUERY_ID_RE = re.compile(r"\b(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE)
+# A24 auditor finding #3 (v1.4 HANDOFF.ru.md §3): the query side KEEPS the
+# install code — a FULL composite ID (CODE-TYPE-NNNN) parses as a TRIPLE, so
+# serial-only equivalence can never outweigh the exact entry.
+_QUERY_TRIPLE_RE = re.compile(
+    r"\b([0-9A-Fa-f]{4})-(SOL|FAIL|OBS)-(\d+)\b", re.IGNORECASE
+)
 # C2/H2 (adjudicated F1): the ID-column identity forms extend to composites —
 # the instance code PREPENDS to the B1 bare serial (A4F0-SOL-0042). Groups:
 # (code?, TYPE, serial). The separation rule holds: identity comes from the
@@ -596,6 +602,10 @@ def _experience_entry(
         "summary": summary,
         "outcome": outcome,
         "prio": 0,
+        # A24 #3: the row position within the book — the pack key
+        # disambiguates duplicate-ID rows (a tamper/merge signal surfaced
+        # via `conflict`, never silently deduped).
+        "position": position,
     }
 
 
@@ -675,6 +685,17 @@ def _query_id_pairs(query_norm: str) -> set[tuple[str, int]]:
     return pairs
 
 
+def _query_id_triples(query_norm: str) -> set[tuple[str, str, int]]:
+    """Distinct (CODE, TYPE, serial-integer) triples mentioned in a query —
+    A24 #3: the install code SURVIVES query parsing (the pair-only parse
+    dropped it, making a foreign same-serial row score equal to the exact
+    entry and suppressing its archive lookup)."""
+    triples: set[tuple[str, str, int]] = set()
+    for m in _QUERY_TRIPLE_RE.finditer(query_norm):
+        triples.add((m.group(1).upper(), m.group(2).upper(), int(m.group(3))))
+    return triples
+
+
 def _scan_book_file(
     root_res: Path,
     rel: str,
@@ -683,8 +704,14 @@ def _scan_book_file(
     section: str,
     wanted_pairs: set[tuple[str, int]],
     skipped: list[str],
+    exact_canonical: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Scan ONE book file for wanted ID pairs (bounded — one file per call).
+
+    ``exact_canonical`` (A24 #3): when set, ONLY rows whose canonical ID is
+    in the set become candidates (discovery still records every row seen —
+    the composite-query scan must not stop at a foreign code's pair-level
+    hit).
 
     Returns (candidates whose ID cell matches a wanted pair, discovered
     canonical-id -> rel map used to repair the disposable lookup index).
@@ -725,7 +752,9 @@ def _scan_book_file(
                 canonical, typ, serial = _id_pair_parts(id_pair)
                 pair = (typ, serial)
                 discovered[canonical] = rel  # C2: canonical keys carry the code
-                if pair in wanted_pairs:
+                if pair in wanted_pairs and (
+                    exact_canonical is None or canonical in exact_canonical
+                ):
                     entry = _experience_entry(cells, rel, prefix, kind, section, position)
                     if entry is not None:
                         candidates.append(entry)
@@ -737,6 +766,7 @@ def _collect_archived_id_candidates(
     root_res: Path,
     query: str,
     live_pairs: set[tuple[str, int]],
+    live_triples: set[tuple[str, str, int]],
     skipped: list[str],
 ) -> list[dict[str, Any]]:
     """Adjudicated P4: explicit-ID lookup across live AND archive WITHOUT
@@ -745,71 +775,95 @@ def _collect_archived_id_candidates(
     bounded scan of that book's own files, and the cache is REPAIRED
     best-effort — the books remain the single source of truth, so drift is
     impossible by construction. Queries without ID tokens never touch the
-    archive (deterministic, zero extra reads)."""
-    wanted = {
-        pair for pair in _query_id_pairs(query.casefold()) if pair not in live_pairs
+    archive (deterministic, zero extra reads).
+
+    A24 auditor finding #3: TRIPLE-AWARE suppression and scanning — a query
+    naming a full composite (CODE-TYPE-NNNN) is suppressed ONLY by the same
+    full triple in the live book (a foreign live row with the same serial
+    must never suppress the archive lookup of the exact record), and its
+    scan keeps ONLY exact-canonical candidates (a pair-level hit on a
+    FOREIGN code never stops the search)."""
+    q_norm = query.casefold()
+    q_triples = _query_id_triples(q_norm)
+    triple_pairs = {(typ, serial) for (_code, typ, serial) in q_triples}
+    wanted_pairs = {
+        pair
+        for pair in _query_id_pairs(q_norm)
+        if pair not in live_pairs and pair not in triple_pairs
     }
-    if not wanted:
+    wanted_triples = {triple for triple in q_triples if triple not in live_triples}
+    if not wanted_pairs and not wanted_triples:
         return []
     candidates: list[dict[str, Any]] = []
     discovered: dict[str, str] = {}
-    resolved: set[tuple[str, int]] = set()
+    bounded = False
     index = _load_index(root_res)
 
-    def _try_rel(rel: str, pair: tuple[str, int]) -> bool:
+    def _try_rel(rel: str, pair: tuple[str, int], exact: set[str] | None) -> bool:
         book_prefix, kind, section = _BOOK_BY_PREFIX[pair[0]]
         before = len(candidates)
         file_candidates, file_discovered = _scan_book_file(
-            root_res, rel, book_prefix, kind, section, {pair}, skipped
+            root_res, rel, book_prefix, kind, section, {pair}, skipped, exact
         )
         candidates.extend(file_candidates)
         discovered.update(file_discovered)
         return len(candidates) > before
 
-    # Fast path: the index maps canonical IDs to their file (live or archive).
-    # D2/R2 (adjudicated H6-C2): the in-memory bounded suffix probe resolves a
-    # bare (TYPE, serial) query against COMPOSITE index keys (CODE-TYPE-NNNN)
-    # without a scan and without book writes — every sorted suffix match is
-    # tried (ambiguous serials), the first hit wins, and the bounded scan below
-    # stays the fallback. No dual-key writes: bare keys collide across instance
-    # codes (the eliminated option).
-    for pair in sorted(wanted):
+    def _scan_rels(typ: str) -> list[str]:
+        rel_live = _BOOK_BY_PREFIX[typ][0]
+        scan_rels = [rel_live]
+        archive_dir = root_res / "archive" / "experience"
+        if archive_dir.is_dir():
+            stem = Path(rel_live).stem
+            scan_rels.extend(
+                p.relative_to(root_res).as_posix()
+                for p in sorted(archive_dir.glob(f"{stem}_*.md"))
+            )
+        return scan_rels
+
+    # (1) Full-composite queries: the EXACT index key first, then EVERY book
+    #     file (live + archive, stamp order) until the exact canonical row is
+    #     found — no early pair-level break across foreign codes.
+    for code, typ, serial in sorted(wanted_triples):
+        pair = (typ, serial)
+        canonical = f"{code}-{typ}-{serial:04d}"
+        rel = index.get(canonical)
+        if rel and _try_rel(rel, pair, {canonical}):
+            continue
+        bounded = True
+        for rel in _scan_rels(typ):
+            if _try_rel(rel, pair, {canonical}):
+                break
+    # (2) Bare (TYPE, serial) queries — the adjudicated fast path (D2/R2
+    #     H6-C2: sorted suffix probe over composite index keys, first hit
+    #     wins, no dual-key writes — bare keys collide across codes) then the
+    #     bounded-scan fallback. Unchanged legacy semantics.
+    for pair in sorted(wanted_pairs):
         bare_key = f"{pair[0]}-{pair[1]:04d}"
         candidate_rels: list[str | None] = [index.get(bare_key)]
         candidate_rels.extend(
             index[k] for k in sorted(index) if k != bare_key and k.endswith(f"-{bare_key}")
         )
+        resolved = False
         for rel in candidate_rels:
-            if rel and _try_rel(rel, pair):
-                resolved.add(pair)
+            if rel and _try_rel(rel, pair, None):
+                resolved = True
                 break
-
-    # Bounded scan for unresolved IDs: the book's live file (survives a stale
-    # index entry) then its archive files in stamp order.
-    unresolved = {pair for pair in wanted if pair not in resolved}
-    if unresolved:
-        for pair in sorted(unresolved):
-            rel_live = _BOOK_BY_PREFIX[pair[0]][0]
-            stem = Path(rel_live).stem
-            scan_rels = [rel_live]
-            archive_dir = root_res / "archive" / "experience"
-            if archive_dir.is_dir():
-                scan_rels.extend(
-                    p.relative_to(root_res).as_posix()
-                    for p in sorted(archive_dir.glob(f"{stem}_*.md"))
-                )
-            for rel in scan_rels:
-                if _try_rel(rel, pair):
-                    resolved.add(pair)
+        if not resolved:
+            bounded = True
+            for rel in _scan_rels(pair[0]):
+                if _try_rel(rel, pair, None):
                     break
-        # Repair the disposable cache (never fail the recall over it).
-        if discovered and (root_res / ATTIC_DIR).is_dir():
-            try:
-                merged = dict(index)
-                merged.update(discovered)
-                _save_index(root_res, merged)
-            except OSError:
-                pass
+    # Repair the disposable cache (never fail the recall over it) — only
+    # when a bounded scan ran (a fast-path-only resolution has nothing to
+    # teach the index; the historical write posture is preserved).
+    if bounded and discovered and (root_res / ATTIC_DIR).is_dir():
+        try:
+            merged = dict(index)
+            merged.update(discovered)
+            _save_index(root_res, merged)
+        except OSError:
+            pass
     return candidates
 
 
@@ -831,10 +885,19 @@ def _score_candidate(tokens: list[str], cand: dict[str, Any], query_norm: str) -
         # Legacy integer equivalence (adjudicated P3(2)): SOL-5 / sol-05 boost
         # the canonical SOL-0005 entry exactly as the literal string does.
         # C2: composites key on the same (TYPE, serial) integer equivalence.
+        # A24 #3: when the query NAMES a full composite for this (TYPE,
+        # serial), the serial-only equivalence does NOT boost — a foreign
+        # same-serial row must never outrank the exact entry.
         id_pair = _ID_PAIR_RE.match(cand["id"])
         if id_pair:
             _canonical, typ, serial = _id_pair_parts(id_pair)
-            if _query_id_pairs(query_norm) & {(typ, serial)}:
+            if (
+                not any(
+                    t == typ and s == serial
+                    for (_code, t, s) in _query_id_triples(query_norm)
+                )
+                and _query_id_pairs(query_norm) & {(typ, serial)}
+            ):
                 score += ID_WEIGHT
     return score
 
@@ -914,6 +977,10 @@ def _public_entry(cand: dict[str, Any], score: int, snippet: str) -> dict[str, A
         # C2 F5-iii: contradictory-claim annotation — BOTH sources listed,
         # nothing auto-resolved («последняя правка ≠ истина»).
         entry["subject_claims"] = cand["subject_claims"]
+    if "conflict" in cand:
+        # A24 #3: duplicate-full-ID tamper/merge marker (additive surface —
+        # both rows stay live, nothing auto-resolved).
+        entry["conflict"] = cand["conflict"]
     if "real_state" in cand:
         # D2/R2 (adjudicated H1-A/H2-B): the ORTHOGONAL real-state dimension —
         # problem values only; the declared lifecycle layer stays wire-compatible.
@@ -948,6 +1015,24 @@ def _annotate_subject_claims(candidates: list[dict[str, Any]]) -> None:
             sources = sorted({str(e["id"]) for e in group})
             for entry in group:
                 entry["subject_claims"] = sources
+
+
+def _mark_duplicate_id_conflicts(cands: list[dict[str, Any]]) -> None:
+    """A24 #3: two DIFFERENT rows sharing ONE full ID inside the SAME book
+    are a tamper/merge signal — every member carries a `conflict` marker
+    instead of the pack silently deduping by (path, id): the pack key now
+    carries the row position, so BOTH rows reach the operator and
+    reconciliation stays an operator decision (nothing auto-resolved)."""
+    counts: dict[tuple[str, str], int] = {}
+    for cand in cands:
+        key = (str(cand["path"]), str(cand["id"]))
+        counts[key] = counts.get(key, 0) + 1
+    for cand in cands:
+        if counts[(str(cand["path"]), str(cand["id"]))] > 1:
+            cand["conflict"] = (
+                "duplicate ID row in the same book — tamper/merge signal; "
+                "both rows surfaced, reconciliation is an operator decision"
+            )
 
 
 def _reservation_order(
@@ -1024,7 +1109,7 @@ def _rank_and_pack(
     # (0) exact-ID-first: archive-ID hits pre-seed the pack (P4 path).
     for section in SECTION_KEYS:
         for score, cand in sections[section]:
-            key = (str(cand["path"]), str(cand["id"]))
+            key = (str(cand["path"]), str(cand["id"]), cand.get("position", -1))
             if key not in preseed_keys or key in consumed:
                 continue
             consumed.add(key)
@@ -1042,7 +1127,7 @@ def _rank_and_pack(
         if not reserve:
             continue
         score, cand = reserve[0]
-        key = (str(cand["path"]), str(cand["id"]))
+        key = (str(cand["path"]), str(cand["id"]), cand.get("position", -1))
         if key in consumed:
             continue  # pre-seeded — the section reservation is already fulfilled
         snippet = _entry_snippet(cand, tokens)
@@ -1054,7 +1139,7 @@ def _rank_and_pack(
     # (2) pass 2+: today's global relevance greedy over the leftover.
     for section in SECTION_KEYS:
         for score, cand in sections[section]:
-            key = (str(cand["path"]), str(cand["id"]))
+            key = (str(cand["path"]), str(cand["id"]), cand.get("position", -1))
             if key in consumed:
                 continue
             consumed.add(key)
@@ -1129,17 +1214,30 @@ def recall_workspace(
     # P4: explicit ID queries also resolve against the archive (index first,
     # bounded scan + repair on miss); plain text queries never read archives.
     live_pairs: set[tuple[str, int]] = set()
+    live_triples: set[tuple[str, str, int]] = set()
     for cand in experience:
         id_pair = _ID_PAIR_RE.match(str(cand["id"]))
         if id_pair:
             _canonical, typ, serial = _id_pair_parts(id_pair)
             live_pairs.add((typ, serial))
+            _code = (id_pair.group(1) or "").upper()
+            if _code:
+                live_triples.add((_code, typ, serial))
     # D1/R1 (adjudicated G2): archive-ID hits PRE-SEED the pack — exact, never
     # reservation-competed. The INFO-2 seam stays DEFERRED: the bounded-scan
     # path is untouched (no suffix-probe, no dual-key writes in R1).
-    id_candidates = _collect_archived_id_candidates(root_res, query, live_pairs, skipped)
+    id_candidates = _collect_archived_id_candidates(
+        root_res, query, live_pairs, live_triples, skipped
+    )
     candidates.extend(id_candidates)
-    preseed_keys = frozenset((str(c["path"]), str(c["id"])) for c in id_candidates)
+    # A24 #3: duplicate-full-ID detection per book list — the two lists never
+    # overlap by construction (an unsuppressed query pair that ALSO resolved
+    # live would mean the live collector missed a row its own pair sees).
+    _mark_duplicate_id_conflicts(experience)
+    _mark_duplicate_id_conflicts(id_candidates)
+    preseed_keys = frozenset(
+        (str(c["path"]), str(c["id"]), c.get("position", -1)) for c in id_candidates
+    )
 
     # C2 F5-iii detection pass (R7: no new CLI family — the annotation rides
     # the existing recall report): contradictory claims on one subject are
