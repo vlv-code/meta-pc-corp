@@ -677,3 +677,41 @@
   - open: n/a
   - next: per-surface: pin-sweep -> RED -> fix -> GREEN -> family -> battery -> gates -> ledger row
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 11:37] Step 134: A16 wave 6 COMPLETE — library-enforcement expansion (operator ruling (a)): 5 fix surfaces LANDED + 9 COVERED records + 4 convention/by-design records; sanctioned pin edit #4 exact; gates+battery EXACT; doc-sync landed
+- [x] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 6 (upstream, meta-project repo): land the import-shadowing fix in framework source (all 8 sites bare-import-first or spec_from_file_location) + regression test with a mock repo whose scripts/ is a regular package; then plugin update makes the cache hotfix moot — CLOSED [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:09] under operator word «го всё одним прогоном» (2026-12-24): MOOT/SUPERSEDED — upstream framework 1.0.1+ fixed the import-shadowing class (bare-import-first fallbacks + Wave R robust loader); lock records framework_version 1.0.2, hooks/dispatch.py pristine + lock-recorded; repo layout structurally immune (architecture.md §2 structural-shadowing). The upstream regression-test leg = meta-project repo domain (READ-ONLY reference, zero contact).
+
+- [x] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 7 (product P0 §1): `meta-pc-corp/scripts/recall.py` — deterministic recall across tools/knowledge/experience/workflows — CLOSED [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:09] under operator word «го всё одним прогоном» (2026-12-24): SHIPPED 2026-12-18 — v1.1 backlog item 1; recall.py in the product CLI suite (architecture.md §1.2); recall contract test module green in battery 12/12.
+
+- [x] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 8 (product P0 §2): fail-closed `corp-strict` / `corp-managed` access profiles (replace wildcard defaults) — CLOSED [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:09] under operator word «го всё одним прогоном» (2026-12-24): SHIPPED — check_access.py: VALID_ACCESS_PROFILES=("corp-strict", "corp-managed"), DEFAULT_ACCESS_PROFILE="corp-strict", unknown profile names fail closed (L35-66); templates/policies/access.md renders both named profiles at deploy time (init-attic --access-profile); corp-managed = allowlisted git-remotes variant, never weaker than corp-strict in any dimension.
+
+- [x] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 9 (product P0 §3): cross-process `attic_lock()` in product `_common.py` + concurrent-writers stress test — CLOSED [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:09] under operator word «го всё одним прогоном» (2026-12-24): SHIPPED 2026-12-18 — v1.1 backlog item 3; _common.attic_lock() / @workspace_lock serialize mutating entry points; 6-process concurrent-writers stress green in battery (architecture.md §1.2 product tests row).
+
+- [x] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 10: verify live harness distribution — root marketplace forward (`claude plugin marketplace add .`) and subdirectory installs for Antigravity/Gemini — CLOSED [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:09] under operator word «го всё одним прогоном» (2026-12-24): PARTIAL-VERIFIED — auditor facts: clean-root installs work for Antigravity 1.6.0 / Codex 0.179.0 (product, 11 skills, 91 files byte-exact; v1.3 backlog D1 status); root marketplace manifests forward plugin source structurally (architecture.md §1.1). Residual (live root-forward test + Gemini/Antigravity live-client matrix) rides E2 — A23 wave this run; environment-blocked rows stay honestly PENDING.
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 13:19] **Assignment 17:** Wave D P1 quality — D1 recall crowding-out + RU morphology, D2 status surfaces (operator «всё в работу»)
+  - plan: n/a
+  - mode: route
+  - status: closed — 4 of 4 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:22] Step 135: A17 probe re-verification: full backlog Волна D read + reproduce EVERY D1/D2 fact at current HEAD (0ac2682 / product == 1f340c0)
+  - goal: A17 wave D P1 quality: D1 recall crowding-out + RU morphology · D2 status surfaces — TDD RED-first, probe-first fact re-verification, zero commits
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: probe re-verification -> D1 RED/GREEN -> D2 RED/GREEN -> doc-sync + wave-end RESULT
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:22] Step 136: A17 probe re-verification: full backlog Волна D read + reproduce EVERY D1/D2 fact at current HEAD (0ac2682 / product == 1f340c0)
+  - goal: A17 wave D P1 quality: D1 recall crowding-out + RU morphology · D2 status surfaces — TDD RED-first, probe-first fact re-verification, zero commits
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: probe re-verification -> D1 RED/GREEN -> D2 RED/GREEN -> doc-sync + wave-end RESULT
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:30] Step 137: A17 doc-sync + wave-end: backlog СТАТУС A17 block + D1/D2 fact-line FIXED annotations + §1 item-1 (D1-channel) closure + A18 cross-ref; final battery + gates; wave-end RESULT
+  - goal: A17 wave D P1 quality: doc-sync + wave-end package (probe verdict: all facts FIXED+PINNED, zero product changes)
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: backlog doc-sync -> wave-end battery+gates -> RESULT -> done row
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:35] Step 138: A17 wave D P1 COMPLETE — probe-first verdict: ALL D1/D2 auditor facts FIXED+PINNED at HEAD (zero residuals, zero product-code changes); doc-sync landed; battery 12/12 tally 690; gates byte-identical
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 13:19] **Assignment 18:** Design adjudication prep — H1/H2 + skill placement + CI architecture + H4 prerequisite (read-only, operator «всё в работу»)
+  - plan: n/a
+  - mode: route
+  - status: closed — 0 of 0 tasks closed

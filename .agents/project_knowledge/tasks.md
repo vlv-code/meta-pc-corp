@@ -35,41 +35,9 @@ Before starting work, every agent MUST review the active task list and, if neces
 > [!NOTE]
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
-- [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 6 (upstream, meta-project repo): land the import-shadowing fix in framework source (all 8 sites bare-import-first or spec_from_file_location) + regression test with a mock repo whose scripts/ is a regular package; then plugin update makes the cache hotfix moot
-- [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 7 (product P0 §1): `meta-pc-corp/scripts/recall.py` — deterministic recall across tools/knowledge/experience/workflows
-- [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 8 (product P0 §2): fail-closed `corp-strict` / `corp-managed` access profiles (replace wildcard defaults)
-- [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 9 (product P0 §3): cross-process `attic_lock()` in product `_common.py` + concurrent-writers stress test
-- [ ] [meta-pc-corp::zcode::zc-main::init-agent @ 2026-12-17 23:50] Step 10: verify live harness distribution — root marketplace forward (`claude plugin marketplace add .`) and subdirectory installs for Antigravity/Gemini
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:12] C55 tail hop under operator word «го всё одним прогоном» (2026-12-24): push C54 (5518ba5..c667532 dev->dev; CI-inert - .agents/** paths-ignored, run #4 remains latest); %TEMP% cleanup 222 entries (families a16-a21 = stale scratch of CLOSED+COMMITTED waves A16-A21; guard count==222 EXACT; deleted 222 / failed 0 / remainder 0; a22* EXCLUDED - sibling meta-project workspace scratch, ownership verified by content+timestamp); ledger Steps 6-10 verify-and-closed with evidence (dispatcher attribution + operator word; Step 8 evidence: check_access.py VALID_ACCESS_PROFILES=("corp-strict","corp-managed") fail-closed + templates/policies/access.md rendering); tasks.md compaction: 150->118 non-blank rows (32 rows archived; strict-multiset zero-loss DEFICIT 0 / SURPLUS 0; set-based verdict was a duplicate-string false positive - observation recorded); A22 assignment opened + kickoff h-edf85fa64e52 -> dev-lead (doorbell accepted/start_now); dev ledger-blocker h-6643361acaa2 = race (row written 04:10Z after dev's attempt) - resolved, unblock sent; dev baselines verified: walk 96 / tracked 227 EXACT
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 13:19] **Assignment 17:** Wave D P1 quality — D1 recall crowding-out + RU morphology, D2 status surfaces (operator «всё в работу»)
-  - plan: n/a
-  - mode: route
-  - status: closed — 4 of 4 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:22] Step 135: A17 probe re-verification: full backlog Волна D read + reproduce EVERY D1/D2 fact at current HEAD (0ac2682 / product == 1f340c0)
-  - goal: A17 wave D P1 quality: D1 recall crowding-out + RU morphology · D2 status surfaces — TDD RED-first, probe-first fact re-verification, zero commits
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: probe re-verification -> D1 RED/GREEN -> D2 RED/GREEN -> doc-sync + wave-end RESULT
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:22] Step 136: A17 probe re-verification: full backlog Волна D read + reproduce EVERY D1/D2 fact at current HEAD (0ac2682 / product == 1f340c0)
-  - goal: A17 wave D P1 quality: D1 recall crowding-out + RU morphology · D2 status surfaces — TDD RED-first, probe-first fact re-verification, zero commits
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: probe re-verification -> D1 RED/GREEN -> D2 RED/GREEN -> doc-sync + wave-end RESULT
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:30] Step 137: A17 doc-sync + wave-end: backlog СТАТУС A17 block + D1/D2 fact-line FIXED annotations + §1 item-1 (D1-channel) closure + A18 cross-ref; final battery + gates; wave-end RESULT
-  - goal: A17 wave D P1 quality: doc-sync + wave-end package (probe verdict: all facts FIXED+PINNED, zero product changes)
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: backlog doc-sync -> wave-end battery+gates -> RESULT -> done row
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-23 13:35] Step 138: A17 wave D P1 COMPLETE — probe-first verdict: ALL D1/D2 auditor facts FIXED+PINNED at HEAD (zero residuals, zero product-code changes); doc-sync landed; battery 12/12 tally 690; gates byte-identical
-
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 13:19] **Assignment 18:** Design adjudication prep — H1/H2 + skill placement + CI architecture + H4 prerequisite (read-only, operator «всё в работу»)
-  - plan: n/a
-  - mode: route
-  - status: closed — 0 of 0 tasks closed
 
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 14:20] **Assignment 19:** A18 execution — T3(c) provenance-aware --write guard + T1.2(b) dirt-aware warning (operator «делай»)
   - plan: n/a
@@ -160,6 +128,11 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 22:03] (A20 RELEASE LEG — run #4 = FIRST REAL CI DIST SYNC — SUCCESS; public CURRENT MOVED): word «го» on option (a) executed — A20 product commit `094434e` (+478/-6 numstat EXACT) + C53 `5518ba5` (verdict/closeout row + telemetry x2, dev's +7 rode as declared) + push `ee9a40d..5518ba5 main:dev`. **CI run #4 (rid 51362979207) = SUCCESS, ALL steps**: mirror (real sync) + battery on the FULL pinned rev (**first fully-green CI battery** — g1 committed via A21 `0864811`) + push synced main. **Remote main moved ad3f680 -> `0be1896`** ("sync-dist: mirror origin/dev dist content into main"), ff lineage 0be1896 <- ad3f680 <- 91959a2. **MY VERIFICATION**: (1) sync fidelity — check_access.py blob MATCH (1f83bf7f...), INDETERMINATE x3 present in the synced main, plugin.json MATCH, tests/ + sync_dist_branch.py correctly ABSENT (F2-b + v1.4 item 8 honored by CI); (2) **A5 digest formula re-validated** — my digest script initially MISMATCHED (bare `git archive` under autocrlf=true SMUDGES the archive to CRLF — MY miss; discriminator: blob f586528f == the -c method, bare 4990988 CR=True), fixed with the load-bearing `-c core.autocrlf=false`; **ad3f680 -> a0e13e37...55f2 EXACT re-derivation (formula validation)**; (3) **new public CURRENT digest = 34af5e0eb30b7970520b81fe3d472ed8113c9aee0c22a1111e6f86285efd703b** (75 files — dist-set count stable). Dist-bytes privacy = covered by the pre-commit gates (product subset of walk-96 + tracked-227 CLEAN; zero INFO in the product tree). **PROCESS NOTE**: the manual steward release playbook is PARTIALLY SUPERSEDED — future release = commit + push word -> CI auto-sync; the manual drivers remain the fallback + the digest/manifest artifact source. Uncommitted — rides the next knowledge hop.
 
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 22:19] (CLEANUP + RENAME EXECUTED — operator «делай» on the quoted two-item line): (1) %TEMP% worded cleanup — **42 entries deleted** (a13r-* / a14rel-* / a19rel-* / a20-* + the named sim scratch: dev-tree, full-rev-sim, clean-temp-sim, battery-sim*.txt, sync_extracted.py), chmod-then-rmtree, **remainder-EMPTY verified**; the kept inventory (a16-* / a17-* / a19-crosscheck / a19-dist-driver) + the out-of-inventory a20v1-* / a20sbx.* untouched; cleanup script self-removed. (2) **Local branch main->dev renamed**, tracking origin/dev — bare `git push` live (the refspec era historical). (3) **Cleanup verification: the two previously-contaminated modules (curate_tune_export_update + inspect_and_init) re-run UNSANDBOXED on the live tree = 220 tests OK @304.4s** — the contamination class is dead; the TEMP-sandbox standard remains available but no longer mandatory. Mechanics updated: architecture.md row + weak_spots L35 (publication mechanics + cleanup record) + the record_obs closure row ([ci]). Uncommitted — rides the next knowledge hop.
+
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:10] **Assignment 22:** Wave D3+D4 (v1.3 backlog, Pilot Quality) - probe-first; full cycle pre-authorized by operator word 2026-12-24
+  - plan: n/a
+  - mode: route
+  - status: open — 0 of 0 tasks closed
 
 ---
 
