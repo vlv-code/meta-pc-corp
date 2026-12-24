@@ -141,6 +141,18 @@ Before starting work, every agent MUST review the active task list and, if neces
   - next: D4 probe completion -> 7-fact verdict table -> doc-sync -> RESULT + ledger close
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-24 11:21] Step 153: A22 dev-side COMPLETE: probe-first wave — 7/7 STALE, zero product-code change; doc-sync + RESULT sent — awaiting cross-check + guardian verdict + commit-word routing
 
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:33] **Assignment 23:** Wave E2+E1-remainder (v1.3 backlog, Publication and Support) - compatibility matrix, live hooks runs, lifecycle sim; operator word granted 2026-12-24
+  - plan: n/a
+  - mode: route
+  - status: closed — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-github-steward @ 2026-12-24 11:35] Step 154: A23 steward wave: E2+E1-remainder (compatibility matrix, live hooks runs on TEMP attic, clean-root lifecycle sim, fetch-by-address) — operator word «го всё одним прогоном» 2026-12-24
+  - goal: zero-product-code docs+README+sims; baseline walk 96/tracked 227; battery 12/12 tally 710; zero commits; RESULT to dispatcher inbox (no doorbell — dead session)
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: RESULT packet after battery+gates; dispatcher cross-check follows
+- [x] [meta-pc-corp::zcode::zc-main::agent-github-steward @ 2026-12-24 11:49] Step 155: A23 steward wave COMPLETE — RESULT h-691506cc974f sent to dispatcher inbox
+
 ---
 
 ## Delegated Subtasks and Blockers
