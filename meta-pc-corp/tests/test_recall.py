@@ -2370,5 +2370,143 @@ class TestR2Annotations(unittest.TestCase):
             self.assertIn("provenance", entry)
 
 
+class TestExplicitIdAcrossInstances(unittest.TestCase):
+    """A24 fold — v1.4 auditor finding #3 (HANDOFF.ru.md §3; operator word
+    «делаем всё по отчету» 2026-12-24; citation rides the wave RESULT): the
+    (installation, type, serial) TRIPLE survives query parsing, archive
+    selection and ranking. The auditor defects: a query for the FULL
+    composite ID returned the WRONG author's entry first (serial-only
+    equivalence carried the same weight), and after compaction rotated the
+    target row to the archive, a live entry with the same (TYPE, serial) from
+    ANOTHER instance suppressed the archive lookup entirely. Folded from the
+    external harness review_checks.py (meaning preserved; the auditor file
+    stays untouched, outside the repo)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+
+    def _book(self, label: str, identity: str) -> Path:
+        from scripts.init_attic import init_workspace
+        from scripts.record_exp import build_identity_scaffold, derive_instance_code
+
+        root = self.base / label
+        self.assertEqual(init_workspace(root, harness="codex")["status"], "OK")
+        page = root / "personalization" / "identity.md"
+        page.parent.mkdir(exist_ok=True, parents=True)
+        text = build_identity_scaffold()
+        text = text.replace(
+            "- installation_identity:", "- installation_identity: " + identity
+        )
+        text = text.replace(
+            "- instance_code:", "- instance_code: " + derive_instance_code(identity)
+        )
+        page.write_text(text, encoding="utf-8")
+        return root
+
+    def _add(self, root: Path, label: str) -> dict:
+        from scripts.record_exp import record_entry
+
+        data = record_entry(
+            root, kind="solution", category="work", target="asset",
+            summary="fixture " + label, outcome="fixture solved", confirm=True,
+        )
+        self.assertEqual(data["status"], "OK", data)
+        return data
+
+    def test_explicit_id_across_instances(self) -> None:
+        """Auditor fold #3: the exact full-ID match returns FIRST at every
+        stage — live, rotated (compaction moved the target row to the
+        archive between queries), and repeat. Two instances issued
+        CODE-SOL-0001 each; a serial-only equivalence must never outweigh the
+        full ID, and a foreign live row with the same serial must never
+        suppress the archive lookup of the exact record."""
+        from scripts.compact_memory import compact_experience
+        from scripts.recall import recall_workspace
+
+        a = self._book("A", "fixture-A")
+        b = self._book("B", "fixture-B")
+        first = self._add(a, "first")
+        second = self._add(b, "second")
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertTrue(
+            all(r["id"].endswith("-SOL-0001") for r in (first, second)),
+            (first["id"], second["id"]),
+        )
+        for i in range(29):
+            self._add(a, "filler " + str(i))
+        # Model the already-merged book: BOTH source rows issued by
+        # record_entry (harness: «Слияние строк смоделировано из двух
+        # реальных результатов record_entry»).
+        live = a / "experience/solutions.md"
+        with live.open("a", encoding="utf-8") as fh:
+            fh.write(second["row"].rstrip() + "\n")
+        for stage in ("live", "rotated", "repeat"):
+            if stage == "rotated":
+                result = compact_experience(a, dry_run=False, confirm=True)
+                self.assertEqual(result["status"], "COMPACTED")
+                contents = live.read_text(encoding="utf-8")
+                self.assertNotIn(first["id"], contents)
+                self.assertIn(second["id"], contents)
+                self.assertTrue(
+                    any(
+                        first["id"] in p.read_text(encoding="utf-8")
+                        for p in (a / "archive/experience").glob("solutions_*.md")
+                    )
+                )
+            for item in (first, second):
+                q = item["id"]
+                with self.subTest(stage=stage, query=q):
+                    results = recall_workspace(a, q)["sections"]["PREVIOUS SOLUTIONS"]
+                    self.assertTrue(results, "no results")
+                    self.assertEqual(
+                        results[0]["id"], q,
+                        "full ID must return the exact entry first",
+                    )
+
+    def test_short_id_compatibility_and_author_ambiguity(self) -> None:
+        """Same-phase adversarial (report §3 checkbox 2): the short SOL-1
+        form stays compatible with the serial equivalence — and when two
+        instances carry the SAME serial, both entries surface (the different
+        authors/ids make the ambiguity visible; never a silent dedupe)."""
+        from scripts.recall import recall_workspace
+
+        a = self._book("A", "fixture-A")
+        self._add(a, "first")
+        b = self._book("B", "fixture-B")
+        second = self._add(b, "second")
+        live = a / "experience/solutions.md"
+        with live.open("a", encoding="utf-8") as fh:
+            fh.write(second["row"].rstrip() + "\n")
+        results = recall_workspace(a, "SOL-1")["sections"]["PREVIOUS SOLUTIONS"]
+        ids = [e["id"] for e in results]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        self.assertIn(second["id"], ids, ids)
+
+    def test_duplicate_full_id_conflict_message(self) -> None:
+        """Same-phase adversarial (report §3 checkbox 2): two DIFFERENT rows
+        sharing ONE full composite ID in the same book = tamper/merge signal —
+        recall surfaces a conflict instead of picking silently."""
+        from scripts.recall import recall_workspace
+
+        root = Path(self._tmp.name).resolve() / "conflict"
+        (root / "experience").mkdir(parents=True)
+        (root / "experience" / "solutions.md").write_text(
+            C2_SOLUTIONS_HEADER9
+            + "| EEEE-SOL-0007 | 2026-12-01 | [net] | ws-01 | First problem "
+            + "| First solution | EEEE:agent | resolver-a | |\n"
+            + "| EEEE-SOL-0007 | 2026-12-02 | [net] | ws-02 | Second problem "
+            + "| Second solution | FFFF:agent | resolver-b | |\n",
+            encoding="utf-8",
+        )
+        results = recall_workspace(root, "EEEE-SOL-0007")["sections"]["PREVIOUS SOLUTIONS"]
+        self.assertGreaterEqual(len(results), 2, results)
+        self.assertTrue(
+            any(e.get("conflict") for e in results),
+            "duplicate full ID must carry a conflict marker",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

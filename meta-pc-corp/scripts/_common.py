@@ -16,6 +16,19 @@ from pathlib import Path
 ATTIC_DIR = ".attic"
 SCHEMA_VERSION = 1
 
+#: A24 auditor finding #6a (v1.4 HANDOFF.ru.md §6): ONE delivery composition
+#: shared by init AND update — dev-side tooling that NEVER ships into a
+#: deployed book (the dist branch already excludes it; a book must not carry
+#: it either). A remnant in an older book is REPORTED by check_update
+#: (``legacy_components``), never silently kept as up-to-date nor deleted.
+ATTIC_DELIVERY_EXCLUDED_SCRIPTS = frozenset({"sync_dist_branch.py"})
+
+
+def is_attic_delivery_excluded(name: str) -> bool:
+    """True when a scripts/ file name is outside the delivery composition
+    (dev-side tooling — init must not deploy it, update must not manage it)."""
+    return name in ATTIC_DELIVERY_EXCLUDED_SCRIPTS
+
 _INT_RE = re.compile(r"^-?\d+$")
 
 

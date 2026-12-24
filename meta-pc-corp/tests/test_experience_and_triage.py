@@ -2667,5 +2667,182 @@ class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
         self.assertEqual(json.loads(out_ok.getvalue())["status"], "OK")
 
 
+class TestIdentityPageParsing(unittest.TestCase):
+    """A24 fold — v1.4 auditor finding #2 (HANDOFF.ru.md §2; operator word
+    «делаем всё по отчету» 2026-12-24; citation rides the wave RESULT):
+    the identity page is parsed LINE-BY-LINE. The auditor defect class: a
+    MULTILINE regex whose whitespace class after the colon swallows the
+    newline, so the NEXT line's text becomes the "identity literal" — an
+    empty scaffold page therefore issues a STRUCTURAL pseudo-code (identical
+    across independent books: two empty pages produced the SAME CODE-SOL-0001)
+    and resets the identity_unresolved advisory. Folded from the external
+    harness review_checks.py (meaning preserved; the auditor file stays
+    untouched, outside the repo); the migration leg runs a fresh Python
+    process through the real CLI (report acceptance step 1)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+
+    def _book(self, label: str, identity: str | None = None) -> Path:
+        from scripts.init_attic import init_workspace
+        from scripts.record_exp import build_identity_scaffold, derive_instance_code
+
+        root = self.base / label
+        self.assertEqual(init_workspace(root, harness="codex")["status"], "OK")
+        page = root / "personalization" / "identity.md"
+        page.parent.mkdir(exist_ok=True, parents=True)
+        text = build_identity_scaffold()
+        if identity is not None:
+            text = text.replace(
+                "- installation_identity:", "- installation_identity: " + identity
+            )
+            text = text.replace(
+                "- instance_code:",
+                "- instance_code: " + derive_instance_code(identity),
+            )
+        page.write_text(text, encoding="utf-8")
+        return root
+
+    def _add_solution(self, root: Path, label: str) -> dict:
+        from scripts.record_exp import record_entry
+
+        data = record_entry(
+            root, kind="solution", category="work", target="asset",
+            summary="fixture " + label, outcome="fixture solved", confirm=True,
+        )
+        self.assertEqual(data["status"], "OK", data)
+        return data
+
+    def test_empty_identity_stays_unresolved(self) -> None:
+        """Auditor fold #2a: two independent books carrying the SAME empty
+        scaffold page must BOTH stay UNRESOLVED — no shared structural
+        pseudo-code, no cleared advisory (harness: two empty books issued
+        identical CODE-SOL-0001 pre-fix)."""
+        from scripts.record_exp import resolve_identity
+
+        a, b = self._book("A"), self._book("B")
+        rows = [self._add_solution(w, w.name) for w in (a, b)]
+        for w, row in zip((a, b), rows):
+            with self.subTest(book=w.name, issued=row["id"]):
+                self.assertIsNone(resolve_identity(w)[0], "empty page got a code")
+                self.assertTrue(row["identity_unresolved"])
+
+    def test_identity_after_real_migration(self) -> None:
+        """Auditor fold #2b: the REAL migrate-plan/migrate-apply deploys the
+        empty scaffold page — post-migration issuance must stay UNRESOLVED
+        (no guessing, no foreign code/author, no cleared advisory)."""
+        w = self.base / "book"
+        from scripts.init_attic import init_workspace
+
+        self.assertEqual(init_workspace(w, harness="codex")["status"], "OK")
+        self._add_solution(w, "before")
+        plan_path = self.base / "migration.json"
+        program = REPO_ROOT / "scripts" / "update_attic.py"
+        for cmd, extra in (
+            ("migrate-plan", ["--out", str(plan_path)]),
+            ("migrate-apply", ["--plan", str(plan_path), "--confirm-write"]),
+        ):
+            proc = subprocess.run(
+                [sys.executable, "-B", str(program), cmd, "--target", str(w),
+                 "--source", str(REPO_ROOT), "--json", *extra],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", cwd=str(REPO_ROOT), timeout=300,
+            )
+            result = json.loads(proc.stdout)
+            if result["status"] == "UP_TO_DATE":
+                break
+            self.assertEqual(
+                result["status"],
+                "PLANNED" if cmd == "migrate-plan" else "MIGRATED",
+                result,
+            )
+        row = self._add_solution(w, "after")
+        self.assertTrue(row["identity_unresolved"], row["id"])
+
+    def test_line_based_parsing_adversarial_cases(self) -> None:
+        """Same-phase adversarial family (report §2 case list): the correct
+        pair resolves; a mismatched instance_code FAILS CLOSED (corruption
+        semantics unchanged); empty/missing/whitespace/duplicate/CRLF/
+        inactive variants stay honest UNRESOLVED — never a guess, never the
+        next line's content."""
+        from scripts.record_exp import (
+            IdentityUnresolved,
+            build_identity_scaffold,
+            derive_instance_code,
+            resolve_identity,
+        )
+
+        counter = {"n": 0}
+
+        def page_with(mutate) -> Path:
+            counter["n"] += 1
+            root = self._book(f"adv{counter['n']}")
+            page = root / "personalization" / "identity.md"
+            page.write_text(mutate(build_identity_scaffold()), encoding="utf-8")
+            return root
+
+        good = derive_instance_code("fixture-X")
+        filled = (
+            lambda t: t.replace(
+                "- installation_identity:", "- installation_identity: fixture-X"
+            ).replace("- instance_code:", f"- instance_code: {good}")
+        )
+        # (1) correct pair — the resolved path still works (invariant guard).
+        r = page_with(filled)
+        self.assertEqual(resolve_identity(r), (good, None))
+        # (2) mismatched code — fail-closed corruption class (invariant guard).
+        r = page_with(
+            lambda t: t.replace(
+                "- installation_identity:", "- installation_identity: fixture-X"
+            ).replace("- instance_code:", "- instance_code: FFFF")
+        )
+        with self.assertRaises(IdentityUnresolved):
+            resolve_identity(r)
+        # (3) empty template — UNRESOLVED (the auditor's core case).
+        r = page_with(lambda t: t)
+        self.assertIsNone(resolve_identity(r)[0])
+        # (4) missing field line entirely — UNRESOLVED (invariant guard).
+        r = page_with(lambda t: t.replace("- installation_identity:\n", ""))
+        self.assertIsNone(resolve_identity(r)[0])
+        # (5) whitespace-only value — UNRESOLVED, never the next line.
+        r = page_with(
+            lambda t: t.replace(
+                "- installation_identity:", "- installation_identity:    "
+            )
+        )
+        self.assertIsNone(resolve_identity(r)[0], "whitespace value resolved")
+        # (6) CRLF page — the correct pair still resolves (invariant guard).
+        r = page_with(filled)
+        crlf = r / "personalization" / "identity.md"
+        crlf.write_bytes(crlf.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(resolve_identity(r), (good, None), "CRLF page misparsed")
+        # (7) duplicate field lines — ambiguous, fail-closed UNRESOLVED.
+        r = page_with(
+            lambda t: t.replace(
+                "- installation_identity:",
+                "- installation_identity: fixture-X\n- installation_identity: fixture-Y",
+            )
+        )
+        self.assertIsNone(resolve_identity(r)[0], "duplicate field guessed")
+        # (8) inactive installation — UNRESOLVED with the status reason (the
+        #     page carries a VALID identity so the status branch is reached).
+        r = page_with(
+            lambda t: filled(t).replace("- status: active", "- status: decommissioned")
+        )
+        code, reason = resolve_identity(r)
+        self.assertIsNone(code)
+        self.assertIn("not active", reason or "")
+        # (9) identity present, code line EMPTY — the derivation still
+        #     governs (existing contract preserved, invariant guard).
+        r = page_with(
+            lambda t: t.replace(
+                "- installation_identity:", "- installation_identity: fixture-X"
+            )
+        )
+        self.assertEqual(resolve_identity(r), (good, None))
+
+
 if __name__ == "__main__":
     unittest.main()

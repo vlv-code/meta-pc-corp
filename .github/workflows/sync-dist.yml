@@ -9,6 +9,18 @@
 # remote `main` (pre-existing dist mirror, ad3f680 lineage) is UNTOUCHED by
 # activation; the workflow only ever syncs dev -> main.
 #
+# A24 finding #5 adaptation (2026-12-24): pin-one-revision discipline — the
+# job resolves ONE immutable SHA at start (the origin/dev tip) and the
+# archive, the in-tree script run (--source + the commit's Source record),
+# the battery worktree and the pre-publish tree comparison ALL consume that
+# pin, so a dev-branch advance between the event and the fetch can no longer
+# split the published dist from the tested tree (v1.4 auditor report §5 /
+# HANDOFF.ru.md; the report's own example: the 0864811..5518ba5 window).
+# Red-Zone contact (.github/workflows/**) pre-authorized by the operator
+# words «делаем всё по отчету. пушим и я погнал тестить» (2026-12-24) +
+# report §5; adjudication packet h-0d6055185d39 (A24 kickoff); the citation
+# rides the wave RESULT (A16 comment form).
+#
 # The sync machinery also runs LOCALLY (dry-run is the default):
 #   python meta-pc-corp/scripts/sync_dist_branch.py --source <rev>
 # The PENDING leg (real-address download + live update) stays honestly PENDING
@@ -59,32 +71,53 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Mirror the dist set from dev into main
+      - name: Pin one immutable revision
+        # A24 #5 (report §5 checkbox 1): ONE immutable SHA chosen at job
+        # start — the archive, the in-tree script run (--source + the commit's
+        # Source record), the battery worktree and the pre-publish comparison
+        # ALL resolve this pin, never a moving ref. Manual (workflow_dispatch)
+        # runs: the fetch below resolves the DEV branch explicitly, so the pin
+        # is the origin/dev tip; a missing/non-commit ref fails the job here
+        # (fail-closed, before any mutation).
         shell: bash
         run: |
           set -eu
           git fetch origin dev --quiet
-          # Run #1 (2026-12-23) failed here: the DIST set INTENTIONALLY excludes
-          # the sync machinery itself (v1.4 item 8, DIST_EXCLUDE_SCRIPTS — the
-          # curated user package does not carry it), so the script cannot come
-          # from the checked-out main mirror; and the script's lazy
-          # `scripts.update_attic` import resolves against its own tree
-          # (parents[1] of __file__), so a single-file extraction breaks it.
-          # Materialize the dev tree (the same tar pattern as the battery step)
-          # and run the in-tree copy with --repo-root at this checkout. The
-          # checkout is already on the target branch (main), so the script's
-          # internal target-switch is a no-op. Local simulation of this exact
-          # step (a20-ci-sim): noop=true, rc=0, dist_files=75, zero commits.
+          git rev-parse --verify --quiet "refs/remotes/origin/dev" > /dev/null
+          PINNED_SHA="$(git rev-parse --verify "refs/remotes/origin/dev^{commit}")"
+          echo "PINNED_SHA=${PINNED_SHA}" >> "${GITHUB_ENV}"
+          echo "sync-dist: pinned immutable revision ${PINNED_SHA} (origin/dev tip at job start; event SHA ${GITHUB_SHA})"
+      - name: Mirror the dist set from dev into main
+        shell: bash
+        run: |
+          set -eu
+          # The objects for the pinned revision are guaranteed by the pin
+          # step's fetch (A24 #5: the mirror consumes ${PINNED_SHA}, never the
+          # moving origin/dev ref). Run #1 (2026-12-23) failed here: the DIST
+          # set INTENTIONALLY excludes the sync machinery itself (v1.4 item 8,
+          # DIST_EXCLUDE_SCRIPTS — the curated user package does not carry
+          # it), so the script cannot come from the checked-out main mirror;
+          # and the script's lazy `scripts.update_attic` import resolves
+          # against its own tree (parents[1] of __file__), so a single-file
+          # extraction breaks it. Materialize the pinned dev tree (the same
+          # tar pattern as the battery step) and run the in-tree copy with
+          # --repo-root at this checkout. The checkout is already on the
+          # target branch (main), so the script's internal target-switch is a
+          # no-op. Local simulation of this exact step (a20-ci-sim):
+          # noop=true, rc=0, dist_files=75, zero commits.
           mkdir -p /tmp/dev-tree
-          git -c core.autocrlf=false archive origin/dev meta-pc-corp \
+          git -c core.autocrlf=false archive "${PINNED_SHA}" meta-pc-corp \
             | tar -x -C /tmp/dev-tree --strip-components=1
           # The mirror step commits on main: configure the workflow identity
           # (bare runners have none - 'empty ident name' fatal).
           git config user.name "sync-dist-bot"
           git config user.email "sync-dist-bot@localhost"
+          # A24 #5: --source is the PINNED SHA — the script resolves it to the
+          # same sha and records `Source: <sha> @ <sha>` in the commit (the
+          # commit's source record IS the tested revision).
           python /tmp/dev-tree/scripts/sync_dist_branch.py \
             --repo-root "${GITHUB_WORKSPACE}" \
-            --source origin/dev \
+            --source "${PINNED_SHA}" \
             --target main \
             --execute --commit
       - name: Battery on the FULL pinned-rev composition
@@ -95,17 +128,61 @@ jobs:
         # acceptance tests treat WRAPPER_ROOT as the development repository
         # (SyncDistError: not a git repository), and raw unittest discover
         # can never work (tests/ is not a package: no __init__.py). Fix: a
-        # detached worktree of GITHUB_SHA gives BOTH the full composition AND
-        # a real repository (dev layout; LF on the Linux runner — the X1
-        # LF-binding discipline is untouched). Canonical runner:
-        # tests/run_parallel.py (the product's documented entry, exit-code
-        # contract 0/1). Objects are guaranteed by the mirror step's fetch.
+        # detached worktree of the PINNED revision (A24 #5: ${PINNED_SHA}, the
+        # same sha the mirror publishes — the tested tree IS the published
+        # tree) gives BOTH the full composition AND a real repository (dev
+        # layout; LF on the Linux runner — the X1 LF-binding discipline is
+        # untouched). Canonical runner: tests/run_parallel.py (the product's
+        # documented entry, exit-code contract 0/1). Objects are guaranteed
+        # by the pin step's fetch.
         shell: bash
         run: |
           set -eu
-          git worktree add --detach /tmp/dev-wt "${GITHUB_SHA}"
+          git worktree add --detach /tmp/dev-wt "${PINNED_SHA}"
           cd /tmp/dev-wt/meta-pc-corp
           python -B tests/run_parallel.py
+      - name: Compare the prepared main tree against the pinned revision
+        # A24 #5 checkbox 2 (report §5): BEFORE publishing, the prepared main
+        # tree (the mirror step's committed result in this checkout) must
+        # carry, byte-for-byte, the filtered dist tree of the PINNED
+        # revision — any drift fails the job BEFORE the push (fail-closed
+        # publication gate). Same X1 binding + build_archive the mirror used;
+        # the dev-tree extraction (pin step) provides the script import.
+        shell: bash
+        run: |
+          set -eu
+          python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "/tmp/dev-tree")
+          from scripts.sync_dist_branch import build_archive
+
+          repo_root = Path(os.environ["GITHUB_WORKSPACE"])
+          _full, dist = build_archive(os.environ["PINNED_SHA"], repo_root=repo_root)
+          # The dist mirror's layout is PRODUCT-ROOT (the mirror branch carries
+          # the dist set at the repository root — no meta-pc-corp/ subtree;
+          # _sync_commit writes repo_root/<rel>): the prepared tree IS
+          # repo_root after the mirror step's commit.
+          workspace = repo_root
+          drift = []
+          for rel, data in sorted(dist.items()):
+              prepared = workspace / rel
+              if not prepared.is_file() or prepared.read_bytes() != data:
+                  drift.append(rel)
+          if drift:
+              print(
+                  f"sync-dist: PRE-PUBLISH DRIFT ({len(drift)} file(s)): "
+                  f"{drift[:10]}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(
+              "sync-dist: prepared main tree == filtered pinned revision "
+              f"({len(dist)} dist files verified)"
+          )
+          PY
       - name: Push synced main
         shell: bash
         run: |

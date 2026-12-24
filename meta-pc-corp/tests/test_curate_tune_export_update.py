@@ -4185,5 +4185,201 @@ class TestWritePolicyLibraryEnforcementA4(unittest.TestCase):
             fixture.tearDown()
 
 
+class TestAuditorUpdateFindings(unittest.TestCase):
+    """A24 folds — v1.4 auditor findings #4 (report §4: the check→write
+    window), #6a (report §6: delivery composition), #6b (report §6:
+    incomplete source), #6c (report §6: restore from another folder).
+    Operator word «делаем всё по отчету» 2026-12-24; citations ride the
+    wave RESULT. Folded from the external harness review_checks.py (meaning
+    preserved; the auditor file stays untouched, outside the repo) plus the
+    same-phase adversarial variants the report demands (two-process stale
+    simulation, no-contention pinned apply, legacy-composition reporting)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+
+    def _book(self, label: str = "w") -> Path:
+        from scripts.init_attic import init_workspace
+
+        root = self.base / label
+        self.assertEqual(init_workspace(root, harness="codex")["status"], "OK")
+        return root
+
+    def _package(self, name: str) -> Path:
+        dest = self.base / name
+        dest.mkdir()
+        shutil.copy2(REPO_ROOT / "plugin.json", dest / "plugin.json")
+        for folder in ("scripts", "skills", "templates"):
+            shutil.copytree(
+                REPO_ROOT / folder, dest / folder,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+        return dest
+
+    # -- #6b: the source composition floor must cover what recall/repair NEED
+    def test_source_inventory_refuses_incomplete_sources(self) -> None:
+        from scripts import update_attic
+
+        w = self._book()
+        for i, rel in enumerate(
+            ("scripts/_realstate.py", "skills/record-experience/SKILL.md")
+        ):
+            with self.subTest(missing=rel):
+                source = self._package("incomplete" + str(i))
+                (source / rel).unlink()
+                result = update_attic.check_update(w, source)
+                self.assertEqual(
+                    result["status"], "REFUSED_SOURCE_COMPOSITION", result
+                )
+
+    # -- #6c: restore resolves a target-relative journal_path against --target
+    def test_restore_with_original_journal_path(self) -> None:
+        w = self._book()
+        check = w / ".attic" / "scripts" / "check_access.py"
+        before = check.read_bytes()
+        source = self._package("upgrade")
+        with (source / "scripts" / "check_access.py").open("a", encoding="utf-8") as fh:
+            fh.write("\n# fixture upgrade\n")
+        script = REPO_ROOT / "scripts" / "update_attic.py"
+
+        def run(action: str, *args: str) -> dict:
+            proc = subprocess.run(
+                [sys.executable, "-B", str(script), action, "--target", str(w),
+                 "--json", "--confirm-write", *args],
+                cwd=str(self.base),  # ANOTHER folder than the target — the
+                # auditor's CWD class (absolute --target keeps working)
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=300,
+            )
+            self.assertTrue(proc.stdout.strip(), proc.stderr[-400:])
+            return json.loads(proc.stdout)
+
+        result = run("apply", "--source", str(source))
+        self.assertEqual(result["status"], "UPDATED", result)
+        self.assertNotEqual(check.read_bytes(), before)
+        restored = run("restore", "--journal", str(result["journal_path"]))
+        self.assertEqual(restored["status"], "RESTORED", restored)
+        self.assertEqual(check.read_bytes(), before)
+
+    # -- #4: the pinned plan must be re-verified UNDER the lock, before the
+    #    first write (the harness barrier fold)
+    def test_update_revalidates_while_locked(self) -> None:
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from scripts import _common, update_attic
+
+        w = self._book()
+        rel = "scripts/check_access.py"
+        earlier = self._package("earlier")
+        later = self._package("later")
+        for package in (earlier, later):
+            with (package / rel).open("a", encoding="utf-8") as fh:
+                fh.write("\n# fixture " + package.name + "\n")
+        p1 = update_attic.check_update(w, earlier)
+        p2 = update_attic.check_update(w, later)
+        self.assertEqual(p1["status"], "UPDATE_AVAILABLE")
+        self.assertEqual(p2["status"], "UPDATE_AVAILABLE")
+        waiting = threading.Event()
+        lock = _common.attic_lock
+
+        def observe_lock(*args, **kwargs):
+            # A barrier for the test only. The real lock is always acquired.
+            waiting.set()
+            return lock(*args, **kwargs)
+
+        with ThreadPoolExecutor(max_workers=1) as pool, \
+                mock.patch.object(_common, "attic_lock", observe_lock):
+            with lock(w):
+                pending = pool.submit(
+                    update_attic.apply_update, w, earlier,
+                    confirm=True, check_report=p1,
+                )
+                self.assertTrue(waiting.wait(5), "worker did not reach the lock")
+                current = update_attic.apply_update(
+                    w, later, confirm=True, check_report=p2
+                )
+                self.assertEqual(current["status"], "UPDATED", current)
+            stale = pending.result(timeout=15)
+        with self.subTest(case="pinned plan expired"):
+            self.assertEqual(stale["status"], "REFUSED_STALE_CHECK", stale)
+        with self.subTest(case="later content retained"):
+            observed = (w / ".attic" / rel).read_text(encoding="utf-8")
+            self.assertTrue(
+                observed.endswith("# fixture later\n"),
+                "queued writer reverted the file",
+            )
+
+    # -- #4 adversarial (report §4 checkbox 2): the no-contention pinned
+    #    apply still updates; a sequential staleness (check → foreign apply →
+    #    pinned apply) refuses honestly. The true race is the barrier fold
+    #    above; the sequential variant proves the refusal is STATE-based, not
+    #    timing-based.
+    def test_stale_check_two_process_and_no_contention(self) -> None:
+        from scripts import update_attic
+
+        w = self._book("two-proc")
+        rel = "scripts/check_access.py"
+        source_a = self._package("src-a")
+        source_b = self._package("src-b")
+        for package, tag in ((source_a, "a"), (source_b, "b")):
+            with (package / rel).open("a", encoding="utf-8") as fh:
+                fh.write("\n# fixture " + tag + "\n")
+        # (1) no contention: pinned apply on an unchanged target UPDATES.
+        p1 = update_attic.check_update(w, source_a)
+        self.assertEqual(p1["status"], "UPDATE_AVAILABLE")
+        applied = update_attic.apply_update(w, source_a, confirm=True, check_report=p1)
+        self.assertEqual(applied["status"], "UPDATED", applied)
+        self.assertTrue(
+            (w / ".attic" / rel).read_text(encoding="utf-8").endswith("# fixture a\n")
+        )
+        # (2) foreign update landed after the check → the pinned apply refuses.
+        p2 = update_attic.check_update(w, source_b)
+        self.assertEqual(p2["status"], "UPDATE_AVAILABLE")
+        foreign = update_attic.apply_update(w, source_b, confirm=True)  # unpinned
+        self.assertEqual(foreign["status"], "UPDATED", foreign)
+        stale = update_attic.apply_update(w, source_a, confirm=True, check_report=p2)
+        self.assertEqual(stale["status"], "REFUSED_STALE_CHECK", stale)
+        self.assertTrue(
+            (w / ".attic" / rel).read_text(encoding="utf-8").endswith("# fixture b\n"),
+            "the pinned-but-stale apply must NOT revert the foreign content",
+        )
+
+    # -- #6a: ONE delivery composition for init/update — the dev tool stays
+    #    out; a legacy remnant is REPORTED (version-checked), never silently
+    #    kept-as-up-to-date nor silently deleted.
+    def test_legacy_delivery_composition(self) -> None:
+        from scripts import update_attic
+
+        # (i) init from the product tree does NOT deploy the dev tool.
+        fresh = self._book("fresh")
+        self.assertFalse(
+            (fresh / ".attic" / "scripts" / "sync_dist_branch.py").exists(),
+            "init deployed the dev-only tool (delivery composition leak)",
+        )
+        # (ii) a legacy remnant in an installed book is REPORTED with its
+        #      version-check payload — not a silent UP_TO_DATE.
+        legacy = self._book("legacy")
+        remnant = legacy / ".attic" / "scripts" / "sync_dist_branch.py"
+        remnant.write_text("# legacy tool copy\n", encoding="utf-8")
+        result = update_attic.check_update(legacy, self._package("src-legacy"))
+        legacy_components = result.get("legacy_components") or []
+        names = [str(item.get("path", item)) for item in legacy_components]
+        self.assertTrue(
+            any("sync_dist_branch.py" in n for n in names),
+            f"legacy remnant not reported: {result.get('status')} {names}",
+        )
+        # (iii) the update plan never PROPOSES the dev tool (from a source
+        #      carrying it, onto a book that lacks it).
+        clean = self._book("clean")
+        res = update_attic.check_update(clean, self._package("src-plan"))
+        listed = list(res.get("added_files") or []) + list(res.get("changed_files") or [])
+        self.assertFalse(
+            any("sync_dist_branch" in str(item) for item in listed),
+            f"plan proposes the dev tool: {listed}",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -958,7 +958,15 @@ class TestDistSyncAcceptance(unittest.TestCase):
         (work flows into dev; the CI filters the dist set and mirrors it into
         main). Topology needles pin the activated state: dev-triggered,
         main-mirrored, worktree battery on the full pinned-rev composition.
-        C49/C50/C51 lineage; packet h-be61a0bba648."""
+        C49/C50/C51 lineage; packet h-be61a0bba648.
+
+        A24 #5 evolution (2026-12-24; v1.4 report §5 + the operator words
+        «делаем всё по отчету»): pin-one-revision needles — ONE immutable SHA
+        (origin/dev tip at job start) feeds the archive, the --source + commit
+        Source record, the worktree battery and the pre-publish tree
+        comparison. The former moving `--source origin/dev` needle was retired
+        WITH the ref it pinned (A21 precedent: needles track the activated
+        topology; tally invariant — still one test)."""
         yaml_path = self.WRAPPER_ROOT / ".github" / "workflows" / "sync-dist.yml"
         self.assertTrue(yaml_path.is_file(), "sync-dist workflow artifact absent")
         text = yaml_path.read_text(encoding="utf-8")
@@ -968,10 +976,13 @@ class TestDistSyncAcceptance(unittest.TestCase):
             ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")
         )
         self.assertTrue(first_key.startswith("name:"), first_key)
-        for needle in ("branches: [dev]", "ref: main", "--source origin/dev",
+        for needle in ("branches: [dev]", "ref: main", '--source "${PINNED_SHA}"',
                        "--target main", "workflow_dispatch:", "jobs:", "sync-dist:",
                        "runs-on:", "actions/checkout", "git worktree add",
-                       "tests/run_parallel.py", "sync_dist_branch.py"):
+                       "tests/run_parallel.py", "sync_dist_branch.py",
+                       "Pin one immutable revision", "PINNED_SHA",
+                       "Compare the prepared main tree against the pinned revision",
+                       "A24 finding #5 adaptation (2026-12-24)"):
             self.assertIn(needle, text)
 
 

@@ -2833,5 +2833,151 @@ class TestTrackedDirtWarning(unittest.TestCase):
             self.assertNotIn("dirty_tracked_files", payload)
 
 
+class TestAuditorDestinationLane(unittest.TestCase):
+    """A24 fold — v1.4 auditor finding #1 (HANDOFF.ru.md §1; adjudicated
+    citation = operator word «делаем всё по отчету» 2026-12-24 + report §1,
+    A24 kickoff h-0d6055185d39): ONE actual-destination resolver
+    (push-URL-aware: `git remote get-url --push` semantics per remote,
+    absent → fallback fetch-URL) gates BOTH plan creation AND the recheck;
+    absence / ambiguity / destination change STOP (REFUSED) before any
+    write; the CURRENT allowlist policy is re-matched at recheck time
+    (withdrawal must refuse the old seal). Harness discipline preserved:
+    tempdir books, GIT_ALLOW_PROTOCOL=file (ZERO network), empty hooks
+    path, isolated GIT_CONFIG_GLOBAL/SYSTEM, fresh subprocess through the
+    INSTALLED book CLI (report acceptance step 1). NOT weakened: the
+    name-remote deny (A20/H4) and the sealed-verdict happy path are
+    re-asserted alongside the report-table cases."""
+
+    def setUp(self) -> None:
+        import os
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+        # Auditor harness env discipline: no inherited GIT_* state, file
+        # protocol ONLY (zero network), no terminal prompts, no bytecode.
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_ALLOW_PROTOCOL="file",
+            GIT_TERMINAL_PROMPT="0",
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        self.hooks = self.base / "empty-hooks"
+        self.hooks.mkdir()
+
+    def _book(self, identity: str = "fixture-A") -> Path:
+        from scripts.init_attic import init_workspace
+        from scripts.record_exp import build_identity_scaffold, derive_instance_code
+
+        w = self.base / "A"
+        self.assertEqual(init_workspace(w, harness="codex")["status"], "OK")
+        page = w / "personalization" / "identity.md"
+        page.parent.mkdir(exist_ok=True, parents=True)
+        text = build_identity_scaffold()
+        text = text.replace(
+            "- installation_identity:", "- installation_identity: " + identity
+        )
+        text = text.replace(
+            "- instance_code:", "- instance_code: " + derive_instance_code(identity)
+        )
+        page.write_text(text, encoding="utf-8")
+        return w
+
+    def _git(self, w: Path, *args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "core.hooksPath=" + str(self.hooks),
+             "-c", "user.name=Fixture",
+             "-c", "user.email=fixture@example.invalid",
+             *args],
+            cwd=str(w), env=self.env, check=True, capture_output=True, timeout=120,
+        )
+
+    def _policy(self, w: Path, remotes: list) -> str:
+        policy = w / "policies/access.md"
+        s = policy.read_text(encoding="utf-8")
+        s = s.replace("push_policy: disabled", "push_policy: enabled")
+        s = s.replace("git_remote_policy: forbid", "git_remote_policy: allowlist")
+        s = s.replace(
+            "allowed_git_remotes: []", "allowed_git_remotes: " + json.dumps(remotes)
+        )
+        policy.write_text(s, encoding="utf-8")
+        return s
+
+    def _verdict(self, w: Path, *args: str) -> dict:
+        proc = subprocess.run(
+            [sys.executable, "-B",
+             str(w / ".attic" / "scripts" / "check_privacy.py"),
+             "--root", ".", "--profile", "hive-push", "--push-verdict",
+             "--json", *args],
+            cwd=str(w), env=self.env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=300,
+        )
+        self.assertTrue(proc.stdout.strip(), proc.stderr[-400:])
+        return json.loads(proc.stdout)
+
+    def test_recheck_requires_same_approved_destination(self) -> None:
+        from scripts.check_access import check_shell_command, parse_access_policy
+        from scripts.record_exp import record_entry
+
+        w = self._book()
+        url_a = (self.base / "A.git").as_uri()
+        url_b = (self.base / "B.git").as_uri()
+        s = self._policy(w, [url_a])
+        self.assertIn(url_a, s)
+        self._git(w, "init", "--initial-branch=main")
+        self._git(w, "remote", "add", "origin", url_a)
+        # One committed solution so the first-push range is non-empty.
+        data = record_entry(
+            w, kind="solution", category="work", target="asset",
+            summary="fixture example", outcome="fixture solved", confirm=True,
+        )
+        self.assertEqual(data["status"], "OK", data)
+        self._git(w, "add", "experience/solutions.md")
+        self._git(w, "commit", "-qm", "Synthetic example")
+        sealed = self._verdict(w, "--remote", "origin", "--ref", "main", "--first-push")
+        self.assertEqual(sealed["status"], "ALLOWED", sealed)
+        args = ("--recheck", sealed["verdict_path"], "--expect", sealed["verdict_hash"])
+        self.assertEqual(self._verdict(w, *args)["status"], "PUSH_ALLOWED")
+        # NOT weakened: the name-remote deny (A20/H4) still holds.
+        self.assertEqual(
+            check_shell_command(
+                parse_access_policy(w / "policies/access.md"), "git push origin main"
+            )["decision"],
+            "deny",
+        )
+        with self.subTest(case="permission withdrawn"):
+            (w / "policies/access.md").write_text(
+                s.replace(json.dumps([url_a]), "[]"), encoding="utf-8"
+            )
+            self.assertRegex(self._verdict(w, *args)["status"], "^REFUSED_")
+        (w / "policies/access.md").write_text(s, encoding="utf-8")
+        with self.subTest(case="changing destination"):
+            self._git(w, "remote", "set-url", "origin", url_b)
+            self.assertRegex(self._verdict(w, *args)["status"], "^REFUSED_")
+        with self.subTest(case="new plan after changing destination"):
+            self.assertRegex(
+                self._verdict(w, "--remote", "origin", "--ref", "main",
+                              "--first-push")["status"],
+                "^REFUSED_",
+            )
+        self._git(w, "remote", "set-url", "origin", url_a)
+        with self.subTest(case="distinct destination for writing"):
+            self._git(w, "remote", "set-url", "--push", "origin", url_b)
+            self.assertRegex(
+                self._verdict(w, "--remote", "origin", "--ref", "main",
+                              "--first-push")["status"],
+                "^REFUSED_",
+            )
+        with self.subTest(case="removed remote"):
+            self._git(w, "remote", "remove", "origin")
+            self.assertRegex(
+                self._verdict(w, "--remote", "origin", "--ref", "main",
+                              "--first-push")["status"],
+                "^REFUSED_",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
