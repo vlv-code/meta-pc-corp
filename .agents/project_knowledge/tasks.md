@@ -129,10 +129,17 @@ Before starting work, every agent MUST review the active task list and, if neces
 
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-23 22:19] (CLEANUP + RENAME EXECUTED — operator «делай» on the quoted two-item line): (1) %TEMP% worded cleanup — **42 entries deleted** (a13r-* / a14rel-* / a19rel-* / a20-* + the named sim scratch: dev-tree, full-rev-sim, clean-temp-sim, battery-sim*.txt, sync_extracted.py), chmod-then-rmtree, **remainder-EMPTY verified**; the kept inventory (a16-* / a17-* / a19-crosscheck / a19-dist-driver) + the out-of-inventory a20v1-* / a20sbx.* untouched; cleanup script self-removed. (2) **Local branch main->dev renamed**, tracking origin/dev — bare `git push` live (the refspec era historical). (3) **Cleanup verification: the two previously-contaminated modules (curate_tune_export_update + inspect_and_init) re-run UNSANDBOXED on the live tree = 220 tests OK @304.4s** — the contamination class is dead; the TEMP-sandbox standard remains available but no longer mandatory. Mechanics updated: architecture.md row + weak_spots L35 (publication mechanics + cleanup record) + the record_obs closure row ([ci]). Uncommitted — rides the next knowledge hop.
 
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:10] **Assignment 22:** Wave D3+D4 (v1.3 backlog, Pilot Quality) - probe-first; full cycle pre-authorized by operator word 2026-12-24
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:10] **Assignment 22:** Wave D3+D4 (v1.3 backlog, Pilot Quality) - probe-first; full cycle pre-authorized by operator word 2026-12-24
   - plan: n/a
   - mode: route
-  - status: open — 0 of 0 tasks closed
+  - status: closed — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-24 11:15] Step 152: A22 wave D3+D4: probe-first verification — D3 4/4 STALE (live evidence), D4 probe in flight; zero-product-code-change path (A17 precedent); doc-sync + RESULT pending
+  - goal: A22: re-verify EVERY auditor fact at HEAD c667532 (D3 x4, D4 x3) probe-first; REPRODUCED -> TDD RED->GREEN adversarial same phase; STALE -> RECORD-NOT-FIX with evidence + backlog СТАТУС annotation (A17 form); Red-Zone sanction chain before any *integrity*/contract pin contact; install.py only vs zz-a22-* sandbox; gates walk 96 / tracked 227 EXACT at checkpoints; zero commits from dev; RESULT to dispatcher inbox (file canonical — doorbell to dispatcher cannot land per h-a3df09371b82)
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: D4 probe completion -> 7-fact verdict table -> doc-sync -> RESULT + ledger close
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-24 11:21] Step 153: A22 dev-side COMPLETE: probe-first wave — 7/7 STALE, zero product-code change; doc-sync + RESULT sent — awaiting cross-check + guardian verdict + commit-word routing
 
 ---
 
