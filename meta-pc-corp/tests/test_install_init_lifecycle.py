@@ -1322,5 +1322,254 @@ class TestFieldExperimentRegressions(unittest.TestCase):
         self.assertEqual(res_bp["status"], "REFUSED_INVALID_POLICY")
 
 
+class TestPersonalizationAvatarAndGuards(unittest.TestCase):
+    """A29 personalization: protected compact stems, compact --dry-run,
+    avatar/privacy boundaries, access-gated session-context/pre-compact,
+    and dev-only calibration docs (NOTES.ru.md §2–§6)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name).resolve()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.trust_reg = self.home / ".config" / "meta-pc-corp" / "trusted-attics.json"
+        self._env_backup = {
+            k: os.environ.get(k)
+            for k in ("HOME", "XDG_CONFIG_HOME", "META_PC_CORP_TRUST_REGISTRY", "ATTIC_ALLOW_WRITE")
+        }
+        os.environ["HOME"] = str(self.home)
+        os.environ["XDG_CONFIG_HOME"] = str(self.home / ".config")
+        os.environ["META_PC_CORP_TRUST_REGISTRY"] = str(self.trust_reg)
+        os.environ.pop("ATTIC_ALLOW_WRITE", None)
+        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+
+    def tearDown(self) -> None:
+        for k, v in self._env_backup.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def _run_pref(self, ws: Path, *args: str, extra_env: dict[str, str] | None = None) -> tuple[int, dict]:
+        env = dict(self.env)
+        if extra_env:
+            env.update(extra_env)
+        p = subprocess.run(
+            [sys.executable, "-B", str(ws / ".attic" / "scripts" / "pref_ledger.py"), *args, "--json"],
+            cwd=str(ws),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        return p.returncode, json.loads(p.stdout)
+
+    def _write_pref(self, ws: Path, stem: str, verified: str, body_lines: int) -> None:
+        lines = ["---", "kind: personalization", f"last_verified: {verified}", "---"]
+        lines.extend(f"- Synthetic preference line {i} for {stem}" for i in range(body_lines))
+        (ws / "personalization" / f"{stem}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def test_avatar_page_lifecycle_and_flag_only_write_gate(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "avatar_ws"
+        self.assertEqual(init_workspace(w, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        sample = REPO_ROOT / "docs" / "personalization" / "avatar.example.md"
+        self.assertTrue(sample.is_file())
+
+        # Env ATTIC_ALLOW_WRITE=1 alone MUST NOT unlock personalization writes (flag-only)
+        rc_ref, res_ref = self._run_pref(
+            w, "set", "--root", ".", "--page", "avatar", "--content-file", str(sample),
+            extra_env={"ATTIC_ALLOW_WRITE": "1"},
+        )
+        self.assertEqual(rc_ref, 1)
+        self.assertEqual(res_ref["status"], "REFUSED_WRITE_POLICY")
+
+        # Dedicated --personalization flag writes avatar.md cleanly
+        rc_ok, res_ok = self._run_pref(
+            w, "set", "--root", ".", "--page", "avatar", "--content-file", str(sample), "--personalization",
+        )
+        self.assertEqual(rc_ok, 0, res_ok)
+        self.assertEqual(res_ok["status"], "OK")
+        self.assertLessEqual(res_ok["lines"], 30)
+
+        rc_ls, res_ls = self._run_pref(w, "list", "--root", ".")
+        self.assertEqual(rc_ls, 0)
+        self.assertTrue(res_ls["has_avatar"])
+        self.assertIn("avatar", res_ls["protected_pages"])
+        self.assertTrue(res_ls["within_budget"])
+
+    def test_compact_dry_run_and_protects_avatar_identity_synonyms(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "compact_prot_ws"
+        self.assertEqual(init_workspace(w, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        # Protected pages carry the OLDEST dates yet must survive automatic compaction
+        self._write_pref(w, "avatar", "2025-01-01", 24)
+        self._write_pref(w, "identity", "2025-01-02", 20)
+        self._write_pref(w, "synonyms", "2025-01-03", 20)
+        # Non-protected pages overflow the 360-line section cap
+        self._write_pref(w, "notes_a", "2026-10-01", 112)
+        self._write_pref(w, "notes_b", "2026-11-01", 112)
+        self._write_pref(w, "notes_c", "2026-12-01", 112)
+
+        snap_before = _tree_snapshot(w / "personalization")
+        # compact --dry-run is read-only and requires NO --personalization flag
+        rc_dry, res_dry = self._run_pref(w, "compact", "--root", ".", "--dry-run")
+        self.assertEqual(rc_dry, 0, res_dry)
+        self.assertEqual(res_dry["status"], "DRY_RUN")
+        self.assertEqual(_tree_snapshot(w / "personalization"), snap_before)
+        self.assertEqual(res_dry["protected_pages"], ["avatar", "identity", "synonyms"])
+        for prot in ("avatar", "identity", "synonyms"):
+            self.assertNotIn(prot, res_dry["planned_archive_pages"])
+
+        # Real compact archives only non-protected pages and keeps avatar/identity/synonyms live
+        rc_c, res_c = self._run_pref(w, "compact", "--root", ".", "--personalization")
+        self.assertEqual(rc_c, 0, res_c)
+        self.assertEqual(res_c["status"], "OK")
+        self.assertLessEqual(res_c["section_total_after"], 360)
+        for prot in ("avatar", "identity", "synonyms"):
+            self.assertTrue((w / "personalization" / f"{prot}.md").is_file())
+            self.assertNotIn(prot, res_c["archived_pages"])
+
+    def test_compact_refuses_budget_unresolved_rather_than_archiving_protected(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "compact_manual_trim_ws"
+        self.assertEqual(init_workspace(w, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        # Protected pages alone exceed 360 lines (3 x 120 + preferences)
+        self._write_pref(w, "avatar", "2025-01-01", 116)
+        self._write_pref(w, "identity", "2025-01-02", 116)
+        self._write_pref(w, "synonyms", "2025-01-03", 116)
+        self._write_pref(w, "preferences", "2026-10-01", 30)
+        # Push avatar over to ensure even after archiving preferences, protected pages > 360
+        (w / "personalization" / "avatar.md").write_text(
+            (w / "personalization" / "avatar.md").read_text(encoding="utf-8") + "- extra\n" * 15,
+            encoding="utf-8",
+        )
+
+        snap_before = _tree_snapshot(w / "personalization")
+        rc_ref, res_ref = self._run_pref(w, "compact", "--root", ".", "--personalization")
+        self.assertEqual(rc_ref, 1, res_ref)
+        self.assertEqual(res_ref["status"], "BUDGET_UNRESOLVED")
+        self.assertEqual(res_ref["protected_pages"], ["avatar", "identity", "synonyms"])
+        self.assertEqual(_tree_snapshot(w / "personalization"), snap_before)
+
+        # Explicit --include-protected allows operator-approved archival
+        rc_inc, res_inc = self._run_pref(
+            w, "compact", "--root", ".", "--personalization", "--include-protected"
+        )
+        self.assertEqual(rc_inc, 0, res_inc)
+        self.assertEqual(res_inc["status"], "OK")
+        self.assertLessEqual(res_inc["section_total_after"], 360)
+
+    def test_personalization_privacy_boundaries_recall_export_and_gitignore(self) -> None:
+        from scripts.export_sanitized import export_artifact, export_context_pack
+        from scripts.init_attic import init_workspace
+        from scripts.recall import recall_workspace
+
+        w = self.base / "pers_privacy_ws"
+        self.assertEqual(init_workspace(w, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        marker = "AVATAR_STYLE_MARKER_8842"
+        avatar_text = f"---\nkind: personalization\nlast_verified: 2026-12-25\n---\n# Avatar\nStyle marker {marker}\n"
+        rc_s, _ = self._run_pref(
+            w, "set", "--root", ".", "--page", "avatar", "--text", avatar_text, "--personalization"
+        )
+        self.assertEqual(rc_s, 0)
+
+        # 1. personalization/ is gitignored (never pushed to git/Hive)
+        self.assertIn("personalization/", (w / ".gitignore").read_text(encoding="utf-8"))
+
+        # 2. recall_workspace never surfaces avatar.md content in any result section
+        rec = recall_workspace(w, marker)
+        self.assertNotIn(marker, json.dumps(rec["sections"], ensure_ascii=False))
+        self.assertTrue(all(not rows for rows in rec["sections"].values()))
+
+        # 3. export_context_pack excludes personalization/avatar.md (empty on avatar-only query,
+        #    and exports only knowledge/ when another shared keyword exists)
+        pack_out = self.base / "pack.md"
+        res_pack = export_context_pack(w, query=marker, out_path=pack_out)
+        self.assertEqual(res_pack["status"], "EMPTY", res_pack)
+        self.assertEqual(res_pack["sources"], [])
+        (w / "knowledge" / "infrastructure" / "demo-note.md").write_text(
+            "---\nkind: fact\nlast_verified: 2026-12-25\n---\n# Demo\nShared keyword avatar-scope.\n",
+            encoding="utf-8",
+        )
+        pack_out2 = self.base / "pack2.md"
+        res_pack2 = export_context_pack(w, query="avatar-scope", out_path=pack_out2)
+        self.assertEqual(res_pack2["status"], "EXPORTED", res_pack2)
+        self.assertFalse(any("personalization/" in s for s in res_pack2.get("sources", [])))
+        self.assertNotIn(marker, pack_out2.read_text(encoding="utf-8"))
+
+        # 4. Explicit single-artifact export still passes through portable-export verification
+        art_out = self.base / "avatar_export.md"
+        res_art = export_artifact(w, "personalization/avatar.md", out_path=art_out)
+        self.assertEqual(res_art["status"], "EXPORTED", res_art)
+
+    def test_avatar_access_gated_isolation_and_precompact_reminder(self) -> None:
+        from adapters.opencode.bridge import evaluate_event
+        from scripts.init_attic import init_workspace
+
+        a = self.base / "attic_a"
+        b = self.base / "attic_b"
+        c = self.base / "plain_c"
+        c.mkdir()
+        self.assertEqual(init_workspace(a, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        self.assertEqual(init_workspace(b, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        sample = REPO_ROOT / "docs" / "personalization" / "avatar.example.md"
+        rc_s, _ = self._run_pref(
+            a, "set", "--root", ".", "--page", "avatar", "--content-file", str(sample), "--personalization"
+        )
+        self.assertEqual(rc_s, 0)
+
+        # Allowed model in A: session-context & pre-compact surface avatar reminder without leaking body
+        sc_ok, _ = evaluate_event("session-context", {"model": "local/demo"}, cwd=a)
+        self.assertTrue(sc_ok["avatar_present"])
+        self.assertIn("personalization/avatar.md", sc_ok["additionalContext"])
+        self.assertNotIn("техническая напарница", sc_ok["additionalContext"])
+
+        pc_ok, _ = evaluate_event("pre-compact", {"model": "local/demo"}, cwd=a)
+        self.assertTrue(pc_ok["avatar_present"])
+        self.assertIn("personalization/avatar.md", pc_ok["additionalContext"])
+
+        # Denied model in A: access checked BEFORE surfacing personalization context
+        sc_deny, _ = evaluate_event("session-context", {"model": "external/denied-model"}, cwd=a)
+        self.assertFalse(sc_deny["avatar_present"])
+        self.assertNotIn("personalization/avatar.md", sc_deny["additionalContext"])
+
+        # Sibling attic B (no avatar) and plain dir C stay completely isolated
+        sc_b, _ = evaluate_event("session-context", {"model": "local/demo"}, cwd=b)
+        self.assertFalse(sc_b["avatar_present"])
+        self.assertNotIn("personalization/avatar.md", sc_b["additionalContext"])
+        sc_c, _ = evaluate_event("session-context", {"model": "local/demo"}, cwd=c)
+        self.assertEqual(sc_c, {})
+
+        # Pre-tool-use access verdict is invariant to avatar presence
+        pre_a, _ = evaluate_event(
+            "pre-tool-use",
+            {"model": "external/denied-model", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            cwd=a,
+        )
+        pre_b, _ = evaluate_event(
+            "pre-tool-use",
+            {"model": "external/denied-model", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            cwd=b,
+        )
+        self.assertEqual(pre_a["decision"], "deny")
+        self.assertEqual(pre_b["decision"], "deny")
+
+    def test_five_signal_policy_matrix_and_dev_personalization_docs(self) -> None:
+        from scripts.sync_dist_branch import build_archive
+
+        for rel in ("templates/AGENTS.md", "INSTALL.md"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("Switching tools, models, roles, sessions", txt, rel)
+        for doc in ("NOTES.ru.md", "avatar.example.md", "calibration.ru.md"):
+            self.assertTrue((REPO_ROOT / "docs" / "personalization" / doc).is_file(), doc)
+        # Ensure docs/personalization/ stays excluded from published dist archive
+        _full, dist = build_archive("HEAD", repo_root=WRAPPER_ROOT)
+        self.assertFalse(any(k.startswith("docs/") for k in dist))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

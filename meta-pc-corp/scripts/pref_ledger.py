@@ -86,6 +86,13 @@ README_NAME = "README.md"
 PAGE_STEM_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]*$")
 RESERVED_STEMS = frozenset({"README", "archive"})
 
+#: Active persona and service pages protected from automatic oldest-first
+#: compaction unless the operator explicitly opts in (--include-protected).
+#: Prevents an active ``avatar.md``, instance ``identity.md``, or recall
+#: ``synonyms.md`` from being silently archived just because its
+#: ``last_verified`` date is older than newer notes (personalization A29).
+PROTECTED_COMPACT_STEMS = frozenset({"avatar", "identity", "synonyms"})
+
 _LAST_VERIFIED_RE = re.compile(r"^last_verified:\s*(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 
 
@@ -189,14 +196,18 @@ def read_section(root: Path) -> dict[str, Any]:
             "lines": _line_count(text),
             "last_verified": _last_verified(text),
             "over_page_cap": _line_count(text) > PAGE_LINE_CAP,
+            "protected": stem in PROTECTED_COMPACT_STEMS,
         }
         for stem, text in pages.items()
     ]
     total = sum(row["lines"] for row in page_rows)
+    protected_live = sorted(stem for stem in pages if stem in PROTECTED_COMPACT_STEMS)
     return {
         "status": "OK",
         "command": "list",
         "pages": page_rows,
+        "has_avatar": "avatar" in pages,
+        "protected_pages": protected_live,
         "section_total": total,
         "caps": {"page": PAGE_LINE_CAP, "section": SECTION_LINE_CAP},
         "within_budget": total <= SECTION_LINE_CAP and all(
@@ -286,13 +297,113 @@ def set_page(root: Path, *, page: str, content: str, confirm: bool = False) -> d
     }
 
 
+def _select_compaction_plan(
+    pages: dict[str, str], *, include_protected: bool = False
+) -> tuple[list[str], list[str], int, int, str | None]:
+    """Compute (to_archive, protected_live, total, remaining, unresolved_reason).
+
+    Protects active persona and service pages (``avatar``, ``identity``,
+    ``synonyms``) from automatic oldest-first archival unless
+    ``include_protected=True`` is explicitly passed.
+    """
+    total = sum(_line_count(t) for t in pages.values())
+    protected_live = sorted(s for s in pages if s in PROTECTED_COMPACT_STEMS)
+    if total <= SECTION_LINE_CAP:
+        return [], protected_live, total, total, None
+
+    order = sorted(pages, key=lambda s: (_last_verified(pages[s]) or "0000-00-00", s))
+    candidates = [s for s in order if include_protected or s not in PROTECTED_COMPACT_STEMS]
+    to_archive: list[str] = []
+    remaining = total
+    for stem in candidates:
+        if remaining <= SECTION_LINE_CAP:
+            break
+        to_archive.append(stem)
+        remaining -= _line_count(pages[stem])
+
+    if len(to_archive) == len(pages):
+        return (
+            to_archive,
+            protected_live,
+            total,
+            remaining,
+            (
+                f"archiving the oldest pages would empty the live section "
+                f"(total {total} lines; the remaining page(s) still exceed "
+                f"the {SECTION_LINE_CAP}-line cap) — trim the over-cap page "
+                f"manually (explicit user instruction required); refusing "
+                f"rather than emptying"
+            ),
+        )
+
+    if remaining > SECTION_LINE_CAP:
+        prot_note = (
+            f" protected pages preserved ({', '.join(protected_live)});"
+            if protected_live and not include_protected
+            else ""
+        )
+        return (
+            to_archive,
+            protected_live,
+            total,
+            remaining,
+            (
+                f"compaction cannot bring section total under the {SECTION_LINE_CAP}-line cap "
+                f"({total} -> {remaining} lines);{prot_note} trim pages manually with explicit "
+                f"operator confirmation (or pass --include-protected to archive protected pages)"
+            ),
+        )
+
+    return to_archive, protected_live, total, remaining, None
+
+
+def plan_compaction(root: Path, *, include_protected: bool = False) -> dict[str, Any]:
+    """Read-only preview of ``compact`` (no lock, no writes, no mutation gate)."""
+    pages, refusal = _read_all_pages(Path(root))
+    if refusal is not None:
+        refusal["command"] = "compact"
+        return refusal
+    to_archive, protected_live, total, remaining, unresolved = _select_compaction_plan(
+        pages, include_protected=include_protected
+    )
+    if unresolved is not None:
+        return {
+            "status": "BUDGET_UNRESOLVED",
+            "command": "compact",
+            "dry_run": True,
+            "planned_archive_pages": to_archive,
+            "protected_pages": protected_live,
+            "section_total": total,
+            "section_total_after": remaining,
+            "reason": unresolved,
+        }
+    return {
+        "status": "DRY_RUN",
+        "command": "compact",
+        "dry_run": True,
+        "planned_archive_pages": to_archive,
+        "archived": len(to_archive),
+        "protected_pages": protected_live,
+        "section_total": total,
+        "section_total_after": remaining,
+        "reason": "within budget — honest no-op" if not to_archive else "compaction plan ready",
+    }
+
+
 @workspace_lock
-def compact_section(root: Path, *, confirm: bool = False) -> dict[str, Any]:
-    """Archive oldest pages (last_verified asc, then name — deterministic)
-    into personalization/archive/<YYYY-MM>.md until the section total fits.
-    Append-only, verbatim page text, never destructive; both archive and live
-    side are gated BEFORE any write (s4 dual-gate lesson). The Write-Policy
-    gate is enforced HERE too (s4 library enforcement, fail-closed,
+def compact_section(
+    root: Path,
+    *,
+    confirm: bool = False,
+    include_protected: bool = False,
+) -> dict[str, Any]:
+    """Archive oldest non-protected pages (last_verified asc, then name —
+    deterministic) into personalization/archive/<YYYY-MM>.md until the section
+    total fits. Active persona and service pages (``avatar``, ``identity``,
+    ``synonyms``) stay live unless ``include_protected=True`` is explicitly
+    requested. Append-only, verbatim page text, never destructive; both archive
+    and live side are gated BEFORE any write (s4 dual-gate lesson). The
+    Write-Policy gate is enforced HERE too (s4 library enforcement, fail-closed,
     personalization-book is FLAG-ONLY); the CLI passes confirm through."""
     root_res = Path(root)
     auth = authorize_write(
@@ -307,13 +418,16 @@ def compact_section(root: Path, *, confirm: bool = False) -> dict[str, Any]:
     if refusal is not None:
         refusal["command"] = "compact"
         return refusal
-    total = sum(_line_count(t) for t in pages.values())
+    to_archive, protected_live, total, remaining, unresolved = _select_compaction_plan(
+        pages, include_protected=include_protected
+    )
     if total <= SECTION_LINE_CAP:
         return {
             "status": "OK",
             "command": "compact",
             "archived_pages": [],
             "archived": 0,
+            "protected_pages": protected_live,
             "archive_path": None,
             "section_total": total,
             "section_total_after": total,
@@ -321,32 +435,14 @@ def compact_section(root: Path, *, confirm: bool = False) -> dict[str, Any]:
             **_fragment,
         }
 
-    order = sorted(pages, key=lambda s: (_last_verified(pages[s]) or "0000-00-00", s))
-    to_archive: list[str] = []
-    remaining = total
-    for stem in order:
-        if remaining <= SECTION_LINE_CAP:
-            break
-        to_archive.append(stem)
-        remaining -= _line_count(pages[stem])
-    if len(to_archive) == len(pages):
-        # GUARD (MINOR-1 rework, guardian h-c12dc9c039aa): the minimal archive
-        # set would EMPTY the live section — either a single pathological
-        # over-cap page, or the newest page alone over cap (archiving the
-        # healthy older pages cannot fit the total). Refuse honestly BEFORE
-        # any write (zero mutations): trimming requires an explicit user
-        # instruction; compaction never empties the section (documented
-        # fail-closed posture, spec §5.2 / section README).
+    if unresolved is not None:
         return {
             "status": "BUDGET_UNRESOLVED",
             "command": "compact",
-            "reason": (
-                f"archiving the oldest pages would empty the live section "
-                f"(total {total} lines; the remaining page(s) still exceed "
-                f"the {SECTION_LINE_CAP}-line cap) — trim the over-cap page "
-                f"manually (explicit user instruction required); refusing "
-                f"rather than emptying"
-            ),
+            "protected_pages": protected_live,
+            "section_total": total,
+            "section_total_after": remaining,
+            "reason": unresolved,
         }
 
     archive = _archive_path(root_res)
@@ -384,6 +480,7 @@ def compact_section(root: Path, *, confirm: bool = False) -> dict[str, Any]:
         "command": "compact",
         "archived_pages": to_archive,
         "archived": len(to_archive),
+        "protected_pages": protected_live,
         "archive_path": archive.relative_to(root_res).as_posix(),
         "section_total": total,
         "section_total_after": remaining,
@@ -438,8 +535,18 @@ def main(argv: list[str] | None = None) -> int:
     content_group.add_argument("--text", default=None, help="Full page content inline")
     content_group.add_argument("--content-file", default=None, help="Full page content from a UTF-8 file")
 
-    p_comp = sub.add_parser("compact", help="Archive oldest pages until the total fits (gated)")
+    p_comp = sub.add_parser("compact", help="Archive oldest non-protected pages until the total fits (gated)")
     _common(p_comp, mutating=True)
+    p_comp.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Read-only preview of pages that would be archived and protected pages preserved",
+    )
+    p_comp.add_argument(
+        "--include-protected",
+        action="store_true",
+        help="Explicitly allow archiving protected pages (avatar, identity, synonyms) if needed to fit budget",
+    )
 
     args = parser.parse_args(argv)
 
@@ -474,6 +581,22 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
 
+    # Read-only preview for `compact --dry-run` (no gate, no lock, zero writes).
+    if args.command == "compact" and bool(args.dry_run):
+        result = plan_compaction(root, include_protected=bool(args.include_protected))
+        st = str(result.get("status", "ERROR"))
+        rc = 0 if st == "DRY_RUN" else (1 if st == "BUDGET_UNRESOLVED" else 2)
+        return _emit(
+            result,
+            as_json=as_json,
+            rc=rc,
+            human=(
+                f"[PREF] status={st} planned={result.get('planned_archive_pages')} "
+                f"protected={result.get('protected_pages')} "
+                f"section_total={result.get('section_total')}->{result.get('section_total_after')}"
+            ),
+        )
+
     # Write path: Write-Policy gate BEFORE lock acquisition, then the locked
     # library mutator (privacy at the door first, then budget, then write).
     auth = authorize_write(
@@ -500,7 +623,11 @@ def main(argv: list[str] | None = None) -> int:
             content = args.text
         result = set_page(root, page=args.page, content=content, confirm=bool(args.personalization))
     else:  # compact
-        result = compact_section(root, confirm=bool(args.personalization))
+        result = compact_section(
+            root,
+            confirm=bool(args.personalization),
+            include_protected=bool(args.include_protected),
+        )
 
     status_name = str(result.get("status", "ERROR"))
     if status_name == "OK":

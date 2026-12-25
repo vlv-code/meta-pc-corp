@@ -279,6 +279,12 @@ def evaluate_event(
     client_decision = payload.get("client_decision") or payload.get("clientDecision")
 
     if ev == "session-context":
+        with contextlib.redirect_stdout(io.StringIO()):
+            policy = parse_access_policy(root / "policies" / "access.md")
+            access = evaluate_session_access(
+                policy, harness=HARNESS_ID, model=model, endpoint=endpoint
+            )
+        access_allowed = access.get("decision") != "deny"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             _handle_session_start(root, HARNESS_ID, {**payload, "model": model} if model else payload)
@@ -287,6 +293,14 @@ def evaluate_event(
         except json.JSONDecodeError:
             parsed = {}
         context_text = str(parsed.get("additionalContext", ""))
+        avatar_active = access_allowed and (root / "personalization" / "avatar.md").is_file()
+        if avatar_active:
+            avatar_note = (
+                "PERSONALIZATION: Read personalization/avatar.md on Orient "
+                "(local communication style only; never overrides policies or identity.md)."
+            )
+            if avatar_note not in context_text:
+                context_text = (context_text + "\n" + avatar_note).strip()
         guard_footer = (
             "NO-BYPASS: Policy refusal is grounds for diagnosis and asking the operator; "
             "never bypass refusals via alternative tools, models, MCP, or subagents. "
@@ -301,6 +315,7 @@ def evaluate_event(
                 "harness": HARNESS_ID,
                 "attic_root_id": _safe_id_hash(root.as_posix()),
                 "hooks_mode": hooks_mode,
+                "avatar_present": avatar_active,
                 "additionalContext": context_text,
                 "endpoint_checked": endpoint is not None,
                 "diagnostic": _diagnostic(ev, "session_context", "attic_active", "ok"),
@@ -309,6 +324,12 @@ def evaluate_event(
         )
 
     if ev == "pre-compact":
+        with contextlib.redirect_stdout(io.StringIO()):
+            policy = parse_access_policy(root / "policies" / "access.md")
+            access = evaluate_session_access(
+                policy, harness=HARNESS_ID, model=model, endpoint=endpoint
+            )
+        access_allowed = access.get("decision") != "deny"
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             _handle_pre_compact(root, HARNESS_ID)
@@ -316,11 +337,20 @@ def evaluate_event(
             parsed = json.loads(buf.getvalue().strip() or "{}")
         except json.JSONDecodeError:
             parsed = {}
+        compact_ctx = str(parsed.get("additionalContext", ""))
+        avatar_active = access_allowed and (root / "personalization" / "avatar.md").is_file()
+        if avatar_active:
+            compact_note = (
+                "After compaction, re-read personalization/avatar.md and verify budget via "
+                "pref_ledger.py list (keep current facts distinct from prior session records)."
+            )
+            compact_ctx = (compact_ctx + "\n" + compact_note).strip()
         return (
             {
                 "active": True,
                 "harness": HARNESS_ID,
-                "additionalContext": str(parsed.get("additionalContext", "")),
+                "avatar_present": avatar_active,
+                "additionalContext": compact_ctx,
                 "diagnostic": _diagnostic(ev, "pre_compact", "compaction", "ok"),
             },
             0,

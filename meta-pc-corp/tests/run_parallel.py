@@ -6,6 +6,7 @@ import concurrent.futures
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -22,14 +23,24 @@ def _discover_modules() -> list[str]:
 
 def _run_module(module: str) -> tuple[str, int, str, str, float]:
     start = time.monotonic()
-    proc = subprocess.run(
-        [sys.executable, "-m", "unittest", module, "-v"],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    # Isolate user-profile trust registry per test subprocess so running the
+    # battery never pollutes ~/.config/meta-pc-corp/trusted-attics.json with
+    # ephemeral TemporaryDirectory paths (weak_spots hygiene fix).
+    with tempfile.TemporaryDirectory(prefix="mpc-test-reg-") as reg_dir:
+        env = dict(os.environ)
+        env.setdefault(
+            "META_PC_CORP_TRUST_REGISTRY",
+            str(Path(reg_dir) / "trusted-attics.json"),
+        )
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", module, "-v"],
+            cwd=str(REPO_ROOT),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
     elapsed = time.monotonic() - start
     return module, proc.returncode, proc.stdout, proc.stderr, elapsed
 
