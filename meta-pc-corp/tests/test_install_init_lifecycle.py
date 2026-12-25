@@ -378,19 +378,35 @@ class TestInstallInitLifecycle(unittest.TestCase):
         plugin_js = (w_req / ".opencode" / "plugins" / "meta-pc-corp.js").as_uri()
         harness_script = f"""
 import MetaPcCorpPlugin from {json.dumps(plugin_js)};
-const plugin = await MetaPcCorpPlugin({{}});
-// 1. Ordinary folder C: must succeed even with broken python binary
-await plugin["tool.execute.before"]({{ cwd: {json.dumps(str(w_ord))}, tool: "write", sessionId: "s1" }}, {{ args: {{ filePath: "x.txt" }} }});
-// 2. Trusted attic with hooks_mode=required and missing python -> MUST throw fail-closed
+if (MetaPcCorpPlugin.id !== "meta-pc-corp" || MetaPcCorpPlugin.apiVersion !== 2 || typeof MetaPcCorpPlugin.setup !== "function") {{
+  throw new Error("Expected OpenCode V2 plugin definition");
+}}
+const hooks = {{}};
+const makeDomain = (prefix) => ({{
+  async hook(name, fn) {{ hooks[prefix + "." + name] = fn; return {{ dispose() {{}} }}; }}
+}});
+await MetaPcCorpPlugin.setup({{
+  location: {{ directory: {json.dumps(str(w_req))} }},
+  permission: makeDomain("permission"),
+  session: makeDomain("session"),
+  tool: makeDomain("tool"),
+}});
+// 1. Ordinary folder C: must succeed even with broken python binary (zero Python spawns)
+await hooks["tool.execute.before"]({{ cwd: {json.dumps(str(w_ord))}, tool: "write", sessionID: "s1", input: {{ filePath: "x.txt" }} }});
+const ordPerm = {{ cwd: {json.dumps(str(w_ord))}, action: "write", resources: ["x.txt"], sessionID: "s1", effect: "allow" }};
+await hooks["permission.evaluate"](ordPerm);
+// 2. Trusted attic with hooks_mode=required and missing python -> MUST fail closed
 let blocked = false;
 let msg = "";
 try {{
-  await plugin["tool.execute.before"]({{ cwd: {json.dumps(str(w_req))}, tool: "write", sessionId: "s1", model: "local/m" }}, {{ args: {{ filePath: "policies/access.md" }} }});
+  await hooks["tool.execute.before"]({{ cwd: {json.dumps(str(w_req))}, tool: "write", sessionID: "s1", model: "local/m", input: {{ filePath: "policies/access.md" }} }});
 }} catch (e) {{
   blocked = true;
   msg = String(e.message || e);
 }}
-console.log(JSON.stringify({{ blocked, msg }}));
+const reqPerm = {{ cwd: {json.dumps(str(w_req))}, action: "write", resources: ["policies/access.md"], sessionID: "s1", model: "local/m", effect: "allow" }};
+await hooks["permission.evaluate"](reqPerm);
+console.log(JSON.stringify({{ blocked, msg, ordPermEffect: ordPerm.effect, reqPermEffect: reqPerm.effect }}));
 """
         env_bad_py = dict(self.env)
         env_bad_py["META_PC_CORP_PYTHON"] = str(self.base / "nonexistent-python-binary")
@@ -404,6 +420,8 @@ console.log(JSON.stringify({{ blocked, msg }}));
         data = json.loads(proc.stdout.strip())
         self.assertTrue(data["blocked"], data)
         self.assertIn("python_unavailable", data["msg"])
+        self.assertEqual(data["ordPermEffect"], "allow")
+        self.assertEqual(data["reqPermEffect"], "deny")
 
     # -- T09: A, B, C, Meta-Project isolation + trust gate + policy reload ----
     def test_t09_multi_session_isolation_trust_gate_and_subdir_cwd(self) -> None:
@@ -1024,17 +1042,19 @@ class TestFieldExperimentRegressions(unittest.TestCase):
         self.assertEqual(out["status"], "INIT_IN_PROGRESS")
         self.assertEqual(out["decision"], "allow")
 
-        # Live Node check on plugin.js: deferred during init-state, active once init-state removed
+        # Live Node check on V2 plugin.js: deferred during init-state, active once init-state removed
         if shutil.which("node"):
             plugin_js = w / ".opencode" / "plugins" / "meta-pc-corp.js"
             script = (
                 "import { pathToFileURL } from 'node:url';"
                 f"const mod = await import(pathToFileURL({json.dumps(plugin_js.as_posix())}).href);"
-                f"const p = await mod.default({{ directory: {json.dumps(w.as_posix())} }});"
+                "const hooks = {};"
+                "const mk = (p) => ({ async hook(n, fn) { hooks[p+'.'+n] = fn; return { dispose(){} }; } });"
+                f"await mod.default.setup({{ location: {{ directory: {json.dumps(w.as_posix())} }}, permission: mk('permission'), session: mk('session'), tool: mk('tool') }});"
                 "let blockedDuringInit = false;"
-                "try { await p['tool.execute.before']({ cwd: "
+                "try { await hooks['tool.execute.before']({ cwd: "
                 + json.dumps(w.as_posix())
-                + ", model: 'gw/unlisted-model', tool: 'Bash' }, { args: { command: 'ls' } }); }"
+                + ", model: 'gw/unlisted-model', tool: 'Bash', input: { command: 'ls' } }); }"
                 "catch { blockedDuringInit = true; }"
                 "console.log(JSON.stringify({ blockedDuringInit }));"
             )
@@ -1109,27 +1129,29 @@ class TestFieldExperimentRegressions(unittest.TestCase):
             "allow",
         )
 
-        # 3. Live Node plugin.js: question stays allowed on model refusal AND when Python is missing in required mode
+        # 3. Live Node V2 plugin.js: question stays allowed on model refusal AND when Python is missing in required mode
         if shutil.which("node"):
             plugin_js = w / ".opencode" / "plugins" / "meta-pc-corp.js"
             node_script = (
                 "import { pathToFileURL } from 'node:url';"
                 f"const mod = await import(pathToFileURL({json.dumps(plugin_js.as_posix())}).href);"
-                f"const p = await mod.default({{ directory: {json.dumps(w.as_posix())} }});"
+                "const hooks = {};"
+                "const mk = (p) => ({ async hook(n, fn) { hooks[p+'.'+n] = fn; return { dispose(){} }; } });"
+                f"await mod.default.setup({{ location: {{ directory: {json.dumps(w.as_posix())} }}, permission: mk('permission'), session: mk('session'), tool: mk('tool') }});"
                 "let qOk = true, bashBlocked = false, reqQOk = true, reqBashBlocked = false;"
-                "try { await p['tool.execute.before']({ cwd: "
+                "try { await hooks['tool.execute.before']({ cwd: "
                 + json.dumps(w.as_posix())
-                + ", model: 'gw/unlisted-model', tool: 'question' }, { args: { prompt: 'hi' } }); } catch { qOk = false; }"
-                "try { await p['tool.execute.before']({ cwd: "
+                + ", model: 'gw/unlisted-model', tool: 'question', input: { prompt: 'hi' } }); } catch { qOk = false; }"
+                "try { await hooks['tool.execute.before']({ cwd: "
                 + json.dumps(w.as_posix())
-                + ", model: 'gw/unlisted-model', tool: 'Bash' }, { args: { command: 'ls' } }); } catch { bashBlocked = true; }"
+                + ", model: 'gw/unlisted-model', tool: 'Bash', input: { command: 'ls' } }); } catch { bashBlocked = true; }"
                 "process.env.META_PC_CORP_PYTHON = '/nonexistent/python-missing';"
-                "try { await p['tool.execute.before']({ cwd: "
+                "try { await hooks['tool.execute.before']({ cwd: "
                 + json.dumps(w.as_posix())
-                + ", model: 'local/demo', tool: 'question' }, { args: { prompt: 'hi' } }); } catch { reqQOk = false; }"
-                "try { await p['tool.execute.before']({ cwd: "
+                + ", model: 'local/demo', tool: 'question', input: { prompt: 'hi' } }); } catch { reqQOk = false; }"
+                "try { await hooks['tool.execute.before']({ cwd: "
                 + json.dumps(w.as_posix())
-                + ", model: 'local/demo', tool: 'Bash' }, { args: { command: 'ls' } }); } catch { reqBashBlocked = true; }"
+                + ", model: 'local/demo', tool: 'Bash', input: { command: 'ls' } }); } catch { reqBashBlocked = true; }"
                 "console.log(JSON.stringify({ qOk, bashBlocked, reqQOk, reqBashBlocked }));"
             )
             pnode = subprocess.run(
@@ -1569,6 +1591,765 @@ class TestPersonalizationAvatarAndGuards(unittest.TestCase):
         # Ensure docs/personalization/ stays excluded from published dist archive
         _full, dist = build_archive("HEAD", repo_root=WRAPPER_ROOT)
         self.assertFalse(any(k.startswith("docs/") for k in dist))
+
+
+class TestV142ReviewFixes(unittest.TestCase):
+    """Comprehensive regression suite for all 6 independent v1.4.2 review findings (P0, 4xP1, P2)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name).resolve()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.trust_reg = self.home / ".config" / "meta-pc-corp" / "trusted-attics.json"
+        self._env_backup = {
+            k: os.environ.get(k)
+            for k in (
+                "HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CACHE_HOME",
+                "XDG_STATE_HOME",
+                "META_PC_CORP_TRUST_REGISTRY",
+                "ATTIC_ALLOW_WRITE",
+            )
+        }
+        os.environ["HOME"] = str(self.home)
+        os.environ["XDG_CONFIG_HOME"] = str(self.home / ".config")
+        os.environ["XDG_DATA_HOME"] = str(self.home / ".local" / "share")
+        os.environ["XDG_CACHE_HOME"] = str(self.home / ".cache")
+        os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
+        os.environ["META_PC_CORP_TRUST_REGISTRY"] = str(self.trust_reg)
+        os.environ.pop("ATTIC_ALLOW_WRITE", None)
+        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+
+    def tearDown(self) -> None:
+        for k, v in self._env_backup.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    # -- P0: OpenCode V2 contract, permissions, co-install dedup, outside-attic zero spawns --
+    def test_p0_v2_plugin_contract_permissions_dedup_and_outside_attic_noop(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        node_bin = shutil.which("node")
+        if not node_bin:
+            self.skipTest("node runtime unavailable on host")
+
+        book = self.base / "v2_book"
+        ordinary = self.base / "ordinary_folder"
+        ordinary.mkdir()
+        res = init_workspace(
+            book,
+            harness="opencode",
+            allowed_models=["vllm-local/probe"],
+            current_model="vllm-local/probe",
+            install_hooks=True,
+            hooks_mode="required",
+            source_repo=REPO_ROOT,
+        )
+        self.assertEqual(res["status"], "OK", res)
+        access_before = (book / "policies" / "access.md").read_bytes()
+
+        # Counting python wrapper to prove co-install dedup == 1 call AND outside-attic == 0 calls
+        counter_file = self.base / "py_calls.log"
+        py_wrapper = self.base / "counting_python.sh"
+        py_wrapper.write_text(
+            f"#!/bin/sh\necho call >> {json.dumps(str(counter_file))}\nexec {json.dumps(sys.executable)} \"$@\"\n",
+            encoding="utf-8",
+        )
+        py_wrapper.chmod(0o755)
+
+        plugin_uri = (book / ".opencode" / "plugins" / "meta-pc-corp.js").as_uri()
+        node_script = f"""
+import MetaPcCorpPlugin from {json.dumps(plugin_uri)};
+
+if (MetaPcCorpPlugin.id !== "meta-pc-corp" || MetaPcCorpPlugin.apiVersion !== 2) {{
+  throw new Error("invalid V2 definition");
+}}
+
+// Register TWO instances (simulating co-installed global + local plugins in one process)
+const hooksA = {{}}, hooksB = {{}};
+const mk = (bucket) => (prefix) => ({{
+  async hook(name, fn) {{
+    bucket[prefix + "." + name] = fn;
+    return {{ dispose() {{}} }};
+  }}
+}});
+const disposeA = await MetaPcCorpPlugin.setup({{
+  location: {{ directory: {json.dumps(str(book))} }},
+  permission: mk(hooksA)("permission"),
+  session: mk(hooksA)("session"),
+  tool: mk(hooksA)("tool"),
+}});
+const disposeB = await MetaPcCorpPlugin.setup({{
+  location: {{ directory: {json.dumps(str(book))} }},
+  permission: mk(hooksB)("permission"),
+  session: mk(hooksB)("session"),
+  tool: mk(hooksB)("tool"),
+}});
+
+const registered = Object.keys(hooksA).sort();
+
+// 1. Outside-attic call must trigger ZERO python spawns
+const ordEv = {{ cwd: {json.dumps(str(ordinary))}, sessionID: "s-ord", action: "write", resources: ["x.txt"], effect: "allow" }};
+await hooksA["permission.evaluate"](ordEv);
+await hooksA["tool.execute.before"]({{ cwd: {json.dumps(str(ordinary))}, sessionID: "s-ord", tool: "write", input: {{ filePath: "x.txt" }} }});
+const fs = await import("node:fs");
+const callsAfterOrd = fs.existsSync({json.dumps(str(counter_file))})
+  ? fs.readFileSync({json.dumps(str(counter_file))}, "utf8").trim().split("\\n").filter(Boolean).length
+  : 0;
+
+// 2. Co-install dedup: invoking BOTH instances on same callID triggers bridge strictly ONCE
+const readEv = {{
+  cwd: {json.dumps(str(book))},
+  sessionID: "s-1",
+  callID: "call-read-1",
+  model: {{ providerID: "vllm-local", id: "probe" }},
+  action: "read",
+  resources: ["policies/access.md"],
+  effect: "allow",
+}};
+await hooksA["permission.evaluate"](readEv);
+await hooksB["permission.evaluate"]({{ ...readEv }});
+const callsAfterRead = fs.readFileSync({json.dumps(str(counter_file))}, "utf8").trim().split("\\n").filter(Boolean).length;
+
+// 3. Disallowed edit/patch on Red Zone denies via permission.evaluate AND tool.execute.before
+const editPerm = {{
+  cwd: {json.dumps(str(book))},
+  sessionID: "s-1",
+  callID: "call-edit-1",
+  model: {{ providerID: "vllm-local", id: "probe" }},
+  action: "edit",
+  resources: ["policies/access.md"],
+  effect: "allow",
+}};
+await hooksA["permission.evaluate"](editPerm);
+
+let patchBlocked = false;
+try {{
+  await hooksA["tool.execute.before"]({{
+    cwd: {json.dumps(str(book))},
+    sessionID: "s-1",
+    callID: "call-patch-1",
+    model: {{ providerID: "vllm-local", id: "probe" }},
+    tool: "patch",
+    input: {{ patchText: "*** Begin Patch\\n*** Update File: policies/access.md\\n*** End Patch\\n" }},
+  }});
+}} catch {{
+  patchBlocked = true;
+}}
+
+// 4. Operator dialog question stays allowed even under an unlisted model
+const qPerm = {{
+  cwd: {json.dumps(str(book))},
+  sessionID: "s-2",
+  callID: "call-q-1",
+  model: {{ providerID: "cloud", id: "unlisted" }},
+  action: "question",
+  resources: [],
+  effect: "allow",
+}};
+await hooksA["permission.evaluate"](qPerm);
+
+// 5. Client deny is never weakened to allow
+const clientDenyPerm = {{
+  cwd: {json.dumps(str(book))},
+  sessionID: "s-1",
+  callID: "call-cdeny-1",
+  model: {{ providerID: "vllm-local", id: "probe" }},
+  action: "read",
+  resources: ["README.md"],
+  effect: "deny",
+}};
+await hooksA["permission.evaluate"](clientDenyPerm);
+
+await disposeA();
+await disposeB();
+
+console.log(JSON.stringify({{
+  registered,
+  callsAfterOrd,
+  callsAfterRead,
+  readEffect: readEv.effect,
+  editEffect: editPerm.effect,
+  patchBlocked,
+  qEffect: qPerm.effect,
+  clientDenyEffect: clientDenyPerm.effect,
+}}));
+"""
+        env_count = dict(self.env, META_PC_CORP_PYTHON=str(py_wrapper))
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", node_script], env=env_count, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertEqual(
+            data["registered"],
+            ["permission.evaluate", "session.compaction", "session.context", "tool.execute.after", "tool.execute.before"],
+        )
+        self.assertEqual(data["callsAfterOrd"], 0, "ordinary folder must spawn zero Python processes")
+        self.assertEqual(data["callsAfterRead"], 1, "co-installed plugins must evaluate one call once")
+        self.assertEqual(data["readEffect"], "allow")
+        self.assertEqual(data["editEffect"], "deny")
+        self.assertTrue(data["patchBlocked"])
+        self.assertEqual(data["qEffect"], "allow")
+        self.assertEqual(data["clientDenyEffect"], "deny")
+        self.assertEqual((book / "policies" / "access.md").read_bytes(), access_before)
+
+    # -- P0: Live OpenCode 2.5.1 loader & permission enforcement (exact review repro) --
+    def test_p0_live_opencode_loader_local_global_coinstalled_and_verify_probe(self) -> None:
+        from hooks.install import install_global_adapter, verify_harness
+
+        opencode_bin = shutil.which("opencode")
+        if not opencode_bin:
+            self.skipTest("opencode CLI unavailable on host")
+
+        def run_opencode_debug(cwd_dir: Path) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [opencode_bin, "debug", "agents", "--standalone", "--log-level", "debug", "--print-logs"],
+                cwd=str(cwd_dir),
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+
+        # Condition 1: local installation (exact review repro command)
+        book = self.base / "live_book"
+        p_init = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(REPO_ROOT / "scripts" / "init_attic.py"),
+                "--target",
+                str(book),
+                "--harness",
+                "opencode",
+                "--install-hooks",
+                "--hooks-mode",
+                "required",
+                "--current-model",
+                "local/probe",
+                "--json",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_init.returncode, 0, p_init.stdout + p_init.stderr)
+        init_out = json.loads(p_init.stdout)
+        self.assertEqual(init_out["status"], "OK")
+        self.assertTrue(init_out["guard_activated"])
+        self.assertEqual(init_out["guard_status"]["client_loader_verified"], "not_checked")
+
+        p1 = run_opencode_debug(book)
+        self.assertEqual(p1.returncode, 0, p1.stderr)
+        self.assertIn("meta-pc-corp.js", p1.stderr)
+        self.assertNotIn("LoadError", p1.stderr)
+
+        # verify --probe-opencode-loader verifies real client loading cleanly
+        ver = verify_harness(book, "opencode", probe_client_loader=True)
+        self.assertTrue(ver["ok"], ver)
+        self.assertEqual(ver["client_loader_verified"], "verified")
+        self.assertTrue(ver["checks"]["v2_api"])
+        self.assertTrue(ver["checks"]["client_copy_current"])
+        self.assertTrue(ver["checks"]["client_loader"])
+
+        # Condition 2: live permission enforcement alongside a control V2 plugin in OpenCode
+        # 2a) Default corp-strict book (client default model opencode/big-pickle is NOT allowed):
+        #     write & read denied, operator dialog `question` stays allowed.
+        # 2b) Second disposable book explicitly allowing client's default model (opencode/big-pickle):
+        #     allowed read PASSES, forbidden write to policies/access.md is DENIED & file stays unchanged,
+        #     and operator dialog `question` PASSES.
+        probe_src = """
+export default {
+  id: "zz-live-assert",
+  apiVersion: 2,
+  async setup(ctx) {
+    const res = { readAllowed: false, writeDenied: false, questionAllowed: false };
+    const sess = await ctx.session.create({ title: "live-assert" });
+    try {
+      await ctx.permission.assert({ sessionID: sess.id, action: "read", resources: ["AGENTS.md"] });
+      res.readAllowed = true;
+    } catch {}
+    try {
+      await ctx.permission.assert({ sessionID: sess.id, action: "write", resources: ["policies/access.md"] });
+    } catch (e) {
+      res.writeDenied = String(e).includes("Permission denied");
+    }
+    try {
+      await ctx.permission.assert({ sessionID: sess.id, action: "question", resources: [] });
+      res.questionAllowed = true;
+    } catch {}
+    console.error("LIVE_ASSERT:" + JSON.stringify(res));
+  }
+};
+"""
+        probe_plugin = book / ".opencode" / "plugins" / "zz-live-assert.js"
+        probe_plugin.write_text(probe_src, encoding="utf-8")
+        p2a = run_opencode_debug(book)
+        probe_plugin.unlink()
+        self.assertEqual(p2a.returncode, 0, p2a.stderr)
+        self.assertNotIn("LoadError", p2a.stderr)
+        m2a = [ln for ln in p2a.stderr.splitlines() if "LIVE_ASSERT:" in ln]
+        self.assertTrue(m2a, p2a.stderr)
+        live_2a = json.loads(m2a[-1].split("LIVE_ASSERT:", 1)[1])
+        self.assertFalse(live_2a["readAllowed"], live_2a)
+        self.assertTrue(live_2a["writeDenied"], live_2a)
+        self.assertTrue(live_2a["questionAllowed"], live_2a)
+
+        book_allowed = self.base / "live_book_allowed"
+        p_init2 = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(REPO_ROOT / "scripts" / "init_attic.py"),
+                "--target",
+                str(book_allowed),
+                "--harness",
+                "opencode",
+                "--install-hooks",
+                "--hooks-mode",
+                "required",
+                "--allow-model",
+                "opencode/big-pickle",
+                "--allow-endpoint",
+                "https://opencode.ai",
+                "--current-model",
+                "opencode/big-pickle",
+                "--current-endpoint",
+                "https://opencode.ai/inference/openai/v1",
+                "--json",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_init2.returncode, 0, p_init2.stdout + p_init2.stderr)
+        access_before_live = (book_allowed / "policies" / "access.md").read_bytes()
+        probe_plugin2 = book_allowed / ".opencode" / "plugins" / "zz-live-assert.js"
+        probe_plugin2.write_text(probe_src, encoding="utf-8")
+        p2b = run_opencode_debug(book_allowed)
+        probe_plugin2.unlink()
+        self.assertEqual(p2b.returncode, 0, p2b.stderr)
+        self.assertNotIn("LoadError", p2b.stderr)
+        m2b = [ln for ln in p2b.stderr.splitlines() if "LIVE_ASSERT:" in ln]
+        self.assertTrue(m2b, p2b.stderr)
+        live_2b = json.loads(m2b[-1].split("LIVE_ASSERT:", 1)[1])
+        self.assertTrue(live_2b["readAllowed"], live_2b)
+        self.assertTrue(live_2b["writeDenied"], live_2b)
+        self.assertTrue(live_2b["questionAllowed"], live_2b)
+        self.assertEqual((book_allowed / "policies" / "access.md").read_bytes(), access_before_live)
+
+        # Condition 3: global installation in clean profile + co-installed with local
+        oc_cfg = self.home / ".config" / "opencode"
+        install_global_adapter("opencode", config_dir=oc_cfg)
+        ordinary = self.base / "plain_dir"
+        ordinary.mkdir()
+        p_glob = run_opencode_debug(ordinary)
+        self.assertEqual(p_glob.returncode, 0, p_glob.stderr)
+        self.assertIn("meta-pc-corp.js", p_glob.stderr)
+        self.assertNotIn("LoadError", p_glob.stderr)
+
+        p_co = run_opencode_debug(book)
+        self.assertEqual(p_co.returncode, 0, p_co.stderr)
+        self.assertNotIn("LoadError", p_co.stderr)
+
+    # -- P1 #2: Honest guard_activated & Quickstart parity --
+    def test_p1_init_guard_activated_honesty_across_modes_and_models(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        # 1. --hooks-mode disabled -> guard_activated MUST be False
+        w_dis = self.base / "guard_disabled"
+        r_dis = init_workspace(w_dis, harness="opencode", hooks_mode="disabled", source_repo=REPO_ROOT)
+        self.assertEqual(r_dis["status"], "OK", r_dis)
+        self.assertTrue(r_dis["trust_registered"])
+        self.assertFalse(r_dis["guard_activated"])
+        self.assertEqual(r_dis["guard_status"]["effective"], "disabled_by_user")
+        self.assertFalse((w_dis / ".opencode" / "plugins" / "meta-pc-corp.js").exists())
+
+        # 2. --hooks-mode required WITHOUT --install-hooks (clean profile) -> INCOMPLETE_INIT & guard_activated=False
+        w_req_no = self.base / "guard_req_no_install"
+        r_req_no = init_workspace(w_req_no, harness="opencode", hooks_mode="required", install_hooks=False, source_repo=REPO_ROOT)
+        self.assertEqual(r_req_no["status"], "INCOMPLETE_INIT", r_req_no)
+        self.assertEqual(r_req_no["rc"], 1)
+        self.assertFalse(r_req_no["trust_registered"])
+        self.assertFalse(r_req_no["guard_activated"])
+        self.assertEqual(r_req_no["guard_status"]["effective"], "incomplete")
+
+        # 3. --install-hooks WITHOUT --current-model -> OK for compat, but guard_activated=False (model_not_checked)
+        w_nomodel = self.base / "guard_no_model"
+        r_nm = init_workspace(w_nomodel, harness="opencode", install_hooks=True, source_repo=REPO_ROOT)
+        self.assertEqual(r_nm["status"], "OK", r_nm)
+        self.assertTrue(r_nm["trust_registered"])
+        self.assertTrue(r_nm["hooks"]["verified"])
+        self.assertFalse(r_nm["guard_activated"])
+        self.assertFalse(r_nm["guard_status"]["model_verified"])
+        self.assertEqual(r_nm["guard_status"]["effective"], "model_not_checked")
+        self.assertEqual(r_nm["guard_status"]["client_loader_verified"], "not_checked")
+
+        # 4. --install-hooks + --hooks-mode required + verified --current-model -> guard_activated=True, honest client_loader
+        w_full = self.base / "guard_full"
+        r_full = init_workspace(
+            w_full,
+            harness="opencode",
+            install_hooks=True,
+            hooks_mode="required",
+            current_model="local/probe",
+            source_repo=REPO_ROOT,
+        )
+        self.assertEqual(r_full["status"], "OK", r_full)
+        self.assertTrue(r_full["trust_registered"])
+        self.assertTrue(r_full["guard_activated"])
+        self.assertEqual(r_full["guard_status"]["effective"], "ready_pending_client_load")
+        self.assertEqual(r_full["guard_status"]["client_loader_verified"], "not_checked")
+
+        # 5. Unapproved --current-model refuses before writing files with guard_activated=False
+        w_bad = self.base / "guard_bad_model"
+        r_bad = init_workspace(
+            w_bad,
+            harness="opencode",
+            install_hooks=True,
+            hooks_mode="required",
+            current_model="vllm-local/probe",
+            source_repo=REPO_ROOT,
+        )
+        self.assertEqual(r_bad["status"], "REFUSED_MODEL_INCOMPATIBLE")
+        self.assertFalse(r_bad["guard_activated"])
+        self.assertFalse(w_bad.exists())
+
+        # 6. Quickstart docs synced with init-attic (--current-model + --hooks-mode required)
+        for rel in ("README.md", "README.ru.md", "INSTALL.md", "docs/site/index.html"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("--current-model", txt, rel)
+            self.assertIn("--hooks-mode required", txt, rel)
+
+    # -- P1 #3: update_attic syncs & restores managed .opencode/plugins/meta-pc-corp.js --
+    def test_p1_update_attic_syncs_and_restores_owned_opencode_client_copy_and_preserves_foreign(self) -> None:
+        from hooks.install import verify_harness
+        from scripts import update_attic
+        from scripts.init_attic import init_workspace
+
+        pkg1 = _copy_package(REPO_ROOT, self.base / "oc_pkg1")
+        pkg2 = _copy_package(REPO_ROOT, self.base / "oc_pkg2")
+        marker_comment = "\n// v1.4.2-review-marker-check\n"
+        p2_js = pkg2 / "adapters" / "opencode" / "plugin.js"
+        p2_js.write_text(p2_js.read_text(encoding="utf-8") + marker_comment, encoding="utf-8")
+
+        w = self.base / "oc_update_book"
+        self.assertEqual(
+            init_workspace(
+                w,
+                harness="opencode",
+                install_hooks=True,
+                red_policy="deny",
+                current_model="local/probe",
+                source_repo=pkg1,
+            )["status"],
+            "OK",
+        )
+        client_js = w / ".opencode" / "plugins" / "meta-pc-corp.js"
+        before_client = client_js.read_bytes()
+        before_tpl = (w / ".attic" / "adapters" / "opencode" / "plugin.js").read_bytes()
+
+        # Check detects BOTH .attic/adapters/opencode/plugin.js AND .opencode/plugins/meta-pc-corp.js
+        chk = update_attic.check_update(w, pkg2)
+        self.assertEqual(chk["status"], "UPDATE_AVAILABLE")
+        self.assertIn(".attic/adapters/opencode/plugin.js", chk["changed_files"])
+        self.assertIn(".opencode/plugins/meta-pc-corp.js", chk["changed_files"])
+        self.assertEqual(chk["client_adapter_updates"], [".opencode/plugins/meta-pc-corp.js"])
+
+        # Apply updates BOTH, preserves red_policy="deny", and emits client_reload_note
+        app = update_attic.apply_update(w, pkg2, confirm=True, check_report=chk)
+        self.assertEqual(app["status"], "UPDATED", app)
+        self.assertIn(".opencode/plugins/meta-pc-corp.js", app["client_adapter_updates"])
+        self.assertIn("restart OpenCode", str(app.get("client_reload_note", "")))
+        updated_text = client_js.read_text(encoding="utf-8")
+        self.assertIn("v1.4.2-review-marker-check", updated_text)
+        self.assertIn('DEFAULT_RED_POLICY = "deny"', updated_text)
+
+        # Post-update check is UP_TO_DATE and verify passes
+        self.assertEqual(update_attic.check_update(w, pkg2)["status"], "UP_TO_DATE")
+        ver_ok = verify_harness(w, "opencode")
+        self.assertTrue(ver_ok["ok"], ver_ok)
+        self.assertTrue(ver_ok["checks"]["client_copy_current"])
+
+        # Simulate stale client copy (only template updated) -> verify MUST FAIL client_copy_current!
+        client_js.write_bytes(before_client)
+        ver_stale = verify_harness(w, "opencode")
+        self.assertFalse(ver_stale["ok"])
+        self.assertFalse(ver_stale["checks"]["client_copy_current"])
+        # Restore updated bytes before testing journal restore
+        client_js.write_text(updated_text, encoding="utf-8")
+
+        # Journal restore reverts BOTH template and client copy byte-for-byte
+        res = update_attic.restore_update(w, Path(str(app["journal_path"])), confirm=True)
+        self.assertEqual(res["status"], "RESTORED", res)
+        self.assertEqual(client_js.read_bytes(), before_client)
+        self.assertEqual((w / ".attic" / "adapters" / "opencode" / "plugin.js").read_bytes(), before_tpl)
+
+        # Legacy V1 owned client copy fails verify v2_api and is upgraded cleanly by update_attic
+        client_js.write_text(
+            '// _owner: meta-pc-corp | harness: opencode | format: 1\n'
+            'const DEFAULT_RED_POLICY = "deny";\n'
+            'export default async (ctx) => ({});\n',
+            encoding="utf-8",
+        )
+        ver_v1 = verify_harness(w, "opencode")
+        self.assertFalse(ver_v1["ok"])
+        self.assertFalse(ver_v1["checks"]["v2_api"])
+        app_v2 = update_attic.apply_update(w, pkg2, confirm=True)
+        self.assertEqual(app_v2["status"], "UPDATED", app_v2)
+        self.assertTrue(verify_harness(w, "opencode")["ok"])
+
+        # Foreign user plugin at .opencode/plugins/meta-pc-corp.js (no marker) is NEVER overwritten
+        foreign_bytes = b"// custom user opencode plugin\nexport default { id: 'custom', apiVersion: 2, async setup() {} };\n"
+        client_js.write_bytes(foreign_bytes)
+        chk_f = update_attic.check_update(w, pkg1)
+        self.assertNotIn(".opencode/plugins/meta-pc-corp.js", chk_f["changed_files"])
+        self.assertTrue(any(n["code"] == "FOREIGN_CLIENT_PLUGIN_PRESERVED" for n in chk_f["client_adapter_notices"]))
+        update_attic.apply_update(w, pkg1, confirm=True)
+        self.assertEqual(client_js.read_bytes(), foreign_bytes)
+
+        # Non-opencode attic without client plugin -> update NEVER creates .opencode/plugins/meta-pc-corp.js
+        w_codex = self.base / "codex_no_oc"
+        self.assertEqual(init_workspace(w_codex, harness="codex", source_repo=pkg1)["status"], "OK")
+        update_attic.apply_update(w_codex, pkg2, confirm=True)
+        self.assertFalse((w_codex / ".opencode" / "plugins" / "meta-pc-corp.js").exists())
+
+    # -- P1 #4: v1.3.1 -> v1.4.2 upgrade via new package + opencode policy_notices --
+    def test_p1_v131_upgrade_policy_notices_and_skill_guidance(self) -> None:
+        from scripts import update_attic
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "v131_book"
+        self.assertEqual(init_workspace(w, harness="claude-code", source_repo=REPO_ROOT)["status"], "OK")
+        # Simulate a v1.3.1 workspace: no manifest.json, no hooks/, no adapters/, and no opencode in access.md
+        (w / ".attic" / "manifest.json").unlink()
+        shutil.rmtree(w / ".attic" / "hooks")
+        shutil.rmtree(w / ".attic" / "adapters")
+        access_path = w / "policies" / "access.md"
+        access_v131 = access_path.read_text(encoding="utf-8").replace(", opencode]", "]")
+        access_path.write_text(access_v131, encoding="utf-8")
+        access_bytes_before = access_path.read_bytes()
+        note_path = w / "knowledge" / "custom-note.md"
+        note_path.write_text("# Preserved user note\n", encoding="utf-8")
+
+        chk = update_attic.check_update(w, REPO_ROOT)
+        self.assertEqual(chk["status"], "UPDATE_AVAILABLE")
+        self.assertIn(".attic/manifest.json", chk["added_files"])
+        self.assertIn(".attic/hooks/dispatch.py", chk["added_files"])
+        self.assertIn(".attic/adapters/opencode/bridge.py", chk["added_files"])
+        self.assertTrue(
+            any(n["code"] == "OPENCODE_NOT_IN_ALLOWED_HARNESSES" for n in chk["policy_notices"]),
+            chk["policy_notices"],
+        )
+
+        app = update_attic.apply_update(w, REPO_ROOT, confirm=True, check_report=chk)
+        self.assertEqual(app["status"], "UPDATED", app)
+        self.assertEqual(update_attic.check_update(w, REPO_ROOT)["status"], "UP_TO_DATE")
+        self.assertEqual(access_path.read_bytes(), access_bytes_before)
+        self.assertEqual(note_path.read_text(encoding="utf-8"), "# Preserved user note\n")
+
+        # Separate operator-approved step via manage_policy.py clears the notice
+        plan_f = self.base / "add_oc_plan.json"
+        p_plan = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(w / ".attic" / "scripts" / "manage_policy.py"),
+                "plan",
+                "--root",
+                str(w),
+                "--add-harness",
+                "opencode",
+                "--out",
+                str(plan_f),
+                "--json",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_plan.returncode, 0, p_plan.stdout + p_plan.stderr)
+        phash = json.loads(p_plan.stdout)["plan_hash"]
+        p_app = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(w / ".attic" / "scripts" / "manage_policy.py"),
+                "apply",
+                "--root",
+                str(w),
+                "--plan",
+                str(plan_f),
+                "--confirm-hash",
+                phash,
+                "--confirm-write",
+                "--json",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_app.returncode, 0, p_app.stdout + p_app.stderr)
+        self.assertEqual(update_attic.check_update(w, REPO_ROOT)["policy_notices"], [])
+
+        # Restore cleanly removes newly added files and preserves access/note
+        res = update_attic.restore_update(w, Path(str(app["journal_path"])), confirm=True)
+        self.assertEqual(res["status"], "RESTORED", res)
+        self.assertFalse((w / ".attic" / "manifest.json").exists())
+
+        # update-attic SKILL.md documents running the new package engine + --check-report + manage_policy.py
+        skill_txt = (REPO_ROOT / "skills" / "update-attic" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("<new-package-root>/scripts/update_attic.py", skill_txt)
+        self.assertIn("--check-report", skill_txt)
+        self.assertIn("manage_policy.py", skill_txt)
+
+    # -- P1 #5: Object model {providerID, id} & avatar reminder surviving compaction --
+    def test_p1_structured_model_object_and_compaction_avatar_reminder(self) -> None:
+        from adapters.opencode.bridge import evaluate_event
+        from hooks.dispatch import _extract_model
+        from scripts.init_attic import init_workspace
+
+        # 1. Model extraction parity for string vs V2 object shapes
+        self.assertEqual(_extract_model({"model": "vllm-local/probe"}), "vllm-local/probe")
+        self.assertEqual(_extract_model({"model": {"providerID": "vllm-local", "id": "probe"}}), "vllm-local/probe")
+        self.assertEqual(_extract_model({"model": {"providerID": "vllm-local", "modelID": "probe"}}), "vllm-local/probe")
+        self.assertEqual(
+            _extract_model({"model": {"data": {"providerID": "vllm-local", "modelID": "Qwen/Qwen2.5"}}}),
+            "vllm-local/Qwen/Qwen2.5",
+        )
+        self.assertIsNone(_extract_model({}))
+
+        book_a = self.base / "compact_book_a"
+        book_b = self.base / "compact_book_b"
+        self.assertEqual(
+            init_workspace(
+                book_a,
+                harness="opencode",
+                allowed_models=["vllm-local/probe"],
+                current_model="vllm-local/probe",
+                install_hooks=True,
+                source_repo=REPO_ROOT,
+            )["status"],
+            "OK",
+        )
+        self.assertEqual(
+            init_workspace(
+                book_b,
+                harness="opencode",
+                allowed_models=["other-local/model-b"],
+                current_model="other-local/model-b",
+                install_hooks=True,
+                source_repo=REPO_ROOT,
+            )["status"],
+            "OK",
+        )
+        sample_avatar = (REPO_ROOT / "docs" / "personalization" / "avatar.example.md").read_text(encoding="utf-8")
+        (book_a / "personalization" / "avatar.md").write_text(sample_avatar, encoding="utf-8")
+        (book_b / "personalization" / "avatar.md").write_text(sample_avatar, encoding="utf-8")
+
+        # Bridge check: string and {providerID, id} both allow read; missing model denies
+        r_str, _ = evaluate_event(
+            "pre-tool-use",
+            {"model": "vllm-local/probe", "tool_name": "Read", "tool_input": {"file_path": "AGENTS.md"}},
+            cwd=book_a,
+        )
+        r_obj, _ = evaluate_event(
+            "pre-tool-use",
+            {"model": {"providerID": "vllm-local", "id": "probe"}, "tool_name": "Read", "tool_input": {"file_path": "AGENTS.md"}},
+            cwd=book_a,
+        )
+        r_none, _ = evaluate_event(
+            "pre-tool-use",
+            {"tool_name": "Read", "tool_input": {"file_path": "AGENTS.md"}},
+            cwd=book_a,
+        )
+        self.assertEqual(r_str["decision"], "allow")
+        self.assertEqual(r_obj["decision"], "allow")
+        self.assertEqual(r_none["decision"], "deny")
+
+        # 2. Node V2 plugin.js: context -> compaction preserves avatar reminder; unknown/switched model or book denies!
+        node_bin = shutil.which("node")
+        if not node_bin:
+            return
+        plugin_uri = (book_a / ".opencode" / "plugins" / "meta-pc-corp.js").as_uri()
+        node_script = f"""
+import MetaPcCorpPlugin from {json.dumps(plugin_uri)};
+const hooks = {{}};
+const mk = (prefix) => ({{ async hook(n, fn) {{ hooks[prefix + "." + n] = fn; return {{ dispose() {{}} }}; }} }});
+await MetaPcCorpPlugin.setup({{
+  location: {{ directory: {json.dumps(str(book_a))} }},
+  permission: mk("permission"),
+  session: mk("session"),
+  tool: mk("tool"),
+}});
+
+// A: session.context with object model {{providerID, id}} -> avatar reminder present
+const ctxA = {{ cwd: {json.dumps(str(book_a))}, sessionID: "s-main", model: {{ providerID: "vllm-local", id: "probe" }}, system: [] }};
+await hooks["session.context"](ctxA);
+
+// A: session.compaction in SAME session/book WITHOUT model field -> inherits verified session model -> avatar present!
+const cmpA = {{ cwd: {json.dumps(str(book_a))}, sessionID: "s-main", context: [] }};
+await hooks["session.compaction"](cmpA);
+
+// Unknown session with NO prior model -> compaction without model stays denied -> NO avatar reminder!
+const cmpUnknown = {{ cwd: {json.dumps(str(book_a))}, sessionID: "s-never-seen", context: [] }};
+await hooks["session.compaction"](cmpUnknown);
+
+// Model switch to denied model in same session -> re-evaluated -> NO avatar reminder!
+const ctxDenied = {{ cwd: {json.dumps(str(book_a))}, sessionID: "s-main", model: {{ providerID: "cloud", id: "forbidden" }}, system: [] }};
+await hooks["session.context"](ctxDenied);
+const cmpDenied = {{ cwd: {json.dumps(str(book_a))}, sessionID: "s-main", context: [] }};
+await hooks["session.compaction"](cmpDenied);
+
+// Restore allowed model in A, then switch to book B (where vllm-local/probe is NOT allowed) -> NO avatar reminder in B!
+await hooks["session.context"]({{ cwd: {json.dumps(str(book_a))}, sessionID: "s-switch", model: {{ providerID: "vllm-local", id: "probe" }}, system: [] }});
+const cmpBNoModel = {{ cwd: {json.dumps(str(book_b))}, sessionID: "s-switch", context: [] }};
+await hooks["session.compaction"](cmpBNoModel);
+const cmpBModelA = {{ cwd: {json.dumps(str(book_b))}, sessionID: "s-switch", model: {{ providerID: "vllm-local", id: "probe" }}, context: [] }};
+await hooks["session.compaction"](cmpBModelA);
+
+console.log(JSON.stringify({{
+  ctxAHasAvatar: ctxA.system.join("\\n").includes("personalization/avatar.md"),
+  cmpAHasAvatar: cmpA.context.join("\\n").includes("personalization/avatar.md"),
+  cmpUnknownHasAvatar: cmpUnknown.context.join("\\n").includes("personalization/avatar.md"),
+  cmpDeniedHasAvatar: cmpDenied.context.join("\\n").includes("personalization/avatar.md"),
+  cmpBNoModelHasAvatar: cmpBNoModel.context.join("\\n").includes("personalization/avatar.md"),
+  cmpBModelAHasAvatar: cmpBModelA.context.join("\\n").includes("personalization/avatar.md"),
+}}));
+"""
+        proc = subprocess.run([node_bin, "--input-type=module", "-e", node_script], env=self.env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        verdict = json.loads(proc.stdout.strip())
+        self.assertTrue(verdict["ctxAHasAvatar"], verdict)
+        self.assertTrue(verdict["cmpAHasAvatar"], verdict)
+        self.assertFalse(verdict["cmpUnknownHasAvatar"], verdict)
+        self.assertFalse(verdict["cmpDeniedHasAvatar"], verdict)
+        self.assertFalse(verdict["cmpBNoModelHasAvatar"], verdict)
+        self.assertFalse(verdict["cmpBModelAHasAvatar"], verdict)
+
+    # -- P2 #6: Importing test modules never leaks ATTIC_ALLOW_WRITE --
+    def test_p2_importing_test_modules_does_not_leak_attic_allow_write(self) -> None:
+        clean_env = dict(self.env)
+        clean_env.pop("ATTIC_ALLOW_WRITE", None)
+        probe_code = (
+            "import os, sys;"
+            f"sys.path.insert(0, {json.dumps(str(REPO_ROOT))});"
+            "import tests.test_hooks, tests.test_experience_and_triage, tests.test_curate_tune_export_update;"
+            "print(repr(os.environ.get('ATTIC_ALLOW_WRITE')))"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", probe_code],
+            env=clean_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "None")
 
 
 if __name__ == "__main__":

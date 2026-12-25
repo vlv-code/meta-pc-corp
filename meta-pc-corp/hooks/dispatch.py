@@ -114,6 +114,7 @@ WRITE_TOOLS = frozenset(
     {
         "edit",
         "write",
+        "patch",
         "multiedit",
         "edit_file",
         "write_file",
@@ -221,30 +222,112 @@ def _resolve_cwd(cli_cwd: str | None, payload: dict[str, Any]) -> Path:
     return Path.cwd()
 
 
-def _extract_model(payload: dict[str, Any]) -> str | None:
-    raw_model = payload.get("model")
-    if isinstance(raw_model, dict):
-        for k in ("id", "name", "model"):
-            val = raw_model.get(k)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-    elif isinstance(raw_model, str) and raw_model.strip():
-        return raw_model.strip()
+def _format_model_value(raw: Any) -> str | None:
+    """Normalize a string or structured model object (e.g. OpenCode V2 {providerID, id|modelID})."""
+    if isinstance(raw, str):
+        val = raw.strip()
+        return val or None
+    if not isinstance(raw, dict):
+        return None
+    # Unwrap OpenCode V2 ctx.model.default() envelope: { location, data: { providerID, id, ... } }
+    nested_data = raw.get("data")
+    if isinstance(nested_data, dict):
+        unwrapped = _format_model_value(nested_data)
+        if unwrapped:
+            return unwrapped
 
-    for key in ("model_id", "modelId", "model_name", "modelName"):
+    provider_str = ""
+    for pk in ("providerID", "providerId", "provider_id", "provider"):
+        pv = raw.get(pk)
+        if isinstance(pv, str) and pv.strip():
+            provider_str = pv.strip()
+            break
+        if isinstance(pv, dict):
+            for spk in ("id", "providerID", "name"):
+                spv = pv.get(spk)
+                if isinstance(spv, str) and spv.strip():
+                    provider_str = spv.strip()
+                    break
+            if provider_str:
+                break
+
+    model_str = ""
+    for mk in ("modelID", "modelId", "model_id", "id", "name", "model"):
+        mv = raw.get(mk)
+        if isinstance(mv, str) and mv.strip():
+            model_str = mv.strip()
+            break
+        if isinstance(mv, dict) and mk == "model":
+            nested = _format_model_value(mv)
+            if nested:
+                model_str = nested
+                break
+
+    if not model_str:
+        return None
+    if provider_str and not model_str.startswith(f"{provider_str}/"):
+        return f"{provider_str}/{model_str}"
+    return model_str
+
+
+def _extract_model(payload: dict[str, Any]) -> str | None:
+    if not isinstance(payload, dict):
+        env_model = os.environ.get("ATTIC_MODEL", "").strip()
+        return env_model or None
+
+    direct = _format_model_value(payload.get("model"))
+    if direct:
+        return direct
+
+    top_provider = ""
+    for pk in ("providerID", "providerId", "provider_id"):
+        pv = payload.get(pk)
+        if isinstance(pv, str) and pv.strip():
+            top_provider = pv.strip()
+            break
+
+    for key in ("modelID", "modelId", "model_id", "model_name", "modelName"):
         val = payload.get(key)
         if isinstance(val, str) and val.strip():
-            return val.strip()
+            m = val.strip()
+            if top_provider and not m.startswith(f"{top_provider}/"):
+                return f"{top_provider}/{m}"
+            return m
+
+    for container_key in ("session", "message", "request", "context", "meta"):
+        container = payload.get(container_key)
+        if isinstance(container, dict):
+            nested = _format_model_value(container.get("model"))
+            if nested:
+                return nested
+            if any(k in container for k in ("modelID", "modelId", "model_id", "providerID", "providerId")):
+                nested_obj = _format_model_value(container)
+                if nested_obj:
+                    return nested_obj
 
     env_model = os.environ.get("ATTIC_MODEL", "").strip()
     return env_model or None
 
 
 def _extract_endpoint(payload: dict[str, Any]) -> str | None:
-    for key in ("endpoint", "baseURL", "base_url", "providerEndpoint"):
-        val = payload.get(key)
-        if isinstance(val, str) and val.strip():
-            return val.strip()
+    if isinstance(payload, dict):
+        for key in ("endpoint", "baseURL", "base_url", "providerEndpoint"):
+            val = payload.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        raw_model = payload.get("model")
+        if isinstance(raw_model, dict):
+            model_data = raw_model.get("data") if isinstance(raw_model.get("data"), dict) else raw_model
+            for key in ("endpoint", "baseURL", "base_url", "url"):
+                val = model_data.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+            settings = model_data.get("settings")
+            if isinstance(settings, dict):
+                for key in ("baseURL", "base_url", "endpoint", "url"):
+                    val = settings.get(key)
+                    if isinstance(val, str) and val.strip():
+                        return val.strip()
     env_ep = os.environ.get("ATTIC_ENDPOINT", "").strip()
     return env_ep or None
 

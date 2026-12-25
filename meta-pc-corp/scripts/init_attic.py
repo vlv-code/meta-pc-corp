@@ -388,7 +388,15 @@ def preflight_session_compatibility(
         if clean_model and ("model" in reason_text.lower() or "allowlist" in reason_text.lower()):
             suggested.extend(["--allow-model", clean_model])
         if clean_endpoint and "endpoint" in reason_text.lower():
-            suggested.extend(["--allow-endpoint", clean_endpoint])
+            from urllib.parse import urlsplit
+
+            ep_suggest = clean_endpoint
+            parsed_ep = urlsplit(clean_endpoint if "://" in clean_endpoint else f"http://{clean_endpoint}")
+            if parsed_ep.scheme and parsed_ep.hostname:
+                host_part = f"[{parsed_ep.hostname}]" if ":" in parsed_ep.hostname else parsed_ep.hostname
+                port_part = f":{parsed_ep.port}" if parsed_ep.port else ""
+                ep_suggest = f"{parsed_ep.scheme}://{host_part}{port_part}"
+            suggested.extend(["--allow-endpoint", ep_suggest])
     return {
         "checked": True,
         "compatible": compatible,
@@ -1091,8 +1099,10 @@ def _init_write_phase_inner(
                 f"(missing={len(manifest_check['missing'])}, modified={len(manifest_check['modified'])})"
             )
             next_steps.append("run repair_attic.py --target <attic> to restore missing runtime files")
+        post_model_diag = (after.get("diagnostics") or {}).get("model_access", {})  # type: ignore[union-attr]
+        model_verified = bool(current_model) and post_model_diag.get("status") == "verified"
+
         if current_model and not allow_incompatible_model:
-            post_model_diag = (after.get("diagnostics") or {}).get("model_access", {})  # type: ignore[union-attr]
             if post_model_diag.get("status") != "verified":
                 failure_reasons.append(
                     "deployed policies/access.md denies the active session model: "
@@ -1102,6 +1112,24 @@ def _init_write_phase_inner(
                     "update policies/access.md via .attic/scripts/manage_policy.py (never raw sed) "
                     "or re-run init with --allow-model after operator approval"
                 )
+
+        # Check whether an active compatible adapter for this harness already exists (local or global)
+        existing_adapters_list = list((detected_adapters or {}).get("detected_adapters") or [])
+        h_norm_check = (harness_name or "").strip().lower()
+        preexisting_adapter_ok = False
+        if h_norm_check:
+            for item in existing_adapters_list:
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("harness") or "").lower() != h_norm_check:
+                    continue
+                if not item.get("managed_by_meta_pc_corp"):
+                    continue
+                if h_norm_check == "opencode" and not item.get("v2_compatible", False):
+                    continue
+                preexisting_adapter_ok = True
+                break
+
         if install_hooks and hooks_mode != "disabled":
             if hooks_result.get("status") == "failed":
                 failure_reasons.append(
@@ -1114,6 +1142,15 @@ def _init_write_phase_inner(
             elif hooks_result.get("status") == "unsupported" and hooks_mode == "required":
                 failure_reasons.append(str(hooks_result.get("error", "harness hooks unsupported in required mode")))
                 next_steps.append("switch to --hooks-mode optional or choose a harness with native hooks")
+        elif hooks_mode == "required" and not install_hooks and not preexisting_adapter_ok:
+            failure_reasons.append(
+                "hooks_mode=required was requested without --install-hooks and no active managed adapter "
+                f"for harness {harness_name or '(unspecified)'!r} was detected"
+            )
+            next_steps.append(
+                "re-run init_attic.py with both --install-hooks and --hooks-mode required "
+                "(plus --current-model <active-model>), or install the adapter explicitly"
+            )
 
         final_status = "OK" if not failure_reasons else "INCOMPLETE_INIT"
         final_rc = 0 if final_status == "OK" else 1
@@ -1149,6 +1186,60 @@ def _init_write_phase_inner(
                 created_dirs=created_dirs,
             )
 
+        # Honest guard readiness breakdown (v1.4.2 P1 fix): never conflate
+        # trust registration with installed hooks, verified model, or live client load!
+        client_hooks_installed = bool(hooks_result.get("installed"))
+        hooks_verified = bool(hooks_result.get("verified"))
+        verify_dict = hooks_result.get("verify") if isinstance(hooks_result.get("verify"), dict) else {}
+        client_loader_verified = str(verify_dict.get("client_loader_verified") or "not_checked")
+
+        if final_status != "OK":
+            effective_guard = "incomplete"
+            guard_note = "Initialization did not pass verification; guard remains inactive."
+        elif hooks_mode == "disabled":
+            effective_guard = "disabled_by_user"
+            guard_note = "Hooks disabled by --hooks-mode disabled; no client hook file installed."
+        elif not client_hooks_installed and not preexisting_adapter_ok:
+            effective_guard = "hooks_not_installed"
+            guard_note = "No client hook adapter installed; pass --install-hooks to bind the active harness."
+        elif client_hooks_installed and not hooks_verified:
+            effective_guard = "hooks_unverified"
+            guard_note = "Client hook files exist but verification did not pass."
+        elif not model_verified:
+            effective_guard = "model_not_checked"
+            guard_note = (
+                "Active session model was not verified (--current-model omitted); "
+                "pass --current-model <active-model> to confirm access before relying on guard enforcement."
+            )
+        elif not trust_registered:
+            effective_guard = "trust_not_registered"
+            guard_note = "Attic trust entry was not written to the user trust registry."
+        else:
+            effective_guard = "ready_pending_client_load"
+            guard_note = (
+                "Trust registered, client adapter verified on disk, and active model allowed; "
+                "live client loading is reported separately (client_loader_verified)."
+            )
+
+        guard_activated = bool(
+            final_status == "OK"
+            and trust_registered
+            and hooks_mode != "disabled"
+            and (client_hooks_installed or preexisting_adapter_ok)
+            and (hooks_verified if client_hooks_installed else True)
+            and model_verified
+        )
+        guard_status: dict[str, Any] = {
+            "trust_registered": trust_registered,
+            "client_hooks_installed": client_hooks_installed,
+            "preexisting_adapter_detected": preexisting_adapter_ok,
+            "hooks_verified": hooks_verified,
+            "model_verified": model_verified,
+            "client_loader_verified": client_loader_verified,
+            "effective": effective_guard,
+            "note": guard_note,
+        }
+
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         report_rel = f"{ATTIC_DIR}/reports/init-{stamp}.json"
         report_payload: dict[str, Any] = {
@@ -1166,6 +1257,8 @@ def _init_write_phase_inner(
             "warnings": list(after.get("issues", [])),  # type: ignore[arg-type]
             "hooks": hooks_result,
             "trust_registered": trust_registered,
+            "guard_activated": guard_activated,
+            "guard_status": guard_status,
             "update_available": update_available,
             "nonempty_target_confirmed": bool(nonempty_confirmed),
             **(write_log or {}),
@@ -1194,7 +1287,8 @@ def _init_write_phase_inner(
             "skipped_existing": skipped_existing,
             "hooks": hooks_result,
             "trust_registered": trust_registered,
-            "guard_activated": bool(trust_registered),
+            "guard_activated": guard_activated,
+            "guard_status": guard_status,
             "session_compatibility": session_compatibility,
             "detected_adapters": detected_adapters,
             "update_available": update_available,
@@ -1383,6 +1477,8 @@ def init_workspace(
             "target": target_path.as_posix(),
             "harness": harness_name,
             "state_before": state_before,
+            "trust_registered": False,
+            "guard_activated": False,
             "session_compatibility": session_compat,
             "detected_adapters": detected_adapters,
             "reason": (

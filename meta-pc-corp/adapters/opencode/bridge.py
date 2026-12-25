@@ -71,13 +71,43 @@ from scripts.check_boundaries import parse_boundaries  # noqa: E402
 HARNESS_ID = "opencode"
 SUPPORTED_EVENTS = (
     "session-context",
+    "permission-evaluate",
     "pre-tool-use",
     "post-tool-use",
     "pre-compact",
 )
 _DECISION_RANK = {"allow": 0, "ask": 1, "force_ask": 2, "deny": 3}
+_PERMISSION_WRITE_ACTIONS = frozenset(
+    {
+        *WRITE_TOOLS,
+        "file_write",
+        "file_edit",
+        "delete",
+        "remove",
+        "move",
+        "rename",
+    }
+)
+_PERMISSION_READ_ACTIONS = frozenset(
+    {
+        *READ_TOOLS,
+        "list",
+        "view",
+    }
+)
 _CB_WINDOW_SECONDS = 300
 _CB_THRESHOLD = 2
+
+
+def _decision_to_v2_effect(decision: str) -> str:
+    norm = str(decision or "deny").strip().lower()
+    if norm == "deny":
+        return "deny"
+    if norm in ("ask", "force_ask"):
+        return "ask"
+    if norm == "allow":
+        return "allow"
+    return "deny"
 
 
 def merge_decisions(client_decision: str | None, attic_decision: str) -> str:
@@ -108,6 +138,19 @@ def _extract_endpoint(payload: dict[str, Any]) -> str | None:
             val = provider.get(key)
             if isinstance(val, str) and val.strip():
                 return val.strip()
+    raw_model = payload.get("model")
+    if isinstance(raw_model, dict):
+        model_data = raw_model.get("data") if isinstance(raw_model.get("data"), dict) else raw_model
+        for key in ("endpoint", "baseURL", "base_url", "url"):
+            val = model_data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        settings = model_data.get("settings")
+        if isinstance(settings, dict):
+            for key in ("baseURL", "base_url", "endpoint", "url"):
+                val = settings.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
     env_ep = os.environ.get("ATTIC_ENDPOINT", "").strip()
     return env_ep or None
 
@@ -315,6 +358,7 @@ def evaluate_event(
                 "harness": HARNESS_ID,
                 "attic_root_id": _safe_id_hash(root.as_posix()),
                 "hooks_mode": hooks_mode,
+                "access_decision": str(access.get("decision") or "deny"),
                 "avatar_present": avatar_active,
                 "additionalContext": context_text,
                 "endpoint_checked": endpoint is not None,
@@ -349,8 +393,10 @@ def evaluate_event(
             {
                 "active": True,
                 "harness": HARNESS_ID,
+                "access_decision": str(access.get("decision") or "deny"),
                 "avatar_present": avatar_active,
                 "additionalContext": compact_ctx,
+                "endpoint_checked": endpoint is not None,
                 "diagnostic": _diagnostic(ev, "pre_compact", "compaction", "ok"),
             },
             0,
@@ -370,24 +416,47 @@ def evaluate_event(
             out["additionalContext"] = hint
         return out, 0
 
-    if ev == "pre-tool-use":
-        tool_name = _extract_tool_name(payload).lower()
-        tool_input = _extract_tool_input(payload)
+    if ev in ("pre-tool-use", "permission-evaluate"):
+        is_perm = ev == "permission-evaluate"
+        tool_name = (
+            str(payload.get("action") or _extract_tool_name(payload) or "").strip().lower()
+            if is_perm
+            else _extract_tool_name(payload).lower()
+        )
+        tool_input = dict(_extract_tool_input(payload))
+        top_resources = payload.get("resources")
+        if isinstance(top_resources, list) and "resources" not in tool_input:
+            tool_input["resources"] = top_resources
+
+        def _finalize(
+            attic_dec: str,
+            *,
+            category: str,
+            reason: str,
+            component: str,
+            include_endpoint: bool = True,
+        ) -> tuple[dict[str, Any], int]:
+            final_dec = merge_decisions(client_decision, attic_dec)
+            res_obj: dict[str, Any] = {
+                "active": True,
+                "harness": HARNESS_ID,
+                "decision": final_dec,
+                "effect": _decision_to_v2_effect(final_dec),
+                "category": category,
+                "reason": reason,
+                "diagnostic": _diagnostic(ev, component, category, final_dec),
+            }
+            if include_endpoint:
+                res_obj["endpoint_checked"] = endpoint is not None
+            return res_obj, 0
 
         # 0. Operator dialog tools MUST stay available on any refusal (P0 self-lockout fix)
         if is_operator_dialog_tool(tool_name):
-            final_dec = merge_decisions(client_decision, "allow")
-            return (
-                {
-                    "active": True,
-                    "harness": HARNESS_ID,
-                    "decision": final_dec,
-                    "category": "operator_dialog",
-                    "reason": "Operator dialog tool stays available for diagnosis and operator confirmation.",
-                    "endpoint_checked": endpoint is not None,
-                    "diagnostic": _diagnostic(ev, "dialog_passthrough", "operator_dialog", final_dec),
-                },
-                0,
+            return _finalize(
+                "allow",
+                category="operator_dialog",
+                reason="Operator dialog tool stays available for diagnosis and operator confirmation.",
+                component="dialog_passthrough",
             )
 
         # 1. Access gate (fresh read of policies/access.md — never stale!)
@@ -397,74 +466,46 @@ def evaluate_event(
                 policy, harness=HARNESS_ID, model=model, endpoint=endpoint
             )
         if access.get("decision") == "deny":
-            final_dec = merge_decisions(client_decision, "deny")
-            return (
-                {
-                    "active": True,
-                    "harness": HARNESS_ID,
-                    "decision": final_dec,
-                    "category": "access_policy",
-                    "reason": (
-                        "Session blocked by attic access policy (check harness, model, or endpoint allowlist). "
-                        f"{NO_BYPASS_REMINDER} Update policies/access.md via .attic/scripts/manage_policy.py."
-                    ),
-                    "endpoint_checked": endpoint is not None,
-                    "diagnostic": _diagnostic(ev, "access_gate", "access_policy", final_dec),
-                },
-                0,
+            return _finalize(
+                "deny",
+                category="access_policy",
+                reason=(
+                    "Session blocked by attic access policy (check harness, model, or endpoint allowlist). "
+                    f"{NO_BYPASS_REMINDER} Update policies/access.md via .attic/scripts/manage_policy.py."
+                ),
+                component="access_gate",
             )
 
         # 2. Read-only tools (ADR #15)
-        if tool_name in READ_TOOLS:
+        if tool_name in _PERMISSION_READ_ACTIONS:
             dec, reason, cat = _evaluate_read_paths([], root, effective_cwd)
-            final_dec = merge_decisions(client_decision, dec)
-            return (
-                {
-                    "active": True,
-                    "harness": HARNESS_ID,
-                    "decision": final_dec,
-                    "category": cat,
-                    "reason": reason,
-                    "endpoint_checked": endpoint is not None,
-                    "diagnostic": _diagnostic(ev, "read_gate", cat, final_dec),
-                },
-                0,
-            )
+            return _finalize(dec, category=cat, reason=reason, component="read_gate")
 
         # 3. Shell / Bash tools (redacted reasons — never echo raw commands!)
         if tool_name in SHELL_TOOLS:
             cmd = _extract_shell_command(tool_input)
+            if not cmd and isinstance(tool_input.get("resources"), list):
+                res_cmds = [str(x).strip() for x in tool_input["resources"] if isinstance(x, str) and x.strip()]
+                cmd = " && ".join(res_cmds)
             with contextlib.redirect_stdout(io.StringIO()):
                 sh_res = check_shell_command(policy, cmd)
             if sh_res.get("decision") == "deny":
-                final_dec = merge_decisions(client_decision, "deny")
-                return (
-                    {
-                        "active": True,
-                        "harness": HARNESS_ID,
-                        "decision": final_dec,
-                        "category": "shell_guard",
-                        "reason": f"Shell command denied by attic access/security guard. {NO_BYPASS_REMINDER}",
-                        "endpoint_checked": endpoint is not None,
-                        "diagnostic": _diagnostic(ev, "shell_gate", "shell_guard", final_dec),
-                    },
-                    0,
+                return _finalize(
+                    "deny",
+                    category="shell_guard",
+                    reason=f"Shell command denied by attic access/security guard. {NO_BYPASS_REMINDER}",
+                    component="shell_gate",
                 )
 
             if "*** begin patch" in cmd.lower() or _PATCH_FILE_RE.search(cmd) or _PATCH_MOVE_RE.search(cmd):
                 patch_paths = _extract_patch_paths(cmd)
                 if not patch_paths:
-                    final_dec = merge_decisions(client_decision, "deny")
-                    return (
-                        {
-                            "active": True,
-                            "harness": HARNESS_ID,
-                            "decision": final_dec,
-                            "category": "unreadable_patch",
-                            "reason": "Inline patch targets could not be verified (fail-closed).",
-                            "diagnostic": _diagnostic(ev, "patch_gate", "unreadable_patch", final_dec),
-                        },
-                        0,
+                    return _finalize(
+                        "deny",
+                        category="unreadable_patch",
+                        reason="Inline patch targets could not be verified (fail-closed).",
+                        component="patch_gate",
+                        include_endpoint=False,
                     )
                 with contextlib.redirect_stdout(io.StringIO()):
                     wp_dec, _ = _evaluate_write_policy(patch_paths, root, cwd=effective_cwd)
@@ -475,35 +516,19 @@ def evaluate_event(
                         dec, _ = _evaluate_paths(patch_paths, root, red_policy, cwd=effective_cwd)
                         cat = "boundaries"
                         reason = "Inline patch evaluated against attic zone boundaries."
-                final_dec = merge_decisions(client_decision, dec)
-                return (
-                    {
-                        "active": True,
-                        "harness": HARNESS_ID,
-                        "decision": final_dec,
-                        "category": cat,
-                        "reason": reason,
-                        "diagnostic": _diagnostic(ev, "patch_gate", cat, final_dec),
-                    },
-                    0,
-                )
+                return _finalize(dec, category=cat, reason=reason, component="patch_gate", include_endpoint=False)
 
             if _resolve_write_policy(root) == "deny" and not _write_policy_authorized():
                 is_mutation, targets = classify_bash_mutation(cmd)
                 if is_mutation:
                     wp_spec = parse_boundaries(root / "policies" / "boundaries.md")
                     if not targets:
-                        final_dec = merge_decisions(client_decision, "deny")
-                        return (
-                            {
-                                "active": True,
-                                "harness": HARNESS_ID,
-                                "decision": final_dec,
-                                "category": "write_policy",
-                                "reason": f"Write Policy: deny — shell mutation blocked (authorize with {WORK_WRITE_ENV}=1).",
-                                "diagnostic": _diagnostic(ev, "write_policy_gate", "shell_mutation", final_dec),
-                            },
-                            0,
+                        return _finalize(
+                            "deny",
+                            category="write_policy",
+                            reason=f"Write Policy: deny — shell mutation blocked (authorize with {WORK_WRITE_ENV}=1).",
+                            component="write_policy_gate",
+                            include_endpoint=False,
                         )
                     non_green = [
                         t
@@ -512,36 +537,38 @@ def evaluate_event(
                         in ("yellow", "red", "black")
                     ]
                     if non_green:
-                        final_dec = merge_decisions(client_decision, "deny")
-                        return (
-                            {
-                                "active": True,
-                                "harness": HARNESS_ID,
-                                "decision": final_dec,
-                                "category": "write_policy",
-                                "reason": f"Write Policy: deny — non-Green shell mutation blocked (use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). {NO_BYPASS_REMINDER}",
-                                "diagnostic": _diagnostic(ev, "write_policy_gate", "non_green_shell", final_dec),
-                            },
-                            0,
+                        return _finalize(
+                            "deny",
+                            category="write_policy",
+                            reason=(
+                                f"Write Policy: deny — non-Green shell mutation blocked "
+                                f"(use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). "
+                                f"{NO_BYPASS_REMINDER}"
+                            ),
+                            component="write_policy_gate",
+                            include_endpoint=False,
                         )
 
-            final_dec = merge_decisions(client_decision, "allow")
-            return (
-                {
-                    "active": True,
-                    "harness": HARNESS_ID,
-                    "decision": final_dec,
-                    "category": "shell_allowed",
-                    "reason": "Shell command allowed by attic policy.",
-                    "endpoint_checked": endpoint is not None,
-                    "diagnostic": _diagnostic(ev, "shell_gate", "shell_allowed", final_dec),
-                },
-                0,
+            return _finalize(
+                "allow",
+                category="shell_allowed",
+                reason="Shell command allowed by attic policy.",
+                component="shell_gate",
             )
 
         # 4. File Write / Edit / Patch tools (supports multi-resource payloads + cwd resolution)
-        if tool_name in WRITE_TOOLS or "patch" in tool_input or "resources" in tool_input:
+        if (
+            tool_name in _PERMISSION_WRITE_ACTIONS
+            or "patch" in tool_input
+            or "patchText" in tool_input
+            or "resources" in tool_input
+        ):
             paths = _extract_write_paths(payload, tool_name, tool_input)
+            patch_text = tool_input.get("patchText")
+            if isinstance(patch_text, str) and patch_text:
+                for p_item in _extract_patch_paths(patch_text):
+                    if p_item not in paths:
+                        paths.append(p_item)
             resources = tool_input.get("resources")
             if isinstance(resources, list):
                 for item in resources:
@@ -559,24 +586,23 @@ def evaluate_event(
                     paths.append(v.strip())
 
             if not paths:
-                final_dec = merge_decisions(client_decision, "deny")
-                return (
-                    {
-                        "active": True,
-                        "harness": HARNESS_ID,
-                        "decision": final_dec,
-                        "category": "unreadable_target",
-                        "reason": "Write tool target path could not be verified (fail-closed).",
-                        "diagnostic": _diagnostic(ev, "write_gate", "unreadable_target", final_dec),
-                    },
-                    0,
+                return _finalize(
+                    "deny",
+                    category="unreadable_target",
+                    reason="Write tool target path could not be verified (fail-closed).",
+                    component="write_gate",
+                    include_endpoint=False,
                 )
 
             with contextlib.redirect_stdout(io.StringIO()):
                 wp_dec, _ = _evaluate_write_policy(paths, root, cwd=effective_cwd)
                 if wp_dec:
                     dec, cat = wp_dec, "write_policy"
-                    reason = f"Write Policy: deny — non-Green target blocked (use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). {NO_BYPASS_REMINDER}"
+                    reason = (
+                        f"Write Policy: deny — non-Green target blocked "
+                        f"(use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). "
+                        f"{NO_BYPASS_REMINDER}"
+                    )
                 else:
                     dec, _ = _evaluate_paths(paths, root, red_policy, cwd=effective_cwd)
                     cat = "boundaries_protected" if dec != "allow" else "boundaries_allowed"
@@ -585,32 +611,13 @@ def evaluate_event(
                         if dec != "allow"
                         else "Target path permitted by attic zone boundaries."
                     )
-            final_dec = merge_decisions(client_decision, dec)
-            return (
-                {
-                    "active": True,
-                    "harness": HARNESS_ID,
-                    "decision": final_dec,
-                    "category": cat,
-                    "reason": reason,
-                    "endpoint_checked": endpoint is not None,
-                    "diagnostic": _diagnostic(ev, "write_gate", cat, final_dec),
-                },
-                0,
-            )
+            return _finalize(dec, category=cat, reason=reason, component="write_gate")
 
-        final_dec = merge_decisions(client_decision, "allow")
-        return (
-            {
-                "active": True,
-                "harness": HARNESS_ID,
-                "decision": final_dec,
-                "category": "tool_allowed",
-                "reason": "Tool allowed by attic policy.",
-                "endpoint_checked": endpoint is not None,
-                "diagnostic": _diagnostic(ev, "tool_gate", "tool_allowed", final_dec),
-            },
-            0,
+        return _finalize(
+            "allow",
+            category="tool_allowed",
+            reason="Tool allowed by attic policy.",
+            component="tool_gate",
         )
 
     return {}, 0
@@ -646,11 +653,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             parsed = {}
     except Exception:
-        if args.event == "pre-tool-use":
+        if args.event in ("pre-tool-use", "permission-evaluate"):
             out = {
                 "active": True,
                 "harness": HARNESS_ID,
                 "decision": "deny",
+                "effect": "deny",
                 "category": "malformed_payload",
                 "reason": "Malformed hook payload (fail-closed).",
                 "diagnostic": _diagnostic(args.event, "bridge", "malformed_payload", "deny"),
@@ -672,11 +680,12 @@ def main(argv: list[str] | None = None) -> int:
         return rc
     except Exception:
         # Redacted fail-closed error (never echo raw exception strings that might hold secrets)
-        if args.event == "pre-tool-use":
+        if args.event in ("pre-tool-use", "permission-evaluate"):
             out = {
                 "active": True,
                 "harness": HARNESS_ID,
                 "decision": "deny",
+                "effect": "deny",
                 "category": "bridge_error",
                 "reason": "Internal adapter error (fail-closed; details redacted).",
                 "diagnostic": _diagnostic(args.event, "bridge", "bridge_error", "deny"),

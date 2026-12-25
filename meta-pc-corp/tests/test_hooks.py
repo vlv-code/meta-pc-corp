@@ -20,7 +20,22 @@ if str(REPO_ROOT) not in sys.path:
 # AUTHORIZED hook sessions (ATTIC_ALLOW_WRITE=1) so the pre-s2 boundaries
 # verdicts they pin stay unchanged; the Write-Policy decision class itself is
 # pinned by TestWritePolicyHooks with explicit hermetic env control per case.
-os.environ["ATTIC_ALLOW_WRITE"] = "1"
+# Scoped to setUpModule/tearDownModule so importing this module in a shared
+# unittest-discover process never leaks ATTIC_ALLOW_WRITE into sibling suites.
+_PREV_ATTIC_ALLOW_WRITE: str | None = None
+
+
+def setUpModule() -> None:
+    global _PREV_ATTIC_ALLOW_WRITE
+    _PREV_ATTIC_ALLOW_WRITE = os.environ.get("ATTIC_ALLOW_WRITE")
+    os.environ["ATTIC_ALLOW_WRITE"] = "1"
+
+
+def tearDownModule() -> None:
+    if _PREV_ATTIC_ALLOW_WRITE is None:
+        os.environ.pop("ATTIC_ALLOW_WRITE", None)
+    else:
+        os.environ["ATTIC_ALLOW_WRITE"] = _PREV_ATTIC_ALLOW_WRITE
 
 
 ALL_HARNESSES = (
