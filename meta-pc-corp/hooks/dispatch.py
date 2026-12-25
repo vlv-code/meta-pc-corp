@@ -129,6 +129,35 @@ WRITE_TOOLS = frozenset(
     }
 )
 
+# Operator dialog tools that ONLY communicate with the human operator and NEVER
+# mutate files, execute commands, or invoke external tools/subagents. Keeping
+# them available on policy/model refusal prevents self-lockout where the agent
+# cannot even ask the operator for diagnosis or authorization (field P0 fix).
+OPERATOR_DIALOG_TOOLS = frozenset(
+    {
+        "question",
+        "ask_question",
+        "ask_user",
+        "askuserquestion",
+        "request_user_input",
+        "prompt_user",
+        "notify_user",
+    }
+)
+
+NO_BYPASS_REMINDER = (
+    "Report this refusal to the operator (dialog tools remain available); "
+    "do NOT search for alternative tools, models, MCP servers, or subagents to bypass it."
+)
+
+
+def is_operator_dialog_tool(tool_name: str | None) -> bool:
+    """True strictly for built-in human-operator dialog tools (exact match, never MCP/shell/write)."""
+    if not isinstance(tool_name, str):
+        return False
+    norm = tool_name.strip().lower()
+    return bool(norm) and norm in OPERATOR_DIALOG_TOOLS
+
 _PATCH_FILE_RE = re.compile(
     r"^\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*(.+)$",
     re.IGNORECASE | re.MULTILINE,
@@ -611,10 +640,19 @@ def _handle_session_start(root: Path, harness: str, payload: dict[str, Any]) -> 
     if write_policy_state == "deny":
         lines.append(
             "[WRITE-POLICY deny] Read-only by default: mutations need explicit "
-            "authorization — the per-call --confirm-write flag on mutator CLIs, "
-            "or ATTIC_ALLOW_WRITE=1 (exact value). Green Zone (inbox/, "
-            "workspace/, tools/drafts/, .attic/runtime/) stays free-write."
+            "per-call authorization (--confirm-write on mutator CLIs; never set "
+            "ATTIC_ALLOW_WRITE=1 globally in client/server env). Green Zone "
+            "(inbox/, workspace/, tools/drafts/, .attic/runtime/) stays free-write."
         )
+        if _write_policy_authorized():
+            lines.append(
+                "[WRITE-POLICY WARN] ATTIC_ALLOW_WRITE=1 is active in process env — "
+                "do NOT keep it set globally; prefer per-call --confirm-write."
+            )
+    lines.append(
+        "[NO-BYPASS] Policy refusal requires diagnosis and asking the operator; "
+        "never bypass refusals via other tools, models, MCP, or subagents."
+    )
 
     if stale_recipes:
         shown = ", ".join(str(p) for p in stale_recipes[:10])
@@ -664,6 +702,19 @@ def _handle_pre_tool_use(
         out, rc = _map_pre_tool_output(harness, "deny", "malformed pre-tool-use JSON payload")
         return _emit_json(out, rc=rc)
 
+    tool_name_raw = _extract_tool_name(payload)
+    tool_name = tool_name_raw.lower()
+    tool_input = _extract_tool_input(payload)
+
+    # 0. Operator dialog tools NEVER lock out communication with the user (P0 fix).
+    if is_operator_dialog_tool(tool_name):
+        out, rc = _map_pre_tool_output(
+            harness,
+            "allow",
+            "operator dialog tool stays available for diagnosis and authorization",
+        )
+        return _emit_json(out, rc=rc)
+
     # 1. Access gate (enforced on all harnesses, crucial for Gemini BeforeTool / OpenCode)
     model = _extract_model(payload)
     endpoint = _extract_endpoint(payload)
@@ -671,12 +722,13 @@ def _handle_pre_tool_use(
         policy = parse_access_policy(root / "policies" / "access.md")
         access = evaluate_session_access(policy, harness=harness, model=model, endpoint=endpoint)
     if access.get("decision") == "deny":
-        out, rc = _map_pre_tool_output(harness, "deny", str(access.get("reason", "access denied")))
+        base_reason = str(access.get("reason", "access denied"))
+        out, rc = _map_pre_tool_output(
+            harness,
+            "deny",
+            f"{base_reason}. {NO_BYPASS_REMINDER}",
+        )
         return _emit_json(out, rc=rc)
-
-    tool_name_raw = _extract_tool_name(payload)
-    tool_name = tool_name_raw.lower()
-    tool_input = _extract_tool_input(payload)
 
     # 2. Read-only exemption (ADR #15)
     if tool_name in READ_TOOLS:

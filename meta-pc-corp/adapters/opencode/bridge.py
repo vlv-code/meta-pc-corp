@@ -35,6 +35,8 @@ if str(_FRAMEWORK_ROOT) not in sys.path:
     sys.path.insert(0, str(_FRAMEWORK_ROOT))
 
 from hooks.dispatch import (  # noqa: E402
+    NO_BYPASS_REMINDER,
+    OPERATOR_DIALOG_TOOLS,
     READ_TOOLS,
     SHELL_TOOLS,
     WRITE_TOOLS,
@@ -55,6 +57,7 @@ from hooks.dispatch import (  # noqa: E402
     _PATCH_MOVE_RE,
     _resolve_write_policy,
     _write_policy_authorized,
+    is_operator_dialog_tool,
 )
 from scripts._delivery import is_trusted_attic  # noqa: E402
 from scripts._workpolicy import WORK_WRITE_ENV, classify_bash_mutation  # noqa: E402
@@ -181,6 +184,20 @@ def _check_trust(root: Path, *, trusted_local: bool) -> bool:
     return False
 
 
+def _is_initial_init_in_progress(root: Path) -> bool:
+    """Deferred guard activation (W2/W4 P0): stay inactive while first-time init is still running."""
+    state_file = root / ".attic" / "runtime" / "init-state.json"
+    if not state_file.is_file():
+        return False
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return False
+        return data.get("state_before") == "NONE" and data.get("stage") != "completed"
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+
+
 def _evaluate_read_paths(
     paths: list[str], root: Path, cwd: Path
 ) -> tuple[str, str, str]:
@@ -212,6 +229,19 @@ def evaluate_event(
     if root is None:
         # Outside any attic: silent no-op, zero reads/writes, zero prompt injection (W4 #3)
         return {}, 0
+
+    # Deferred guard activation during first-time initialization (P0 self-lockout fix)
+    if _is_initial_init_in_progress(root):
+        return (
+            {
+                "active": False,
+                "harness": HARNESS_ID,
+                "status": "INIT_IN_PROGRESS",
+                "decision": "allow",
+                "diagnostic": _diagnostic(event, "deferred_guard", "init_in_progress", "deferred"),
+            },
+            0,
+        )
 
     if not _check_trust(root, trusted_local=trusted_local):
         return (
@@ -257,6 +287,14 @@ def evaluate_event(
         except json.JSONDecodeError:
             parsed = {}
         context_text = str(parsed.get("additionalContext", ""))
+        guard_footer = (
+            "NO-BYPASS: Policy refusal is grounds for diagnosis and asking the operator; "
+            "never bypass refusals via alternative tools, models, MCP, or subagents. "
+            "Never set ATTIC_ALLOW_WRITE=1 globally; edit policies/access.md via "
+            ".attic/scripts/manage_policy.py (never raw sed)."
+        )
+        if guard_footer not in context_text:
+            context_text = (context_text + "\n" + guard_footer).strip()
         return (
             {
                 "active": True,
@@ -303,6 +341,25 @@ def evaluate_event(
         return out, 0
 
     if ev == "pre-tool-use":
+        tool_name = _extract_tool_name(payload).lower()
+        tool_input = _extract_tool_input(payload)
+
+        # 0. Operator dialog tools MUST stay available on any refusal (P0 self-lockout fix)
+        if is_operator_dialog_tool(tool_name):
+            final_dec = merge_decisions(client_decision, "allow")
+            return (
+                {
+                    "active": True,
+                    "harness": HARNESS_ID,
+                    "decision": final_dec,
+                    "category": "operator_dialog",
+                    "reason": "Operator dialog tool stays available for diagnosis and operator confirmation.",
+                    "endpoint_checked": endpoint is not None,
+                    "diagnostic": _diagnostic(ev, "dialog_passthrough", "operator_dialog", final_dec),
+                },
+                0,
+            )
+
         # 1. Access gate (fresh read of policies/access.md — never stale!)
         with contextlib.redirect_stdout(io.StringIO()):
             policy = parse_access_policy(root / "policies" / "access.md")
@@ -317,15 +374,15 @@ def evaluate_event(
                     "harness": HARNESS_ID,
                     "decision": final_dec,
                     "category": "access_policy",
-                    "reason": "Session blocked by attic access policy (check harness, model, or endpoint allowlist).",
+                    "reason": (
+                        "Session blocked by attic access policy (check harness, model, or endpoint allowlist). "
+                        f"{NO_BYPASS_REMINDER} Update policies/access.md via .attic/scripts/manage_policy.py."
+                    ),
                     "endpoint_checked": endpoint is not None,
                     "diagnostic": _diagnostic(ev, "access_gate", "access_policy", final_dec),
                 },
                 0,
             )
-
-        tool_name = _extract_tool_name(payload).lower()
-        tool_input = _extract_tool_input(payload)
 
         # 2. Read-only tools (ADR #15)
         if tool_name in READ_TOOLS:
@@ -357,7 +414,7 @@ def evaluate_event(
                         "harness": HARNESS_ID,
                         "decision": final_dec,
                         "category": "shell_guard",
-                        "reason": "Shell command denied by attic access/security guard.",
+                        "reason": f"Shell command denied by attic access/security guard. {NO_BYPASS_REMINDER}",
                         "endpoint_checked": endpoint is not None,
                         "diagnostic": _diagnostic(ev, "shell_gate", "shell_guard", final_dec),
                     },
@@ -432,7 +489,7 @@ def evaluate_event(
                                 "harness": HARNESS_ID,
                                 "decision": final_dec,
                                 "category": "write_policy",
-                                "reason": f"Write Policy: deny — non-Green shell mutation blocked (authorize with {WORK_WRITE_ENV}=1).",
+                                "reason": f"Write Policy: deny — non-Green shell mutation blocked (use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). {NO_BYPASS_REMINDER}",
                                 "diagnostic": _diagnostic(ev, "write_policy_gate", "non_green_shell", final_dec),
                             },
                             0,
@@ -489,7 +546,7 @@ def evaluate_event(
                 wp_dec, _ = _evaluate_write_policy(paths, root, cwd=effective_cwd)
                 if wp_dec:
                     dec, cat = wp_dec, "write_policy"
-                    reason = f"Write Policy: deny — non-Green target blocked (authorize with {WORK_WRITE_ENV}=1 or --confirm-write)."
+                    reason = f"Write Policy: deny — non-Green target blocked (use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). {NO_BYPASS_REMINDER}"
                 else:
                     dec, _ = _evaluate_paths(paths, root, red_policy, cwd=effective_cwd)
                     cat = "boundaries_protected" if dec != "allow" else "boundaries_allowed"

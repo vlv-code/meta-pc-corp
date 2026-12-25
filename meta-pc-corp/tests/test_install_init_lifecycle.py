@@ -916,5 +916,411 @@ console.log(JSON.stringify({{ blocked, msg }}));
         self.assertIn("_owner: meta-pc-corp", foreign_same_name.read_text(encoding="utf-8"))
 
 
+class TestFieldExperimentRegressions(unittest.TestCase):
+    """W0 regression suite for the live OpenCode field-experiment findings (P0 & P1)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name).resolve()
+        self.home = self.base / "home"
+        self.home.mkdir()
+        self.trust_reg = self.home / ".config" / "meta-pc-corp" / "trusted-attics.json"
+        self._env_backup = {
+            k: os.environ.get(k)
+            for k in ("HOME", "XDG_CONFIG_HOME", "META_PC_CORP_TRUST_REGISTRY", "ATTIC_ALLOW_WRITE")
+        }
+        os.environ["HOME"] = str(self.home)
+        os.environ["XDG_CONFIG_HOME"] = str(self.home / ".config")
+        os.environ["META_PC_CORP_TRUST_REGISTRY"] = str(self.trust_reg)
+        os.environ.pop("ATTIC_ALLOW_WRITE", None)
+        self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+
+    def tearDown(self) -> None:
+        for k, v in self._env_backup.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def test_p0_preflight_model_incompatibility_prevents_self_lockout(self) -> None:
+        from scripts.check_access import evaluate_session_access, parse_access_policy
+        from scripts.init_attic import init_workspace
+
+        target = self.base / "workie_preflight"
+        target.mkdir()
+        snap_before = _tree_snapshot(target)
+
+        # Incompatible active model MUST refuse BEFORE creating any files or activating guard
+        refused = init_workspace(
+            target,
+            harness="opencode",
+            access_profile="corp-strict",
+            current_model="gw/qwen-demo",
+            install_hooks=True,
+            source_repo=REPO_ROOT,
+        )
+        self.assertEqual(refused["status"], "REFUSED_MODEL_INCOMPATIBLE")
+        self.assertEqual(refused["rc"], 1)
+        self.assertEqual(_tree_snapshot(target), snap_before)
+        self.assertIn("--allow-model", refused["session_compatibility"]["suggested_flags"])
+
+        # Dry-run also surfaces incompatibility honestly without touching target
+        dry = init_workspace(
+            target,
+            harness="opencode",
+            access_profile="corp-strict",
+            current_model="gw/qwen-demo",
+            dry_run=True,
+            source_repo=REPO_ROOT,
+        )
+        self.assertEqual(dry["status"], "DRY_RUN")
+        self.assertFalse(dry["session_compatibility"]["compatible"])
+        self.assertEqual(_tree_snapshot(target), snap_before)
+
+        # Operator agrees to allow active model -> single transactional init succeeds and activates guard
+        ok = init_workspace(
+            target,
+            harness="opencode",
+            access_profile="corp-strict",
+            current_model="gw/qwen-demo",
+            allowed_models=["gw/qwen-demo"],
+            install_hooks=True,
+            source_repo=REPO_ROOT,
+        )
+        self.assertEqual(ok["status"], "OK", ok)
+        self.assertTrue(ok["guard_activated"])
+        pol = parse_access_policy(target / "policies" / "access.md")
+        self.assertIsNone(pol.parse_error)
+        self.assertEqual(
+            evaluate_session_access(pol, harness="opencode", model="gw/qwen-demo")["decision"],
+            "allow",
+        )
+
+    def test_p0_deferred_guard_activation_during_first_init(self) -> None:
+        from adapters.opencode.bridge import evaluate_event
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "deferred_attic"
+        self.assertEqual(
+            init_workspace(w, harness="opencode", install_hooks=True, source_repo=REPO_ROOT)["status"],
+            "OK",
+        )
+        state_file = w / ".attic" / "runtime" / "init-state.json"
+        state_file.write_text(
+            json.dumps({"state_before": "NONE", "stage": "hooks", "operation_id": "test123"}),
+            encoding="utf-8",
+        )
+
+        # While first-time init is in progress, bridge stays deferred (no self-lockout)
+        out, rc = evaluate_event(
+            "pre-tool-use",
+            {"model": "gw/unlisted-model", "tool_name": "Write", "tool_input": {"file_path": "inbox/a.md"}},
+            cwd=w,
+            trusted_local=True,
+        )
+        self.assertEqual(rc, 0)
+        self.assertFalse(out["active"])
+        self.assertEqual(out["status"], "INIT_IN_PROGRESS")
+        self.assertEqual(out["decision"], "allow")
+
+        # Live Node check on plugin.js: deferred during init-state, active once init-state removed
+        if shutil.which("node"):
+            plugin_js = w / ".opencode" / "plugins" / "meta-pc-corp.js"
+            script = (
+                "import { pathToFileURL } from 'node:url';"
+                f"const mod = await import(pathToFileURL({json.dumps(plugin_js.as_posix())}).href);"
+                f"const p = await mod.default({{ directory: {json.dumps(w.as_posix())} }});"
+                "let blockedDuringInit = false;"
+                "try { await p['tool.execute.before']({ cwd: "
+                + json.dumps(w.as_posix())
+                + ", model: 'gw/unlisted-model', tool: 'Bash' }, { args: { command: 'ls' } }); }"
+                "catch { blockedDuringInit = true; }"
+                "console.log(JSON.stringify({ blockedDuringInit }));"
+            )
+            proc = subprocess.run(["node", "--input-type=module", "-e", script], env=self.env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(json.loads(proc.stdout)["blockedDuringInit"])
+
+        # After init completes (init-state removed), guard activates immediately
+        state_file.unlink()
+        out2, _ = evaluate_event(
+            "pre-tool-use",
+            {"model": "gw/unlisted-model", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+            cwd=w,
+            trusted_local=True,
+        )
+        self.assertTrue(out2["active"])
+        self.assertEqual(out2["decision"], "deny")
+
+    def test_p0_operator_dialog_tools_stay_available_on_refusal_and_required_failure(self) -> None:
+        from adapters.opencode.bridge import evaluate_event
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "dialog_attic"
+        self.assertEqual(
+            init_workspace(
+                w, harness="opencode", install_hooks=True, hooks_mode="required", source_repo=REPO_ROOT
+            )["status"],
+            "OK",
+        )
+
+        # 1. Python bridge: unlisted model denies Bash/Write/MCP/Task, but ALLOWS operator dialog tools
+        for dialog_tool in ("question", "ask_user", "ask_question"):
+            res, rc = evaluate_event(
+                "pre-tool-use",
+                {"model": "gw/unlisted-model", "tool_name": dialog_tool, "tool_input": {"question": "Allow model?"}},
+                cwd=w,
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(res["decision"], "allow", dialog_tool)
+            self.assertEqual(res["category"], "operator_dialog")
+
+        for blocked_tool in ("Bash", "Write", "mcp_files_edit", "Task"):
+            res, _ = evaluate_event(
+                "pre-tool-use",
+                {"model": "gw/unlisted-model", "tool_name": blocked_tool, "tool_input": {}},
+                cwd=w,
+            )
+            self.assertEqual(res["decision"], "deny", blocked_tool)
+            self.assertIn("do NOT search for alternative tools", res["reason"])
+
+        # 2. Core dispatch.py: operator dialog tool allowed even when model is denied
+        proc_q = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(w / ".attic" / "hooks" / "dispatch.py"),
+                "--harness",
+                "claude-code",
+                "--event",
+                "pre-tool-use",
+                "--cwd",
+                str(w),
+            ],
+            input=json.dumps({"model": "gw/unlisted-model", "tool_name": "question", "tool_input": {}}),
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc_q.returncode, 0, proc_q.stderr)
+        self.assertEqual(
+            json.loads(proc_q.stdout)["hookSpecificOutput"]["permissionDecision"],
+            "allow",
+        )
+
+        # 3. Live Node plugin.js: question stays allowed on model refusal AND when Python is missing in required mode
+        if shutil.which("node"):
+            plugin_js = w / ".opencode" / "plugins" / "meta-pc-corp.js"
+            node_script = (
+                "import { pathToFileURL } from 'node:url';"
+                f"const mod = await import(pathToFileURL({json.dumps(plugin_js.as_posix())}).href);"
+                f"const p = await mod.default({{ directory: {json.dumps(w.as_posix())} }});"
+                "let qOk = true, bashBlocked = false, reqQOk = true, reqBashBlocked = false;"
+                "try { await p['tool.execute.before']({ cwd: "
+                + json.dumps(w.as_posix())
+                + ", model: 'gw/unlisted-model', tool: 'question' }, { args: { prompt: 'hi' } }); } catch { qOk = false; }"
+                "try { await p['tool.execute.before']({ cwd: "
+                + json.dumps(w.as_posix())
+                + ", model: 'gw/unlisted-model', tool: 'Bash' }, { args: { command: 'ls' } }); } catch { bashBlocked = true; }"
+                "process.env.META_PC_CORP_PYTHON = '/nonexistent/python-missing';"
+                "try { await p['tool.execute.before']({ cwd: "
+                + json.dumps(w.as_posix())
+                + ", model: 'local/demo', tool: 'question' }, { args: { prompt: 'hi' } }); } catch { reqQOk = false; }"
+                "try { await p['tool.execute.before']({ cwd: "
+                + json.dumps(w.as_posix())
+                + ", model: 'local/demo', tool: 'Bash' }, { args: { command: 'ls' } }); } catch { reqBashBlocked = true; }"
+                "console.log(JSON.stringify({ qOk, bashBlocked, reqQOk, reqBashBlocked }));"
+            )
+            pnode = subprocess.run(
+                ["node", "--input-type=module", "-e", node_script],
+                env=self.env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(pnode.returncode, 0, pnode.stderr)
+            verdict = json.loads(pnode.stdout)
+            self.assertTrue(verdict["qOk"])
+            self.assertTrue(verdict["bashBlocked"])
+            self.assertTrue(verdict["reqQOk"])
+            self.assertTrue(verdict["reqBashBlocked"])
+
+    def test_p0_no_bypass_north_stars_and_global_write_env_warning(self) -> None:
+        from scripts.init_attic import init_workspace
+        from scripts.inspect_attic import inspect_workspace
+
+        for rel in ("AGENTS.md", "templates/AGENTS.md", "INSTALL.md", "skills/init-attic/SKILL.md"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("ATTIC_ALLOW_WRITE=1", txt, rel)
+            self.assertIn("manage_policy.py", txt, rel)
+            self.assertTrue(
+                ("Запрещается искать альтернативные каналы" in txt) or ("alternative tools" in txt),
+                f"no-bypass rule missing in {rel}",
+            )
+
+        w = self.base / "env_warn_attic"
+        self.assertEqual(init_workspace(w, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        os.environ["ATTIC_ALLOW_WRITE"] = "1"
+        rep = inspect_workspace(w, harness="opencode")
+        env_diag = rep["diagnostics"]["write_policy_env"]
+        self.assertTrue(env_diag["global_env_override_active"])
+        self.assertIn("global", str(env_diag["warning"]).lower())
+
+    def test_p1_adapter_detection_recognizes_opencode_and_mismatches(self) -> None:
+        from hooks.install import install_global_adapter
+        from scripts.check_access import evaluate_session_access, parse_access_policy
+        from scripts.init_attic import init_workspace
+        from scripts.inspect_attic import inspect_workspace
+
+        oc_cfg = self.home / ".config" / "opencode"
+        install_global_adapter("opencode", config_dir=oc_cfg)
+        legacy = oc_cfg / "plugins" / "legacy-wrapper.js"
+        legacy.write_text("// legacy\nconst x = 'dispatch.py --harness claude-code';\n", encoding="utf-8")
+
+        w = self.base / "detect_attic"
+        self.assertEqual(
+            init_workspace(
+                w,
+                harness="opencode",
+                allowed_models=["gw/qwen-demo"],
+                install_hooks=True,
+                client_config_dir=oc_cfg,
+                source_repo=REPO_ROOT,
+            )["status"],
+            "OK",
+        )
+
+        # CLI detect command reports opencode as supported & active, plus surfaces legacy mismatch
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(REPO_ROOT / "hooks" / "install.py"),
+                "detect",
+                "--target",
+                str(w),
+                "--config-dir",
+                str(oc_cfg),
+                "--json",
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        det = json.loads(proc.stdout)
+        self.assertTrue(det["opencode_supported"])
+        self.assertTrue(det["active_opencode"])
+        self.assertIn("opencode", det["supported_harnesses"])
+        self.assertIn("opencode", det["detected_harnesses"])
+        self.assertTrue(any("claude-code" in m for m in det["identity_mismatches"]))
+
+        # inspect_workspace surfaces installed_adapters too
+        ins = inspect_workspace(w, harness="opencode", model="gw/qwen-demo", client_config_dir=oc_cfg)
+        self.assertTrue(ins["diagnostics"]["installed_adapters"]["active_opencode"])
+        self.assertEqual(ins["diagnostics"]["model_access"]["status"], "verified")
+
+        # Identity parity: opencode and claude-code both allow the agreed model
+        pol = parse_access_policy(w / "policies" / "access.md")
+        self.assertEqual(evaluate_session_access(pol, harness="opencode", model="gw/qwen-demo")["decision"], "allow")
+        self.assertEqual(evaluate_session_access(pol, harness="claude-code", model="gw/qwen-demo")["decision"], "allow")
+
+    def test_p1_single_harness_init_avoids_extra_harness_configs(self) -> None:
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "clean_opencode_only"
+        res = init_workspace(w, harness="opencode", install_hooks=True, source_repo=REPO_ROOT)
+        self.assertEqual(res["status"], "OK", res)
+        self.assertTrue((w / ".opencode" / "plugins" / "meta-pc-corp.js").is_file())
+        for unwanted in (".claude", ".codex", ".cursor", ".gemini", ".github", ".attic/hooks.json"):
+            self.assertFalse((w / unwanted).exists(), f"unexpected extra harness artifact: {unwanted}")
+
+    def test_p1_manage_policy_plan_apply_rollback_and_broken_sed_detection(self) -> None:
+        from scripts.check_access import evaluate_session_access, parse_access_policy
+        from scripts.init_attic import init_workspace
+
+        w = self.base / "policy_mgr_attic"
+        self.assertEqual(init_workspace(w, harness="opencode", source_repo=REPO_ROOT)["status"], "OK")
+        mgr = w / ".attic" / "scripts" / "manage_policy.py"
+        self.assertTrue(mgr.is_file())
+        original_bytes = (w / "policies" / "access.md").read_bytes()
+
+        def run_mgr(*args: str) -> tuple[int, dict]:
+            p = subprocess.run(
+                [sys.executable, "-B", str(mgr), *args, "--json"],
+                cwd=str(w),
+                env=self.env,
+                capture_output=True,
+                text=True,
+            )
+            return p.returncode, json.loads(p.stdout)
+
+        # 1. Wildcard '*' refused fail-closed
+        rc_w, res_w = run_mgr("plan", "--root", ".", "--add-model", "*")
+        self.assertEqual(rc_w, 1)
+        self.assertEqual(res_w["status"], "REFUSED_WILDCARD")
+
+        # 2. Plan adding model + verify session preview
+        plan_file = self.base / "policy-plan.json"
+        rc_p, res_p = run_mgr(
+            "plan",
+            "--root",
+            ".",
+            "--add-model",
+            "gw/qwen-demo",
+            "--verify-harness",
+            "opencode",
+            "--verify-model",
+            "gw/qwen-demo",
+            "--out",
+            str(plan_file),
+        )
+        self.assertEqual(rc_p, 0, res_p)
+        self.assertEqual(res_p["status"], "PLANNED")
+        self.assertEqual(res_p["verification"]["decision"], "allow")
+        self.assertIn("+allowed_models:", res_p["diff"])
+        plan_hash = res_p["plan_hash"]
+
+        # 3. Apply refused without --confirm-write (Write Policy) and refused on wrong hash
+        rc_nw, res_nw = run_mgr("apply", "--root", ".", "--plan", str(plan_file), "--confirm-hash", plan_hash)
+        self.assertEqual(rc_nw, 1)
+        self.assertEqual(res_nw["status"], "REFUSED_WRITE_POLICY")
+
+        rc_bh, res_bh = run_mgr(
+            "apply", "--root", ".", "--plan", str(plan_file), "--confirm-hash", "badhash", "--confirm-write"
+        )
+        self.assertEqual(rc_bh, 1)
+        self.assertEqual(res_bh["status"], "REFUSED_HASH_MISMATCH")
+
+        # 4. Authorized apply succeeds, updates policies/access.md, creates backup
+        rc_a, res_a = run_mgr(
+            "apply", "--root", ".", "--plan", str(plan_file), "--confirm-hash", plan_hash, "--confirm-write"
+        )
+        self.assertEqual(rc_a, 0, res_a)
+        self.assertEqual(res_a["status"], "APPLIED")
+        backup_rel = res_a["backup_path"]
+        pol = parse_access_policy(w / "policies" / "access.md")
+        self.assertEqual(evaluate_session_access(pol, harness="opencode", model="gw/qwen-demo")["decision"], "allow")
+
+        # 5. Rollback restores original policies/access.md byte-for-byte
+        rc_r, res_r = run_mgr("rollback", "--root", ".", "--backup", backup_rel, "--confirm-write")
+        self.assertEqual(rc_r, 0, res_r)
+        self.assertEqual(res_r["status"], "RESTORED")
+        self.assertEqual((w / "policies" / "access.md").read_bytes(), original_bytes)
+
+        # 6. Broken sed edit leaving a stray ']' is caught immediately by show and plan
+        broken = (w / "policies" / "access.md").read_text(encoding="utf-8").replace(
+            "llama.cpp/*]", "llama.cpp/*, gw/qwen-demo]]"
+        )
+        (w / "policies" / "access.md").write_text(broken, encoding="utf-8")
+        rc_s, res_s = run_mgr("show", "--root", ".")
+        self.assertEqual(rc_s, 1)
+        self.assertEqual(res_s["status"], "INVALID_POLICY")
+        self.assertFalse(res_s["valid"])
+        rc_bp, res_bp = run_mgr("plan", "--root", ".", "--add-model", "gw/other")
+        self.assertEqual(rc_bp, 1)
+        self.assertEqual(res_bp["status"], "REFUSED_INVALID_POLICY")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -13,6 +13,7 @@
 
 - **`session-start`**: Evaluates `policies/access.md`, inspects workspace state, open `PROBE` count, stale `source-recipe` paths, and memory compaction status, injecting a compact digest (`<= 4000` chars) with `Read .attic/index.md before exploring the workspace.`
 - **`pre-tool-use`**:
+  0. Always permits built-in operator dialog tools (`question`, `ask_question`, `ask_user`, `askuserquestion`, `request_user_input`, `prompt_user`, `notify_user`) so a policy or model refusal never locks the agent out of asking the operator for diagnosis or confirmation.
   1. Evaluates `policies/access.md` (`allowed_harnesses`, `allowed_models`, `unknown_model_policy`) across all harnesses.
   2. Applies ADR #15 read-only exemption (`read`, `read_file`, `view_file`, `grep`, `grep_search`, `glob`, `list_dir`, `find_by_name`, `ls`) so Red-Zone reads are never blocked.
   3. Guards shell tools (`bash`, `run_command`, `shell`, `terminal`, `execute_command`, `powershell`, etc.) against `git push` / external `git remote` under `git_remote_policy: forbid`, `git commit --no-verify`, token leaks, and inline `apply_patch` heredocs. `ATTIC_ALLOW_RED_ZONE=1` never bypasses shell `git push` or secret guards.
@@ -41,14 +42,17 @@
 ## CLI Usage
 
 ```bash
-# Install hooks for all supported harnesses in a target attic workspace
-python hooks/install.py install --harness all --red-policy ask --target /path/to/attic
+# Detect already-installed local and global adapters (read-only)
+python hooks/install.py detect --target /path/to/attic --json
+
+# Install hooks for ONE chosen active harness (recommended default — avoid --harness all unless explicitly needed)
+python hooks/install.py install --harness <harness> --red-policy ask --target /path/to/attic
 
 # Verify config markers, dispatch syntax, and live dry-run probes
-python hooks/install.py verify --harness all --target /path/to/attic --json
+python hooks/install.py verify --harness <harness> --target /path/to/attic --json
 
 # Cleanly remove only meta-pc-corp entries (preserves user & meta-project hooks)
-python hooks/install.py uninstall --harness all --target /path/to/attic
+python hooks/install.py uninstall --harness <harness> --target /path/to/attic
 ```
 
 Target config paths relative to `--target`:
@@ -58,6 +62,7 @@ Target config paths relative to `--target`:
 - `gemini`: `.gemini/settings.json`
 - `cursor`: `.cursor/hooks.json`
 - `copilot`: `.github/hooks/meta-pc-corp.json`
+- `opencode`: `.opencode/plugins/meta-pc-corp.js` (plus optional trust-gated global `~/.config/opencode/plugins/meta-pc-corp.js` via `install-global` / `uninstall-global`)
 
 ### Verify Probes and Access Profiles
 

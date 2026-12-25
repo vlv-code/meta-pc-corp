@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -19,12 +20,14 @@ try:
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION, is_attic_delivery_excluded
     from scripts._delivery import (
         build_delivery_manifest,
+        detect_installed_adapters,
         is_product_package,
         read_normalized_payload,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
+        WORK_WRITE_ENV,
         parse_work_policy,
         resolve_work_policy,
     )
@@ -37,12 +40,14 @@ except ImportError:
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION, is_attic_delivery_excluded
     from scripts._delivery import (
         build_delivery_manifest,
+        detect_installed_adapters,
         is_product_package,
         read_normalized_payload,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
+        WORK_WRITE_ENV,
         parse_work_policy,
         resolve_work_policy,
     )
@@ -1062,6 +1067,22 @@ def inspect_workspace(
             "update_available": True,
         }
 
+    adapter_info = detect_installed_adapters(
+        target_res, client_config_dir=client_config_dir
+    )
+    global_write_env = os.environ.get(WORK_WRITE_ENV) == "1"
+    write_policy_env_diag: dict[str, Any] = {
+        "global_env_override_active": global_write_env,
+        "env_var": WORK_WRITE_ENV,
+        "warning": (
+            f"{WORK_WRITE_ENV}=1 is set in the process environment — do NOT keep it "
+            "enabled globally in a client/server environment (it weakens per-call confirmation "
+            "across sessions and attics); prefer per-call --confirm-write."
+            if global_write_env
+            else None
+        ),
+    }
+
     diagnostics: dict[str, Any] = {
         "package": pkg_diag,
         "structure": {
@@ -1073,6 +1094,8 @@ def inspect_workspace(
         "client_registration": client_reg_diag,
         "model_access": model_diag,
         "hooks": _diagnose_hooks_readonly(target_res, clean_h, hooks_mode),
+        "installed_adapters": adapter_info,
+        "write_policy_env": write_policy_env_diag,
         "index": {
             "status": "verified" if index_ok else "failed",
             "basis": "files",

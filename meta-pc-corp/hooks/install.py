@@ -25,6 +25,7 @@ if str(_FRAMEWORK_ROOT) not in sys.path:
     sys.path.insert(0, str(_FRAMEWORK_ROOT))
 
 from scripts._common import atomic_write_text  # noqa: E402
+from scripts._delivery import detect_installed_adapters  # noqa: E402
 from scripts._workpolicy import (  # noqa: E402
     WORK_WRITE_ENV,
     parse_work_policy,
@@ -1055,7 +1056,34 @@ def main(argv: list[str] | None = None) -> int:
     p_ug.add_argument("--config-dir", default=None, help="Override OpenCode config directory")
     p_ug.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_dt = sub.add_parser("detect", help="Read-only detection of already-installed local and global adapters")
+    p_dt.add_argument("--target", default=None, help="Optional target workspace directory to inspect")
+    p_dt.add_argument("--config-dir", default=None, help="Override OpenCode config directory")
+    p_dt.add_argument("--json", action="store_true", help="Emit JSON output")
+
     args = parser.parse_args(argv)
+
+    if args.command == "detect":
+        res = detect_installed_adapters(
+            Path(args.target) if args.target else None,
+            client_config_dir=Path(args.config_dir) if args.config_dir else None,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            found = res["detected_harnesses"] or ["none"]
+            print(
+                f"[DETECT] supported={','.join(res['supported_harnesses'])} "
+                f"detected={','.join(found)} active_opencode={res['active_opencode']}"
+            )
+            for item in res["detected_adapters"]:
+                print(
+                    f"  - {item['harness']} ({item['scope']}) managed={item['managed_by_meta_pc_corp']} "
+                    f"path={item['path']}"
+                )
+            for mismatch in res["identity_mismatches"]:
+                print(f"  ! mismatch: {mismatch}")
+        return 0
 
     if args.command == "install-global":
         try:

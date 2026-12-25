@@ -63,6 +63,7 @@ EXPECTED_MANAGED_SCRIPTS = frozenset(
         "export_sanitized.py",
         "init_attic.py",
         "inspect_attic.py",
+        "manage_policy.py",
         "pref_ledger.py",
         "recall.py",
         "record_exp.py",
@@ -596,6 +597,217 @@ def list_trusted_attics() -> list[dict[str, Any]]:
     return [dict(v) for k, v in sorted(attics.items()) if isinstance(v, dict)]
 
 
+# ---------------------------------------------------------------------------
+# Unified read-only adapter detector (W4 / P1): lets init-attic, inspect_attic,
+# hooks/install.py, and check_package see ALREADY installed local & global
+# adapters and their actual capabilities (prevents agents from claiming
+# "OpenCode is unsupported" when an OpenCode adapter is already active).
+# ---------------------------------------------------------------------------
+
+SUPPORTED_ADAPTER_HARNESSES = (
+    "claude-code",
+    "zcode",
+    "antigravity",
+    "codex",
+    "gemini",
+    "cursor",
+    "copilot",
+    "opencode",
+)
+
+_LOCAL_ADAPTER_PATHS: tuple[tuple[str, str], ...] = (
+    ("opencode", ".opencode/plugins/meta-pc-corp.js"),
+    ("claude-code", ".claude/settings.json"),
+    ("antigravity", ".attic/hooks.json"),
+    ("codex", ".codex/hooks.json"),
+    ("gemini", ".gemini/settings.json"),
+    ("cursor", ".cursor/hooks.json"),
+    ("copilot", ".github/hooks/meta-pc-corp.json"),
+)
+
+
+def _extract_harness_flags(text: str) -> list[str]:
+    import re
+
+    return sorted(set(re.findall(r"--harness\s+([A-Za-z0-9_-]+)", text)))
+
+
+def _inspect_opencode_js(path: Path, scope: str) -> dict[str, Any]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    owned = f"_owner: {PRODUCT_PACKAGE_NAME}" in text
+    legacy = (not owned) and (
+        "dispatch.py" in text or PRODUCT_PACKAGE_NAME in text or "meta-pc-corp" in text
+    )
+    spoofed = None
+    if "--harness claude-code" in text:
+        spoofed = "claude-code"
+    elif "--harness zcode" in text:
+        spoofed = "zcode"
+    bridge_alive: bool | None = None
+    if owned:
+        import re
+
+        m = re.search(r'FALLBACK_BRIDGE_PATH\s*=\s*"([^"]+)"', text)
+        if m and not m.group(1).startswith("__"):
+            bridge_alive = Path(m.group(1)).is_file()
+    caps = (
+        [
+            "session-context",
+            "pre-tool-use",
+            "post-tool-use",
+            "pre-compact",
+            "operator-dialog-passthrough",
+        ]
+        if owned
+        else (["legacy-hook-bridge"] if legacy else [])
+    )
+    return {
+        "harness": "opencode",
+        "scope": scope,
+        "path": path.as_posix(),
+        "managed_by_meta_pc_corp": owned,
+        "legacy_bridge": legacy,
+        "spoofed_identity": spoofed,
+        "trust_gated": owned,
+        "operator_dialog_safe": "OPERATOR_DIALOG_TOOLS" in text,
+        "bridge_alive": bridge_alive,
+        "capabilities": caps,
+    }
+
+
+def detect_installed_adapters(
+    target_root: Path | None = None,
+    *,
+    client_config_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Read-only inventory of installed meta-pc-corp adapters (local and global).
+
+    Never writes files and never executes code from the inspected paths.
+    """
+    adapters: list[dict[str, Any]] = []
+    identity_mismatches: list[str] = []
+
+    # 1. Global OpenCode plugins directory
+    if client_config_dir is not None:
+        oc_cfg_dir = Path(client_config_dir).expanduser().resolve()
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+        oc_cfg_dir = (base / "opencode").resolve()
+    oc_plugins_dir = oc_cfg_dir / "plugins"
+    if oc_plugins_dir.is_dir():
+        try:
+            entries = sorted(oc_plugins_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.is_file() or entry.suffix.lower() not in (".js", ".mjs", ".ts"):
+                continue
+            info = _inspect_opencode_js(entry, "global")
+            if info["managed_by_meta_pc_corp"] or info["legacy_bridge"]:
+                adapters.append(info)
+                if info["legacy_bridge"] and info["spoofed_identity"]:
+                    identity_mismatches.append(
+                        f"global legacy OpenCode plugin ({entry.name}) invokes "
+                        f"--harness {info['spoofed_identity']} instead of native 'opencode'"
+                    )
+
+    # 2. Local target workspace adapters (if supplied)
+    target_res = Path(target_root).resolve() if target_root is not None else None
+    local_configs_present: list[str] = []
+    if target_res is not None and target_res.is_dir():
+        for harness_name, rel in _LOCAL_ADAPTER_PATHS:
+            cfg = target_res / rel
+            if not cfg.is_file():
+                continue
+            if harness_name == "opencode":
+                info = _inspect_opencode_js(cfg, "local")
+                local_bridge = target_res / ATTIC_DIR / "adapters" / "opencode" / "bridge.py"
+                if local_bridge.is_file():
+                    info["local_runtime_bridge"] = True
+                    if info["bridge_alive"] is None:
+                        info["bridge_alive"] = True
+                if info["managed_by_meta_pc_corp"] or info["legacy_bridge"]:
+                    adapters.append(info)
+                    local_configs_present.append(rel)
+            else:
+                try:
+                    text = cfg.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                owned = PRODUCT_PACKAGE_NAME in text
+                if not owned:
+                    continue
+                stored_ids = _extract_harness_flags(text)
+                local_configs_present.append(rel)
+                adapters.append(
+                    {
+                        "harness": harness_name,
+                        "scope": "local",
+                        "path": cfg.as_posix(),
+                        "managed_by_meta_pc_corp": True,
+                        "legacy_bridge": False,
+                        "stored_identities": stored_ids,
+                        "capabilities": ["session-start", "pre-tool-use"],
+                    }
+                )
+
+        # Cross-check attic.json harnesses vs policies/access.md allowed_harnesses
+        attic_json = target_res / ATTIC_DIR / "attic.json"
+        access_md = target_res / "policies" / "access.md"
+        if attic_json.is_file() and access_md.is_file():
+            try:
+                aj = json.loads(attic_json.read_text(encoding="utf-8"))
+                reg_h = [
+                    str(h).strip().lower()
+                    for h in (aj.get("harnesses") or [])
+                    if isinstance(h, str) and h.strip()
+                ]
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                reg_h = []
+            try:
+                from scripts.check_access import parse_access_policy
+
+                ap = parse_access_policy(access_md)
+                if ap.parse_error is None:
+                    allowed_h = {h.strip().lower() for h in ap.allowed_harnesses}
+                    for rh in reg_h:
+                        if rh not in allowed_h and "*" not in allowed_h:
+                            identity_mismatches.append(
+                                f".attic/attic.json registers '{rh}', but policies/access.md "
+                                f"allowed_harnesses does not permit '{rh}'"
+                            )
+            except Exception:
+                pass
+
+    detected_harnesses = sorted(
+        {str(a["harness"]) for a in adapters if a.get("managed_by_meta_pc_corp")}
+    )
+    active_opencode = any(
+        a.get("harness") == "opencode" and (a.get("managed_by_meta_pc_corp") or a.get("legacy_bridge"))
+        for a in adapters
+    )
+    return {
+        "status": "OK",
+        "target": target_res.as_posix() if target_res is not None else None,
+        "supported_harnesses": list(SUPPORTED_ADAPTER_HARNESSES),
+        "opencode_supported": True,
+        "detected_adapters": adapters,
+        "detected_harnesses": detected_harnesses,
+        "local_configs_present": sorted(local_configs_present),
+        "active_opencode": active_opencode,
+        "identity_mismatches": identity_mismatches,
+        "recommendation": (
+            "Connect only your current harness during init-attic; "
+            "avoid --harness all unless you explicitly want configs for every harness."
+        ),
+        "rc": 0,
+    }
+
+
 __all__ = [
     "ATTIC_DELIVERY_EXCLUDED_SCRIPTS",
     "EXPECTED_MANAGED_ADAPTERS",
@@ -607,11 +819,13 @@ __all__ = [
     "MANIFEST_FORMAT_VERSION",
     "MANIFEST_RELPATH",
     "PRODUCT_PACKAGE_NAME",
+    "SUPPORTED_ADAPTER_HARNESSES",
     "TRUST_REGISTRY_ENV",
     "build_delivery_manifest",
     "collect_delivery_items",
     "component_for_relpath",
     "compute_source_fingerprint",
+    "detect_installed_adapters",
     "is_managed_relpath",
     "is_product_package",
     "is_trusted_attic",

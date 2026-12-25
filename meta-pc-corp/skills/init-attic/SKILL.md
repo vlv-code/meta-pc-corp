@@ -17,14 +17,18 @@ description: Initialize or non-destructively register a harness on a standalone 
 
 - **Owns:**
   - Pinning the absolute session working directory BEFORE changing directories into `<package-root>`.
-  - Read-only workspace survey via `<package-root>/scripts/inspect_attic.py --target "<abs-target>" --read-only --json`.
-  - Negotiating meaningful initial choices (access profile, explicitly allowed models/endpoints, host probe, hook posture for the current harness only).
+  - Read-only workspace survey (`inspect_attic.py`) and read-only detection of already-installed local/global adapters (`hooks/install.py detect`).
+  - Asking the operator a short set of plain-language questions (no technical jargon) before any write, recommending **only the current harness** (never `--harness all`).
+  - Preflighting active session model/endpoint compatibility BEFORE writing files (`--current-model`, `--current-endpoint`) so initialization never triggers self-lockout; guard activation is deferred until post-init verification passes.
   - Transactional non-destructive scaffolding of templates, `.attic/manifest.json`, `.attic/scripts/`, `.attic/skills/`, `.attic/hooks/`, `.attic/adapters/`, and `.attic/attic.json` via `<package-root>/scripts/init_attic.py`.
   - Installing and verifying hooks for the single active harness **after** the attic structure and local runtime exist (`--install-hooks`).
 - **Must NOT do:**
   - Run automatically during plugin installation, even when the current directory is empty.
   - Pick an example path from documentation (e.g. `~/corp-attic`) or auto-create a child folder without explicit user instruction.
-  - Install hooks before `init_attic.py` creates the attic or run `--harness all` by default.
+  - Claim that OpenCode (or any already-detected harness) is unsupported without checking `hooks/install.py detect` first.
+  - Install hooks before `init_attic.py` creates the attic or recommend `--harness all` by default.
+  - Bypass a policy or guard refusal via alternative tools, models, MCP servers, subagents, or manual `sed` edits (policy refusal -> diagnose and ask the operator; use `manage_policy.py` for policy edits).
+  - Recommend setting `ATTIC_ALLOW_WRITE=1` globally in client/server environment variables (always keep per-call `--confirm-write`).
   - Overwrite existing user pages, custom policies, or silently update an already-initialized runtime version on re-init (use `update-attic` for upgrades, `repair_attic.py` for missing files).
   - Force-initialize over a `FOREIGN_WORKSPACE`, non-empty unmarked folder, or nested subdirectory of an existing attic without explicit user confirmation (`--force-foreign`, `--confirm-nonempty`, `--allow-nested`).
   - Auto-add wildcard `*` model/provider allowlists or probe/store credentials during host discovery.
@@ -32,26 +36,30 @@ description: Initialize or non-destructively register a harness on a standalone 
 ## Execution steps
 
 1. **Pin the absolute target directory first** (before any `cd` into `<package-root>`). An explicit user-supplied path takes priority; otherwise capture the current session directory verbatim.
-2. **Survey the target strictly read-only:**
+2. **Survey the target and detect already-installed adapters strictly read-only:**
    ```bash
-   python "<package-root>/scripts/inspect_attic.py" --target "<abs-target>" --harness <harness> --read-only --json
+   python "<package-root>/scripts/inspect_attic.py" --target "<abs-target>" --harness <harness> [--model "<active-model>"] --read-only --json
+   python "<package-root>/hooks/install.py" detect --target "<abs-target>" --json
    ```
+   Review `detected_adapters` and `supported_harnesses` (which includes `opencode`!) so you accurately reflect any integration that is already active instead of guessing.
 3. **Inspect the returned `state` and preconditions:**
    - `FOREIGN_WORKSPACE`: STOP and ask the user for explicit confirmation before passing `--force-foreign` (name the detected markers).
    - `INCOMPATIBLE_SCHEMA`: STOP and report the schema mismatch; do not mutate the directory.
    - Non-empty unmarked `NONE`: STOP and ask for explicit confirmation before passing `--confirm-nonempty`.
    - Subdirectory of an existing attic: report the discovered parent attic root and do NOT create a nested attic accidentally.
-4. **Agree only the meaningful initial choices before writing:**
-   - Access profile: `corp-strict` (default, Hive off) or `corp-managed` (Hive still disabled by default).
-   - Explicitly allowed model patterns (`--allow-model`) and observed endpoints (`--allow-endpoint`), never auto-widening to `*`.
-   - Whether to probe local host metadata (`--probe-host`).
-   - Hook posture for the **current harness only** (`--install-hooks --hooks-mode optional|required` or hook-free CLI fallback `--hooks-mode disabled`).
-5. **Run the single transactional initialization plan with explicit `--target`:**
+4. **Ask the operator ONE compact set of plain-language questions before writing** (avoid jargon like `access_profile`, `allowlist_endpoints`, `red_policy` — explain the choice in simple human words with clear defaults):
+   - *Folder:* «Развернуть Чердак прямо в папке `<abs-target>`?» (English: "Initialize the attic in `<abs-target>`?")
+   - *Current model:* «Вы сейчас работаете в `<harness>` с моделью `<active-model>`. Разрешить этой модели работать с этим Чердаком? (Если модель запущена на корпоративном сервере, можно также указать его адрес.)» (English: "You are using `<harness>` with model `<active-model>`. Allow this model in this attic? Optionally add your corporate inference URL.")
+   - *Automatic checks (hooks):* «Подключить автоматическую защиту (хуки) для `<harness>`? Рекомендую только текущую среду — остальные можно подключить позже.» (English: "Enable automatic guard hooks for `<harness>`? Recommended: current harness only — others can be added later.")
+   - *Strict mode & host notes:* «Оставить строгий корпоративный режим по умолчанию (облачные модели запрещены, отправка наружу выключена) и нужно ли снять краткую сводку об ОС/инструментах этой машины?» (English: "Keep strict corporate defaults (no external models, no outbound push) and optionally record basic host OS/tool metadata?")
+5. **Run the single transactional initialization plan with explicit `--target` and `--current-model`:**
    ```bash
-   python "<package-root>/scripts/init_attic.py" --target "<abs-target>" --harness <harness> --access-profile corp-strict [--allow-model "<pattern>"] [--allow-endpoint "<url>"] [--probe-host] [--install-hooks --red-policy ask] --json
+   python "<package-root>/scripts/init_attic.py" --target "<abs-target>" --harness <harness> --current-model "<active-model>" [--current-endpoint "<url>"] --access-profile corp-strict [--allow-model "<pattern>"] [--allow-endpoint "<url>"] [--probe-host] [--install-hooks --red-policy ask] --json
    ```
-   - On **fresh init**, this creates the workspace structure, deploys the autonomous local runtime (`.attic/scripts/`, `.attic/skills/`, `.attic/hooks/`, `.attic/adapters/`, `.attic/manifest.json`), builds `.attic/index.md`, connects and verifies hooks for `<harness>`, registers the attic in the user trust registry, and runs post-init verification.
-   - On **re-init** (e.g. adding a second harness under `Write Policy: deny`, with explicit `--confirm-write`), existing pages, policies, and runtime files are preserved untouched; if the package build differs from `.attic/manifest.json`, report `update_available: true` and advise `update-attic` instead of silently overwriting.
+   - **Preflight compatibility (zero writes on mismatch):** if `--current-model` is denied by the planned policy, `init_attic.py` refuses with `REFUSED_MODEL_INCOMPATIBLE` **before** creating any files and before activating the guard. Ask the operator whether to add `--allow-model "<active-model>"` or switch models — never work around the refusal.
+   - **Deferred guard activation:** during fresh init, `.attic/runtime/init-state.json` keeps the guard inactive until structure, policies, runtime, index, hooks, and post-init model compatibility checks ALL succeed, and only then registers the attic in the trust registry.
+   - On **re-init** (e.g. adding a second harness under `Write Policy: deny`, with explicit per-call `--confirm-write`), existing pages, policies, and runtime files are preserved untouched; if the package build differs from `.attic/manifest.json`, report `update_available: true` and advise `update-attic` instead of silently overwriting.
+   - To add/remove models or harnesses later on an existing attic, ALWAYS use `.attic/scripts/manage_policy.py` (`show` / `plan` / `apply --plan --confirm-hash --confirm-write` / `rollback`), NEVER manual `sed`.
 6. **Check the JSON `status` honestly (never assume success):**
-   - `OK` (`rc=0`): report created/skipped counts, registered harness, local `.attic/manifest.json` build ID, hook verification verdict, and any `update_hint` / policy notes.
-   - `INCOMPLETE_INIT` or `INIT_ROLLED_BACK` (`rc=1`): surface `reason`, `warnings`, and `next_step` verbatim so the user can resolve the blocker cleanly.
+   - `OK` (`rc=0`): report created/skipped counts, registered harness, local `.attic/manifest.json` build ID, hook verification verdict, `guard_activated`, and any `update_hint` / policy notes.
+   - `REFUSED_MODEL_INCOMPATIBLE`, `INCOMPLETE_INIT`, or `INIT_ROLLED_BACK` (`rc=1`): surface `reason`, `warnings`, and `next_step` verbatim to the operator so they can decide cleanly.
