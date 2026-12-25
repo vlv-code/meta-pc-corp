@@ -816,8 +816,13 @@ console.log(JSON.stringify({{ blocked, msg }}));
         noreply_email = "@".join(["dev", "users.noreply.github.com"])
 
         def git(*args: str, email: str = noreply_email) -> None:
+            # core.autocrlf=input: the isolated env (GIT_CONFIG_NOSYSTEM +
+            # GIT_CONFIG_GLOBAL=devnull) leaves autocrlf unset, so CRLF
+            # worktree bytes would commit as CRLF blobs and trip
+            # build_archive's X1 CR guard; the repo stores LF, so the
+            # fixture must normalize on commit too.
             subprocess.run(
-                ["git", "-c", f"core.hooksPath={hooks}", "-c", "user.name=Dev", "-c", f"user.email={email}", *args],
+                ["git", "-c", f"core.hooksPath={hooks}", "-c", "user.name=Dev", "-c", f"user.email={email}", "-c", "core.autocrlf=input", *args],
                 cwd=str(sim_repo),
                 env=git_env,
                 check=True,
