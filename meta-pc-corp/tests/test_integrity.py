@@ -104,7 +104,13 @@ class TestIntegrity(unittest.TestCase):
                 self.assertGreater(len(plugins), 0)
                 self.assertEqual(plugins[0].get("name"), "meta-pc-corp")
             else:
-                self.assertEqual(data.get("version"), "1.3.1")
+                # A26 H2 bump (2026-12-25): the expected literal follows the
+                # operator version decision — sanction «2 - да» on the
+                # version-decision menu + dispatcher packet h-a65a26873515
+                # (scope C: contract pin edit sanctioned; A9 re-adjudication
+                # precedent). Pin semantics UNCHANGED: namespaced identity +
+                # valid manifest + license + exact version.
+                self.assertEqual(data.get("version"), "1.4.0")
                 self.assertEqual(data.get("license"), "MIT")
 
         ag_hooks_path = REPO_ROOT / "hooks.json"

@@ -1,6 +1,6 @@
 {
   "name": "meta-pc-corp",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Zero-dependency corporate workstation agent attic framework: AGENTS.md manual, structured knowledge/tools/experience/workflows pages, triple-profile privacy gate, and multi-harness hooks.",
   "author": {
     "name": "meta-pc-corp contributors"
