@@ -850,3 +850,19 @@
   - plan: n/a
   - mode: route
   - status: closed — 0 of 0 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 11:17] **Assignment 27:** A26 H2: site rework (agent-first, mobile/RU/zones/honesty, copy buttons) + README clarifications + bump 1.4.0 TDD
+  - plan: n/a
+  - mode: route
+  - status: closed — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-25 11:19] Step 158: A26 H2: site rework + README clarifications + bump 1.4.0 TDD
+  - goal: Scope A (agent-first landing: 4 copyable prompts, hooks table to details, hero variant, mobile/RU/zones-completion/honesty/caption fixes, nav 960, copy buttons); Scope B (README EN/RU timing + cwd notes, e1 pins verbatim); Scope C (bump 1.4.0 strictly TDD: RED pin -> 4 manifests GREEN + gates). Commits on dev, NO push; history/refs/knowledge-docs/workflows untouched.
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: commit the three surfaces on dev (site / README EN+RU / bump+pin), then verdict packet to dispatcher inbox; executor: dev-lead
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-25 11:20] Step 159: A26 H2 wave-end dev-side: A/B/C complete and committed on dev (c6dd553 + 3dc75f7 + ef470b8), NOT pushed; verdict packet to dispatcher
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 11:50] **Assignment 28:** A26 H1b+H3: identity-rewrite push leg (LANDED, <SERVER_89a35109>=0 on all refs) + release v1.4.0 pipeline + gh-pages republish
+  - plan: n/a
+  - mode: route
+  - status: closed — 0 of 0 tasks closed
