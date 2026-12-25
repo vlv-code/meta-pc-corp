@@ -39,6 +39,8 @@
 | **GitHub Copilot** | `hooks/dispatch.py` | `python hooks/install.py install --harness copilot --target ~/corp-attic` (`.github/hooks/meta-pc-corp.json`) |
 | **Любой CLI / локальная LLM (Base Fallback Mode)** | `AGENTS.md` + `.attic/scripts/` + `.attic/skills/` | Хуки не требуются; команды запускаются напрямую через `.attic/scripts/*.py` |
 
+> Когда запускаются команды хуков: **после** инициализации чердака, для выбранной среды, и опционально. Установка хуков в целевую папку **до** инициализации приводит к штатному отказу `init_attic` (`REFUSED_NONEMPTY_TARGET`) — сначала инициализация.
+
 Подробности схем хуков, приоритет `Red-Zone Policy` и честные границы безопасности описаны в [hooks/README.md](hooks/README.md).
 
 ---
@@ -117,10 +119,12 @@
 ## Тестирование и проверка
 
 ```bash
-# Аудит всего репозитория по строгому профилю portable-export
+# Гейт приватности продукта — из КОРНЯ ПРОДУКТА: строгий профиль
+# portable-export, чистота всего репозитория
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
 
-# Проверка установленных hook-конфигураций в развёрнутом чердаке
+# Проверка хуков — из КОРНЯ ПАКЕТА, --target указывает на чердак
+# (в развёрнутом чердаке hooks/install.py нет)
 python hooks/install.py verify --harness all --target <attic-dir> --json
 ```
 

@@ -39,6 +39,8 @@ The product ships native manifests (`name: "meta-pc-corp"`) with zero skill or h
 | **GitHub Copilot** | `hooks/dispatch.py` | `python hooks/install.py install --harness copilot --target ~/corp-attic` (`.github/hooks/meta-pc-corp.json`) |
 | **Any CLI / Local LLM (Base Fallback Mode)** | `AGENTS.md` + `.attic/scripts/` + `.attic/skills/` | No hooks required; invoke `.attic/scripts/*.py` directly |
 
+> When the hook commands run: **after** the attic is initialized, for your chosen harness, and optionally. Installing hooks into the target folder **before** init makes `init_attic` refuse by design (`REFUSED_NONEMPTY_TARGET`) — initialize first.
+
 See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy` precedence, and honest security boundaries.
 
 ---
@@ -117,10 +119,12 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 ## Testing and Verification
 
 ```bash
-# Verify strict portable-export privacy cleanliness across the repository
+# Product privacy gate — from the PRODUCT root: strict portable-export
+# cleanliness across the repository
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
 
-# Verify installed hook configs in a deployed attic workspace
+# Hook verification — from the PACKAGE root, --target points at the attic
+# (hooks/install.py does not exist inside a deployed attic)
 python hooks/install.py verify --harness all --target <attic-dir> --json
 ```
 
