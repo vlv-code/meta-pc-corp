@@ -36,16 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 09:15] **Assignment 25:** Docs+landing wave: v1.4 doc-sync + muted one-page site (gh-pages) + CI run #7
-  - plan: n/a
-  - mode: route
-  - status: closed — 0 of 0 tasks closed
-
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 09:53] **Assignment 26:** Release v1.3.1: annotated tag + GitHub Release (no version bump - contract pin)
-  - plan: n/a
-  - mode: route
-  - status: closed — 0 of 0 tasks closed
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 11:17] **Assignment 27:** A26 H2: site rework (agent-first, mobile/RU/zones/honesty, copy buttons) + README clarifications + bump 1.4.0 TDD
   - plan: n/a
   - mode: route
@@ -63,10 +53,13 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 0 of 0 tasks closed
 
-- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 12:49] **Assignment 29:** v1.4.2 wave: apply operator-supplied patch pair (dev+main) — OpenCode adapter, install/init separation, W0-W8 hardening; gates + battery + main pair + gh-pages republish
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 12:49] **Assignment 29:** v1.4.2 wave: apply operator-supplied patch pair (dev+main) — OpenCode adapter, install/init separation, W0-W8 hardening; gates + battery + main pair + gh-pages republish
   - plan: n/a
   - mode: route
-  - status: open — 0 of 0 tasks closed
+  - status: closed — 3 of 3 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:23] Step 160: A27 v1.4.2 patch wave - governance review + apply dev patch (64793f4, 43 files) + battery 11/13 triage (3 Windows defects)
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:23] Step 161: A27 fix-forward b7a5e14 - Windows trust-key form + X1-safe t17 fixture + EOL-normalized drift compare; modules GREEN, gates CLEAN, battery 13/13
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:24] Step 162: A27 push chain - main pair (5479f49+889afc8, MIRROR/DIGEST-EQUAL 82 files) + dev b7a5e14 + gh-pages 664e89e; CI no-op proof; live site sha verified
 
 ---
 
