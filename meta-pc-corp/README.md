@@ -1,36 +1,60 @@
 # meta-pc-corp
 
-**Zero-dependency corporate workstation agent attic ("Чердак")** for AI coding and CLI agents.
+[English](README.md) | [Русский](README.ru.md)
 
-`meta-pc-corp` turns a dedicated directory on your workstation into a persistent, privacy-gated operational knowledge book shared across **Claude Code, ZCode, Antigravity, Codex, Gemini CLI, Cursor, and GitHub Copilot** — using only the **Python 3.10+ standard library**.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
 
-> For Russian documentation, see [README.ru.md](README.ru.md).
+**Zero-dependency corporate workstation agent attic («Чердак»)** for AI coding and CLI agents — a persistent, privacy-gated operational knowledge book, shared across **Claude Code, ZCode, Antigravity, Codex, Gemini CLI, Cursor, and GitHub Copilot** on the pure **Python 3.10+ standard library**.
+
+**Memory that survives the chat.** The attic turns one dedicated directory on your workstation into the team's persistent book: rules, facts, verified tools, and experience. Any agent — in a new chat, on a new machine, or across a team — picks up where the previous one left off, following the `Orient → Recall → Reuse → Work → Capture` loop.
 
 ---
 
-## Core Metaphor: The Book
+## Table of Contents
 
-| Layer | Role | Location in Attic Workspace |
+- [Installation](#installation)
+- [How the Attic Is Organized](#how-the-attic-is-organized)
+- [Quickstart](#quickstart)
+- [Canonical Skills](#canonical-skills)
+- [Safety Model](#Safety-model)
+- [Testing and Verification](#testing-and-verification)
+- [Documentation](#documentation)
+- [License](#license)
+
+---
+
+## Installation
+
+The product ships native manifests (`name: "meta-pc-corp"`) with zero skill or hook collisions against `meta-project`. Install the plugin for your harness, then wire hooks into your attic workspace (optional, recommended):
+
+| Harness | Packaging / Config | Hook Integration |
 |---|---|---|
-| **Instructions** | Manual & working protocol | Root `AGENTS.md` |
-| **Pages** | Accumulated corporate facts, tools, experience, workflows, raw intake, policies | `knowledge/`, `tools/`, `experience/`, `workflows/`, `inbox/`, `workspace/`, `archive/`, `policies/` |
-| **State & TOC** | Live table of contents, registry, fallback scripts/skills, reports | Hidden `.attic/` (`index.md`, `attic.json`, `scripts/`, `skills/`, `reports/`, `runtime/`) |
+| **Antigravity** | `plugin.json` + `hooks.json` (`meta-pc-corp-guard`) | `python hooks/install.py install --harness antigravity --target ~/corp-attic` (`.attic/hooks.json`) |
+| **Claude Code** | `.claude-plugin/plugin.json` + `marketplace.json` + `hooks/hooks.json` | `python hooks/install.py install --harness claude-code --target ~/corp-attic` (`.claude/settings.json`) |
+| **ZCode** | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `python hooks/install.py install --harness zcode --target ~/corp-attic` (`.claude/settings.json`) |
+| **Codex** | `skills/` + `hooks/dispatch.py` | `python hooks/install.py install --harness codex --target ~/corp-attic` (`.codex/hooks.json`) |
+| **Gemini CLI** | `gemini-extension.json` | `python hooks/install.py install --harness gemini --target ~/corp-attic` (`.gemini/settings.json`) |
+| **Cursor** | `.cursor-plugin/plugin.json` + `marketplace.json` | `python hooks/install.py install --harness cursor --target ~/corp-attic` (`.cursor/hooks.json`) |
+| **GitHub Copilot** | `hooks/dispatch.py` | `python hooks/install.py install --harness copilot --target ~/corp-attic` (`.github/hooks/meta-pc-corp.json`) |
+| **Any CLI / Local LLM (Base Fallback Mode)** | `AGENTS.md` + `.attic/scripts/` + `.attic/skills/` | No hooks required; invoke `.attic/scripts/*.py` directly |
 
-### Zone Boundaries (`policies/boundaries.md`)
-- **Green Zone** (autonomous writes): `inbox/**`, `workspace/**`, `tools/drafts/**`, `.attic/index.md`, `.attic/runtime/**`
-- **Yellow Zone** (deliberate content / CLI-managed): `knowledge/**`, `experience/**`, `tools/scripts/**`, `tools/utilities/**`, `tools/catalog.md`, `workflows/**`, `archive/**`, `.attic/attic.json`, `.attic/reports/**`
-- **Red Zone** (explicit confirmation): `AGENTS.md`, `policies/**`, `.gitignore`, `.attic/scripts/**`, `.attic/skills/**`
-- **Black Zone** (default deny): any path not explicitly mapped
+See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy` precedence, and honest security boundaries.
 
-### Triple-Profile Privacy Model
-- **`corp-attic` (inside workspace):** Refuses secrets (`PRIVATE_KEY`, `CREDENTIAL`) everywhere; permits legitimate internal infrastructure facts (`INTERNAL_IP`, `INTERNAL_DNS`, `UNC_PATH`, `HOSTNAME`); flags `DOMAIN_ACCOUNT`, `EMAIL`, and `SESSION_ID` for review.
-- **`portable-export` (external export & repo CI):** Refuses secrets and redacts/blocks internal IPs, internal DNS, UNC paths, domain accounts, local user paths, emails, and session IDs with a mandatory post-redaction verification pass (`scripts/export_sanitized.py`).
-- **`hive-push` (department-knowledge send — OPTIONAL):** the pre-push second filter for pushes to a corporate git / hive attic; **disabled by default** (`push_policy: disabled` in `policies/access.md`). Excluded push scopes (`tasks/`, `tools/drafts/`, `inbox/`, `archive/inbox/`, `personalization/`) never leave the attic — a visible `REFUSED_PUSH_SCOPE` refusal (paths listed, never content).
-- **Detection boundary:** the `DOMAIN_ACCOUNT` detector uses the meta-project 1.0.1 exclusion form (escape sequences after the domain separator are not treated as account parts); the remaining documented miss class — escape-shaped user parts — is adjudicated and recorded in the detector's boundary notes.
+---
 
-### Deterministic Recall & Concurrency Safety (v1.1)
-- **`scripts/recall.py`** — deterministic prior-art recall across `tools/`, `knowledge/`, `experience/` (stable IDs `SOL-NNNN` / `FAIL-NNNN` / `OBS-NNNN` — permanent per-book serials issued under lock at creation, carried in a dedicated leading ID column, preserved verbatim through rotation and git exchange; identity comes from the ID column only; unmigrated legacy books are flagged and backfilled via `record_exp.py migrate-ids`), and `workflows/`; four fixed sections (`RELEVANT TOOLS`, `RELEVANT KNOWLEDGE`, `KNOWN PITFALLS`, `PREVIOUS SOLUTIONS`); `--budget <chars>` and `--json`; deployed as `.attic/scripts/recall.py`.
-- **`attic_lock()`** — all mutating CLI entry points of the attic suite are serialized under a cross-process lockfile (atomic `O_CREAT | O_EXCL`, PID + stale-TTL) for initialized attics; concurrent agents cannot lose read-modify-write updates. As of v1.1: 13 entry points across 7 mutator scripts; current (v1.3): **19 entry points across 9 lock-engaged scripts** — `task_ledger.py` and `pref_ledger.py` joined in the v1.2 wave (s3/s5); `compact_memory.py` / `build_index.py` hold the two low-level `attic_lock` critical sections.
+## How the Attic Is Organized
+
+```text
+<attic-root>/
+├── AGENTS.md                 # Book manual — North Stars and the working protocol
+├── knowledge/  tools/  experience/  workflows/  inbox/   # Pages: facts, recipes, prior solutions, raw intake
+├── policies/                 # access.md · privacy.md · work.md — zones, privacy tiers, Write Policy
+├── tasks/  personalization/  # Agent ledger · local identity (gitignored, never pushed)
+└── .attic/                   # Hidden state: index.md TOC, deployed scripts/ + skills/, reports/
+```
+
+Three layers, one book: **Instructions** (the manual and the policies), **Pages** (the accumulated corporate knowledge), **State & TOC** (the `.attic/` index and the deployed runtime). Path zones — Green (autonomous writes), Yellow (deliberate content), Red (explicit confirmation), Black (default deny) — and the three privacy profiles (`corp-attic`, `portable-export`, and the OPTIONAL, disabled-by-default `hive-push`) are defined by the deployed policy templates; a summary lives in the [Safety Model](#safety-model).
 
 ---
 
@@ -63,26 +87,7 @@
 
 ---
 
-## Multi-Harness Installation
-
-`meta-pc-corp` ships native manifests (`name: "meta-pc-corp"`) with zero skill or hook collisions against `meta-project`:
-
-| Harness | Packaging / Config | Hook Integration |
-|---|---|---|
-| **Antigravity** | `plugin.json` + `hooks.json` (`meta-pc-corp-guard`) | `python hooks/install.py install --harness antigravity --target ~/corp-attic` (`.attic/hooks.json`) |
-| **Claude Code** | `.claude-plugin/plugin.json` + `marketplace.json` + `hooks/hooks.json` | `python hooks/install.py install --harness claude-code --target ~/corp-attic` (`.claude/settings.json`) |
-| **ZCode** | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `python hooks/install.py install --harness zcode --target ~/corp-attic` (`.claude/settings.json`) |
-| **Codex** | `skills/` + `hooks/dispatch.py` | `python hooks/install.py install --harness codex --target ~/corp-attic` (`.codex/hooks.json`) |
-| **Gemini CLI** | `gemini-extension.json` | `python hooks/install.py install --harness gemini --target ~/corp-attic` (`.gemini/settings.json`) |
-| **Cursor** | `.cursor-plugin/plugin.json` + `marketplace.json` | `python hooks/install.py install --harness cursor --target ~/corp-attic` (`.cursor/hooks.json`) |
-| **GitHub Copilot** | `hooks/dispatch.py` | `python hooks/install.py install --harness copilot --target ~/corp-attic` (`.github/hooks/meta-pc-corp.json`) |
-| **Any CLI / Local LLM (Base Fallback Mode)** | `AGENTS.md` + `.attic/scripts/` + `.attic/skills/` | No hooks required; invoke `.attic/scripts/*.py` directly |
-
-See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy` precedence, and honest security boundaries.
-
----
-
-## 11 Canonical Skills
+## Canonical Skills
 
 | Skill | Responsibility |
 |---|---|
@@ -100,7 +105,16 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 
 ---
 
-## Testing & Verification
+## Safety Model
+
+- **Deterministic recall, serialized writes.** Prior-art recall across tools, knowledge, experience, and workflows with permanent per-book IDs (`SOL-NNNN` / `FAIL-NNNN` / `OBS-NNNN`), exact-ID lookup, and conflict surfacing; legacy books are flagged for the `migrate-ids` backfill. Every mutating CLI entry point runs under a cross-process lock.
+- **Fail-closed gates.** The deployed Write Policy is checked before any mutation (`--confirm-write` or the exact-value `ATTIC_ALLOW_WRITE=1` — never implicit); policy conflicts deny; sanitized exports carry a mandatory post-redaction verification pass.
+- **Two-tier privacy.** Secrets never live in the attic; corporate BUSINESS context is legitimate knowledge, PRIVATE-tier personal forms are inadmissible; the OPTIONAL `hive-push` second filter is disabled by default. The canonical model lives in the deployed `policies/` set and [hooks/README.md](hooks/README.md).
+- **Honest boundaries.** What shell hooks can and cannot enforce across harnesses is documented explicitly, not assumed: [hooks/README.md](hooks/README.md).
+
+---
+
+## Testing and Verification
 
 ```bash
 # Verify strict portable-export privacy cleanliness across the repository
@@ -111,6 +125,16 @@ python hooks/install.py verify --harness all --target <attic-dir> --json
 ```
 
 > The unittest suite (12 modules, parallel runner `tests/run_parallel.py`) ships in the development repository and is intentionally excluded from the published package.
+
+---
+
+## Documentation
+
+- [Русская версия](README.ru.md) — this guide in Russian
+- [Product manual (AGENTS.md)](AGENTS.md) — the framework passport: North Stars, repository map, verification commands
+- [Hooks: schemas, precedence, honest boundaries](hooks/README.md)
+
+---
 
 ## License
 

@@ -28,7 +28,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 | `plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/` | Multi-harness plugin and marketplace manifests (`name: "meta-pc-corp"`) |
 | `docs/superpowers/specs/` | Design specification — development repository only (`docs/` is excluded from the published package) |
 | `docs/superpowers/plans/` | Implementation plan — development repository only |
-| `docs/review-backlog.md` | Post-v1 hardening wave backlog (`v1.1` roadmap) — development repository only |
+| `docs/review-backlog*.md` | Hardening wave backlogs (`v1.1`–`v1.4`) + `compatibility-matrix.md` + audit record — development repository only |
 
 ## Canonical Skills (11)
 
@@ -61,4 +61,4 @@ python scripts/check_privacy.py --profile portable-export --audit-tree --root . 
 
 ## Hardening Status
 
-Post-v1 hardening status (2026-12-20): `recall.py` (deterministic recall) and cross-process `attic_lock()` shipped (v1.1 P0 wave); fail-closed `corp-strict`/`corp-managed` access profiles, SHA-256 tool cards, `--confirm-sha256` on `tune_attic.py apply`, and cross-agent E2E acceptance have since shipped. Planning backlogs live in the development repository's `docs/` tree (excluded from the published package).
+Post-v1 hardening status (2026-12-25): `recall.py` (deterministic recall) and cross-process `attic_lock()` shipped (v1.1 P0 wave); fail-closed access profiles, SHA-256 tool cards, `--confirm-sha256` on `tune_attic.py apply`, and cross-agent E2E acceptance followed (v1.2 s1–s6). The v1.3 audit wave shipped adjudicated identity (stable per-book serials, freshness vocabulary) and the sealed push-verdict lane (`check_access.py` push-gate); the v1.4 external-audit wave (report 2026-12-23) fixed all seven findings — push-destination recheck, identity page parsing, exact-ID recall, in-lock update revalidation, delivery composition, source-inventory floor, journal restore — and folded the auditor's seven probes into the canonical test modules (tally 722). Planning backlogs live in the development repository's `docs/` tree (`review-backlog*.md`, `compatibility-matrix.md`; excluded from the published package).
