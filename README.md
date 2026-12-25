@@ -48,7 +48,8 @@ meta-pc-corp/                      # repository root = meta-project wrapper (can
 ## Documentation
 
 - [English product documentation](meta-pc-corp/README.md) | [Русская документация продукта](meta-pc-corp/README.ru.md)
-- Workspace governance: [AGENTS.md](AGENTS.md) | Design spec & plan: [`meta-pc-corp/docs/superpowers/`](meta-pc-corp/docs/superpowers/) | v1.1 backlog: [`meta-pc-corp/docs/review-backlog.md`](meta-pc-corp/docs/review-backlog.md)
+- Workspace governance: [AGENTS.md](AGENTS.md) | Design spec & plan: [`meta-pc-corp/docs/superpowers/`](meta-pc-corp/docs/superpowers/) | Hardening backlogs: [v1.1](meta-pc-corp/docs/review-backlog.md) · [v1.2](meta-pc-corp/docs/review-backlog-v1.2.md) · [v1.3](meta-pc-corp/docs/review-backlog-v1.3.md) · [v1.4](meta-pc-corp/docs/review-backlog-v1.4.md) | Compatibility matrix: [`meta-pc-corp/docs/compatibility-matrix.md`](meta-pc-corp/docs/compatibility-matrix.md)
+- Public one-page site: [vlv-code.github.io/meta-pc-corp](https://vlv-code.github.io/meta-pc-corp/) — source: `meta-pc-corp/docs/site/`, published from the `gh-pages` branch
 
 ---
 

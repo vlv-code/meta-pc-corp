@@ -30,7 +30,7 @@
 | Product templates | `meta-pc-corp/templates/` | Canonical deployed-workspace book: manual, `policies/` (access/privacy/work), `knowledge/`, `experience/`, `tools/`, `workflows/`, `inbox/`, `tasks/` seeds (s3), `personalization/` seeds (s5), report schemas, `gitignore.tmpl` | — |
 | Product hooks | `meta-pc-corp/hooks/` | Thin cross-harness adapter (`dispatch.py`, `install.py`, `hooks.json`, `README.md`); silent no-op outside attic workspaces | product `scripts/` |
 | Product tests | `meta-pc-corp/tests/` | 12 stdlib unittest modules + `run_parallel.py` (auto-discovery glob): skill roster (pin: 11 skills, v1.2 s6), manifest schemas, full-tree portable-export privacy audit (product tree), hooks verification (incl. Write-Policy decision class, s2), recall contract, cross-process locking + 6-process stress, cross-agent E2E acceptance scenario (Agent A→B discovery/reuse via recall — backlog §8 / Step 18), task-system ledger + personalization gates/budget/compaction (s3/s5), hive-push posture + push-scope exclusions (s4) | product `scripts/`, `templates/` |
-| Product docs | `meta-pc-corp/docs/` | Approved v1 design spec, v1 implementation plan, v1.1 hardening backlog | — |
+| Product docs | `meta-pc-corp/docs/` | Approved v1 design spec, v1 implementation plan, hardening backlogs v1.1–v1.4, compatibility matrix, audit record; `site/` = public one-page landing source (self-contained `index.html`, published to the `gh-pages` branch → GitHub Pages; `docs/` is dist-excluded) | — |
 | Product manifests | `meta-pc-corp/plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/` | Product distribution identity (`name: "meta-pc-corp"`); plugin root for harness installs | — |
 
 ## 2. Stack and Invariants
