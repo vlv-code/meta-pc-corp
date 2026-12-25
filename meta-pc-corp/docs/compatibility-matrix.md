@@ -40,7 +40,7 @@ Source: the pin extracted via the product X1 mechanism — `git -c core.autocrlf
 
 ## 4. dist-README parity (E1.3 — Code-to-README truth)
 
-- Install-first structure: the Quick-Start carries the hook install+verify commands; the Multi-Harness Installation table covers all 7 harnesses with manifest paths + config targets.
+- Install-first structure: the Quickstart carries the hook install+verify commands; the Installation table covers all 7 harnesses with manifest paths + config targets (A25 2026-12-25: section heading renamed meta-project-style under the landing-restructure directive; the e1 pin re-pinned with explicit per-harness row needles — strength preserved and raised).
 - **Config-path claims vs live-install ground truth: 6/6 EXACT** (files exist); the zcode row's shared `.claude/settings.json` claim == live dedup semantics (row 2).
 - `README.ru.md` mirrors the same commands (install/verify lines).
 - Verdict: **parity holds** — no Code-to-README drift found in the install surface.

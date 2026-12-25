@@ -894,7 +894,17 @@ class TestDistSyncAcceptance(unittest.TestCase):
         self.assertIn("README.md", dist)
         self.assertIn("README.ru.md", dist)
         readme = dist["README.md"].decode("utf-8")
-        self.assertIn("## Multi-Harness Installation", readme)
+        # A25 re-pin (2026-12-25, operator directive «Замути лендинг. Стиль и
+        # структуру спизди у meta-project»): the installation-section heading was
+        # renamed from "## Multi-Harness Installation" to the meta-project-style
+        # "## Installation"; the table-coverage strength the old heading served as
+        # a proxy for is now pinned EXPLICITLY and stronger — every one of the
+        # 7 harness rows must be present verbatim.
+        self.assertIn("## Installation", readme)
+        _harnesses = ("Antigravity", "Claude Code", "ZCode", "Codex",
+                      "Gemini CLI", "Cursor", "GitHub Copilot")
+        for _harness in _harnesses:
+            self.assertIn(f"| **{_harness}** |", readme)
         self.assertIn("hooks/install.py", readme)
         self.assertNotIn("META-PROJECT:ENTRY", readme)
         self.assertNotIn("Built with Meta-Project", readme)
