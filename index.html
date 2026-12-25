@@ -17,7 +17,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>meta-pc-corp — A corporate attic for AI agents</title>
-<meta name="description" content="Zero-dependency corporate workstation agent attic. A persistent, privacy-gated knowledge book for AI coding agents, shared across seven harnesses on Python 3.10+ stdlib.">
+<meta name="description" content="Zero-dependency corporate workstation agent attic. A persistent, privacy-gated knowledge book for AI coding agents, shared across eight harnesses on Python 3.10+ stdlib.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M3 11.5 12 4l9 7.5' fill='none' stroke='%23c8a06a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/><path d='M5.5 10.5V20h13v-9.5' fill='none' stroke='%23c8a06a' stroke-width='2'/></svg>">
 <style>
 :root{
@@ -61,11 +61,11 @@ code{font:12.5px/1.5 var(--mono);color:var(--white);background:var(--raised);pad
 /* header */
 header{position:sticky;top:0;z-index:10;background:var(--base);border-bottom:1px solid var(--border)}
 .header-in{display:flex;align-items:center;gap:22px;height:var(--top)}
-.brand{display:flex;align-items:center;gap:9px;color:var(--white);font-weight:650;letter-spacing:.01em}
+.brand{display:flex;align-items:center;gap:9px;color:var(--white);font-weight:650;letter-spacing:.01em;white-space:nowrap}
 .brand .icon{width:20px;height:20px;color:var(--accent)}
 .brand-sep{color:var(--dim);font-weight:400;margin:0 1px}
 nav{display:flex;gap:18px;margin-left:auto}
-nav a{color:var(--body);font-size:14px}
+nav a{color:var(--body);font-size:14px;white-space:nowrap}
 nav a:hover{color:var(--white)}
 .lang{background:var(--raised);border:1px solid var(--line);color:var(--white);border-radius:7px;padding:4px 10px;font:600 12px/1.5 var(--mono);letter-spacing:.04em;cursor:pointer}
 .lang:hover{border-color:var(--accent)}
@@ -148,10 +148,11 @@ td .cfg{color:var(--dim);font:12px/1.5 var(--mono)}
 /* agent-first path + copy buttons (A26 H2 — reviewer first-run fix) */
 #agent-path{scroll-margin-top:calc(var(--top) + 14px)}
 .prompt{position:relative;margin:0 0 30px}
-.prompt h3{font-size:17px;margin:0 0 12px;display:flex;align-items:baseline;gap:10px;padding-right:104px}
-.cmd pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.cmd-block .cap{padding-right:104px}
-.copy-btn{position:absolute;top:0;right:0;background:var(--raised);border:1px solid var(--line);color:var(--dim);border-radius:7px;padding:4px 11px;font:600 11.5px/1.6 var(--mono);letter-spacing:.04em;cursor:pointer;z-index:2}
+.prompt h3{font-size:17px;margin:0 0 12px;display:flex;align-items:baseline;gap:10px}
+.cmd{position:relative;margin:0 0 14px}
+.cmd:last-child{margin-bottom:0}
+.cmd pre{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:104px}
+.copy-btn{position:absolute;top:12px;right:12px;background:var(--raised);border:1px solid var(--line);color:var(--dim);border-radius:7px;padding:4px 11px;font:600 11.5px/1.6 var(--mono);letter-spacing:.04em;cursor:pointer;z-index:2}
 .copy-btn:hover{border-color:var(--accent);color:var(--white)}
 .copy-btn.ok{border-color:var(--green);color:var(--green)}
 .copy-btn.ok::after{content:" ✓"}
@@ -184,14 +185,13 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
 /* responsive (muted: three breakpoints) */
 @media (max-width:1130px){
   .wrap{width:91%}
+  nav{gap:14px}
   .loop{grid-template-columns:repeat(2,1fr)}
   .zones{grid-template-columns:repeat(2,1fr)}
   .links{grid-template-columns:repeat(2,1fr)}
 }
-@media (max-width:960px){
-  /* A26 H2: the RU nav overflows at 861px (GitHub right edge 897px per the
-     review) — collapse earlier, at 960px; both locales checked near the
-     threshold at the next publish. */
+@media (max-width:980px){
+  /* Collapse nav before RU labels overflow around 861-960px across locales */
   nav{display:none}
 }
 @media (max-width:860px){
@@ -216,9 +216,10 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
   .manual-in tr{border:1px solid var(--border);border-radius:9px;margin:0 0 10px;background:var(--raised);padding:4px 0}
   .manual-in tr:last-child{margin-bottom:0}
   .manual-in td{border-bottom:none;padding:6px 12px}
+  .manual-in td code{overflow-wrap:anywhere;word-break:break-word;display:inline-block;max-width:100%}
   .manual-in td::before{content:attr(data-label);display:block;font:600 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin-bottom:2px}
   /* A26 H2 mobile: copy buttons flow inline above their block */
-  .prompt h3,.cmd-block .cap{padding-right:0}
+  .cmd pre{padding-right:16px;font-size:12px}
   .copy-btn{position:static;display:inline-block;margin:0 0 8px}
 }
 </style>
@@ -237,7 +238,7 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
   </defs>
 </svg>
 
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main" data-ru="Перейти к содержимому">Skip to content</a>
 
 <header>
   <div class="wrap header-in">
@@ -267,7 +268,7 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
     <p class="lead" data-ru="Чердак работает локально. Обмен выбранными материалами с отделом через Hive подключается отдельно.">The attic works locally. Sharing selected material with your department through Hive is connected separately.</p>
     <div class="actions">
       <a class="btn primary" href="#agent-path" data-ru="Начать с агентом">Start with your agent</a>
-      <a class="btn ghost" href="https://github.com/vlv-code/meta-pc-corp" data-ru="Открыть на GitHub">Open on GitHub <svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+      <a class="btn ghost" href="https://github.com/vlv-code/meta-pc-corp"><span data-ru="Открыть на GitHub">Open on GitHub</span> <svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
     </div>
     <ul class="chips">
       <li class="chip">Claude Code</li>
@@ -277,6 +278,7 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
       <li class="chip">Gemini CLI</li>
       <li class="chip">Cursor</li>
       <li class="chip">GitHub Copilot</li>
+      <li class="chip">OpenCode</li>
       <li class="chip">Any CLI &middot; Base Fallback</li>
     </ul>
   </div>
@@ -289,27 +291,27 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
     <div class="grid loop">
       <div class="card">
         <p class="num">01</p>
-        <h3>Orient</h3>
+        <h3 data-ru="Ориентация">Orient</h3>
         <p data-ru="Читает AGENTS.md и .attic/index.md, прежде чем что-то трогать.">Reads AGENTS.md and .attic/index.md before touching anything.</p>
       </div>
       <div class="card">
         <p class="num">02</p>
-        <h3>Recall</h3>
+        <h3 data-ru="Поиск опыта">Recall</h3>
         <p data-ru="Ищет прошлый опыт по ключевым словам или постоянному ID книги.">Finds prior art by keywords or a permanent book ID.</p>
       </div>
       <div class="card">
         <p class="num">03</p>
-        <h3>Reuse</h3>
+        <h3 data-ru="Переиспользование">Reuse</h3>
         <p data-ru="Переиспользует проверенные инструменты, рецепты и сценарии.">Reuses verified tools, recipes, and workflows.</p>
       </div>
       <div class="card">
         <p class="num">04</p>
-        <h3>Work</h3>
+        <h3 data-ru="Работа в зонах">Work</h3>
         <p data-ru="Работает внутри зон путей, под развёрнутой Write Policy.">Acts inside path zones, under the deployed Write Policy.</p>
       </div>
       <div class="card">
         <p class="num">05</p>
-        <h3>Capture</h3>
+        <h3 data-ru="Фиксация">Capture</h3>
         <p data-ru="Фиксирует результат атомарно — для следующего агента.">Records the outcome atomically, for the next agent.</p>
       </div>
     </div>
@@ -332,7 +334,7 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
 ├── knowledge/  tools/  experience/  workflows/  inbox/
 ├── policies/                 <span class="cmt"># access · privacy · work</span>
 ├── tasks/  personalization/  <span class="cmt"># gitignored, never pushed</span>
-└── .attic/                   <span class="cmt"># index.md, scripts/, skills/, reports/</span></pre>
+└── .attic/                   <span class="cmt"># attic.json, manifest.json, index.md, scripts/, skills/, hooks/, adapters/, reports/</span></pre>
     </div>
     <p class="note" data-ru="tasks/ и personalization/ остаются в gitignore — локальная идентичность агентов никогда не покидает рабочую станцию.">tasks/ and personalization/ stay gitignored — the local agent identity never leaves the workstation.</p>
   </div>
@@ -340,22 +342,22 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
 
 <section id="install">
   <div class="wrap">
-    <h2 data-ru="Четыре промпта — и чердак ваш">Four prompts — and the attic is yours</h2>
-    <p class="sec-lead" data-ru="Основной путь — через агента: подключите плагин, инициализируйте книгу в отдельной пустой папке, сохраните первое решение и найдите его в следующем чате. Хуки не нужны до инициализации и настраиваются после — в раскрываемом разделе ручной настройки ниже.">The main path runs through your agent: connect the plugin, initialize the book in a separate empty folder, save the first solution, and find it in the next chat. Hooks are not needed before init and are configured after — in the collapsible manual-setup section below.</p>
+    <h2 data-ru="Два независимых шага — и чердак готов">Two independent steps — and your attic is ready</h2>
+    <p class="sec-lead" data-ru="Установка плагина и создание Чердака — два разных действия. Один установленный плагин обслуживает ноль, один или несколько независимых Чердаков. Рабочая папка при установке не меняется.">Installing the plugin and creating an attic are two separate actions. One installed plugin serves zero, one, or many independent attics. Your working folder stays untouched during plugin installation.</p>
 
     <div class="agent-path" id="agent-path">
       <div class="prompt">
-        <h3><span class="step-num">01</span> <span data-ru="Подключить плагин в своей среде">Connect the plugin in your harness</span></h3>
+        <h3><span class="step-num">01</span> <span data-ru="Установить плагин (без создания Чердака)">Install the plugin only (no attic created)</span></h3>
         <div class="cmd">
           <button class="copy-btn" type="button" data-for="p1" data-ru="Копировать" aria-label="Copy prompt 1">Copy</button>
-          <pre id="p1" data-ru="Установи meta-pc-corp из https://github.com/vlv-code/meta-pc-corp, ветка main. Проверь доступность init-attic в моей среде. Если плагины недоступны, покажи, как использовать локальный CLI.">Install meta-pc-corp from https://github.com/vlv-code/meta-pc-corp, branch main. Check that init-attic is available in my harness. If the plugins are unavailable, show me how to use the local CLI.</pre>
+          <pre id="p1" data-ru="Установи плагин https://github.com/vlv-code/meta-pc-corp. Проверь зависимости и доступность init-attic.">Install plugin https://github.com/vlv-code/meta-pc-corp. Check dependencies and availability of init-attic.</pre>
         </div>
       </div>
       <div class="prompt">
-        <h3><span class="step-num">02</span> <span data-ru="В отдельной пустой папке">In a separate empty folder</span></h3>
+        <h3><span class="step-num">02</span> <span data-ru="Позже, в выбранной папке — развернуть Чердак">Later, inside your chosen folder — initialize the attic</span></h3>
         <div class="cmd">
           <button class="copy-btn" type="button" data-for="p2" data-ru="Копировать" aria-label="Copy prompt 2">Copy</button>
-          <pre id="p2" data-ru="Запусти init-attic здесь. Согласуй со мной профиль доступа и разрешённые модели. Предложи хуки для текущей среды после инициализации. Hive оставь выключенным.">Run init-attic here. Agree the access profile and the allowed models with me. Offer hooks for the current harness after initialization. Leave Hive off.</pre>
+          <pre id="p2" data-ru="Запусти init-attic в текущей папке. Согласуй настройки, разверни Чердак и проверь интеграцию с этой средой.">Run init-attic in the current folder. Agree settings, deploy the attic, and verify integration with this harness.</pre>
         </div>
       </div>
       <div class="prompt">
@@ -375,44 +377,44 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
     </div>
 
     <details class="manual">
-      <summary data-ru="Ручная настройка для всех семи сред (необязательно)">Manual setup for all seven harnesses (optional)</summary>
+      <summary data-ru="Ручная настройка и CLI для всех сред (необязательно)">Manual setup and CLI for all harnesses (optional)</summary>
       <div class="manual-in">
-        <p class="cap" data-ru="Когда запускаются команды хуков: ПОСЛЕ инициализации чердака, для выбранной среды, по желанию. До инициализации хуки ставить не нужно: они создают файлы в целевой папке, и init_attic штатно отказывает — REFUSED_NONEMPTY_TARGET.">When the hook commands run: AFTER the attic is initialized, for your chosen harness, optionally. Hooks are not needed before init — they create files in the target folder, and init_attic then refuses by design: REFUSED_NONEMPTY_TARGET.</p>
+        <p class="cap" data-ru="Когда запускаются команды хуков: ПОСЛЕ инициализации чердака, только для одной выбранной среды. До инициализации хуки ставить не нужно: init_attic штатно откажет с REFUSED_NONEMPTY_TARGET. После init каждый Чердак хранит автономный .attic/hooks/install.py.">When hook commands run: AFTER attic initialization, for ONE chosen harness. Never install hooks before init (init_attic refuses with REFUSED_NONEMPTY_TARGET). After init, every attic carries its own autonomous .attic/hooks/install.py.</p>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th data-ru="Среда">Harness</th><th data-ru="Команда хуков">Hook command</th><th data-ru="Файл конфигурации">Config file</th></tr>
+              <tr><th data-ru="Среда">Harness</th><th data-ru="Команда хуков (после init)">Hook command (after init)</th><th data-ru="Файл конфигурации">Config file</th></tr>
             </thead>
             <tbody>
-              <tr><td data-label="Harness">Antigravity</td><td data-label="Hook command"><code>python hooks/install.py install --harness antigravity --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.attic/hooks.json</span></td></tr>
-              <tr><td data-label="Harness">Claude Code</td><td data-label="Hook command"><code>python hooks/install.py install --harness claude-code --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.claude/settings.json</span></td></tr>
-              <tr><td data-label="Harness">ZCode</td><td data-label="Hook command"><code>python hooks/install.py install --harness zcode --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.claude/settings.json</span></td></tr>
-              <tr><td data-label="Harness">Codex</td><td data-label="Hook command"><code>python hooks/install.py install --harness codex --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.codex/hooks.json</span></td></tr>
-              <tr><td data-label="Harness">Gemini CLI</td><td data-label="Hook command"><code>python hooks/install.py install --harness gemini --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.gemini/settings.json</span></td></tr>
-              <tr><td data-label="Harness">Cursor</td><td data-label="Hook command"><code>python hooks/install.py install --harness cursor --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.cursor/hooks.json</span></td></tr>
-              <tr><td data-label="Harness">GitHub Copilot</td><td data-label="Hook command"><code>python hooks/install.py install --harness copilot --target ~/corp-attic</code></td><td data-label="Config file"><span class="cfg">.github/hooks/meta-pc-corp.json</span></td></tr>
-              <tr><td data-label="Harness" data-ru="Любой CLI / локальная LLM">Any CLI / local LLM</td><td data-label="Hook command" data-ru="Хуки не требуются — запуск напрямую">No hooks required — direct invocation</td><td data-label="Config file"><span class="cfg">.attic/scripts/*.py</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">Antigravity</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness antigravity --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.attic/hooks.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">Claude Code</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness claude-code --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.claude/settings.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">ZCode</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness zcode --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.claude/settings.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">Codex</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness codex --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.codex/hooks.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">Gemini CLI</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness gemini --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.gemini/settings.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">Cursor</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness cursor --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.cursor/hooks.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">GitHub Copilot</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness copilot --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.github/hooks/meta-pc-corp.json</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда">OpenCode</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness opencode --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.opencode/plugins/meta-pc-corp.js</span></td></tr>
+              <tr><td data-label="Harness" data-label-ru="Среда" data-ru="Любой CLI / локальная LLM">Any CLI / local LLM</td><td data-label="Hook command" data-label-ru="Команда хуков" data-ru="Хуки не требуются — запуск напрямую">No hooks required — direct invocation</td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.attic/scripts/*.py</span></td></tr>
             </tbody>
           </table>
         </div>
-        <p class="cap" data-ru="Хуки опциональны — CLI-набор работает везде, включая обычный шелл и локальные LLM (Base Fallback Mode).">Hooks are optional — the CLI suite works everywhere, including plain shells and local LLMs (Base Fallback Mode).</p>
-        <p class="cap" data-ru="CLI без агента — эквиваленты промптов выше:">CLI without the agent — the equivalents of the prompts above:</p>
+        <p class="cap" data-ru="Хуки опциональны — CLI-набор работает автономно везде, включая обычный шелл и локальные LLM (Base Fallback Mode).">Hooks are optional — the CLI suite runs autonomously everywhere, including plain shells and local LLMs (Base Fallback Mode).</p>
+        <p class="cap" data-ru="Ручной CLI — отдельно проверка пакета и инициализация выбранного каталога:">Manual CLI — package verification separate from initializing your chosen directory:</p>
         <div class="cmd">
           <button class="copy-btn" type="button" data-for="cli-init" data-ru="Копировать" aria-label="Copy init commands">Copy</button>
-          <pre id="cli-init"><span class="cmt"># initialize a standalone corporate attic workspace</span>
-python scripts/init_attic.py --target ~/corp-attic --harness antigravity --probe-host
+          <pre id="cli-init"><span class="cmt"># 1) verify unpacked/installed package (zero workspace changes)</span>
+python "&lt;package-dir&gt;/scripts/check_package.py" --package "&lt;package-dir&gt;" --json
 
-<span class="cmt"># optional (recommended), AFTER init, for the chosen harness:</span>
-python hooks/install.py install --harness &lt;harness&gt; --red-policy ask --target ~/corp-attic
-python hooks/install.py verify --harness &lt;harness&gt; --target ~/corp-attic --json</pre>
+<span class="cmt"># 2) initialize an autonomous attic in a chosen empty folder (single harness)</span>
+python "&lt;package-dir&gt;/scripts/init_attic.py" --target "&lt;attic-dir&gt;" --harness &lt;harness&gt; --access-profile corp-strict --install-hooks --json</pre>
         </div>
         <div class="cmd">
           <button class="copy-btn" type="button" data-for="cli-short" data-ru="Копировать" aria-label="Copy short-path commands">Copy</button>
-          <pre id="cli-short"><span class="cmt"># capture the solved problem IN THIS SESSION (explicit Write-Policy authorization)</span>
-cd ~/corp-attic
+          <pre id="cli-short"><span class="cmt"># capture a verified solution IN THIS SESSION (explicit Write-Policy authorization)</span>
+cd "&lt;attic-dir&gt;"
 python .attic/scripts/record_exp.py --root . --kind solution --category "&lt;cat&gt;" --target "&lt;target&gt;" --summary "&lt;problem&gt;" --outcome "&lt;verified fix&gt;" --confirm-write --json
 
-<span class="cmt"># in the NEXT chat, same workspace — recall by keywords or by the permanent ID</span>
+<span class="cmt"># in the NEXT chat, same attic — recall by keywords or permanent ID</span>
 python .attic/scripts/recall.py --root . --query "&lt;problem keywords or SOL-0001&gt;"</pre>
         </div>
       </div>
@@ -434,7 +436,7 @@ python .attic/scripts/recall.py --root . --query "&lt;problem keywords or SOL-00
       <div class="skill"><code>ground-attic</code><p data-ru="Восстанавливать контекст после сжатия или смены среды.">Context recovery after compaction or harness switch.</p></div>
       <div class="skill"><code>record-experience</code><p data-ru="Записывать решения, неудачи и наблюдения атомарно — с гейтом приватности.">Atomic capture of solutions, failures, and observations.</p></div>
       <div class="skill"><code>triage-attic</code><p data-ru="Диагностировать по доказательствам: probe, evidence, promote, close.">Evidence-first diagnosis: probe, record, promote, close.</p></div>
-      <div class="skill"><code>update-attic</code><p data-ru="Обновлять скрипты и навыки безопасно, с журналом отката.">Safe journaled updates of scripts and skills, with rollback.</p></div>
+      <div class="skill"><code>update-attic</code><p data-ru="Обновлять управляемый runtime (scripts, skills, hooks, adapters и manifest) с журналом отката.">Safe journaled updates of managed runtime (scripts, skills, hooks, adapters, manifest) with rollback.</p></div>
       <div class="skill"><code>push-to-hive-attic</code><p data-ru="Пушить в корпоративный hive ОПЦИОНАЛЬНО — с предпуш-гейтами и честными отчётами.">OPTIONAL hive pushes with pre-push gates and honest reports.</p></div>
     </div>
   </div>
@@ -482,12 +484,16 @@ python .attic/scripts/recall.py --root . --query "&lt;problem keywords or SOL-00
           <li>.gitignore</li>
           <li>.attic/scripts/**</li>
           <li>.attic/skills/**</li>
+          <li>.attic/hooks/**</li>
+          <li>.attic/adapters/**</li>
+          <li>.attic/manifest.json</li>
           <li>.attic/hooks.json</li>
           <li>.claude/settings.json</li>
           <li>.codex/hooks.json</li>
           <li>.cursor/hooks.json</li>
           <li>.gemini/settings.json</li>
           <li>.github/hooks/meta-pc-corp.json</li>
+          <li>.opencode/plugins/meta-pc-corp.js</li>
         </ul>
       </div>
       <div class="zone black">
@@ -525,14 +531,15 @@ python .attic/scripts/recall.py --root . --query "&lt;problem keywords or SOL-00
       </div>
     </div>
     <div class="cmd-block">
-      <p class="cap" data-ru="Гейты продукта запускаются из корня продукта; проверка хуков — из корня ПАКЕТА с --target, указывающим на чердак (в развёрнутом чердаке hooks/install.py нет):">Product gates run from the product root; hook verification runs from the PACKAGE ROOT with --target pointing at the attic (hooks/install.py does not exist inside a deployed attic):</p>
+      <p class="cap" data-ru="Проверка пакета — из корня пакета; проверка локальных хуков — из автономного каталога Чердака:">Package verification runs from the package root; hook verification runs from the autonomous attic directory:</p>
       <div class="cmd">
         <button class="copy-btn" type="button" data-for="safety-cmd" data-ru="Копировать" aria-label="Copy verification commands">Copy</button>
-        <pre id="safety-cmd"><span class="cmt"># product privacy gate — from the product root</span>
+        <pre id="safety-cmd"><span class="cmt"># package &amp; privacy verification — from &lt;package-dir&gt;</span>
+python scripts/check_package.py --package . --json
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
 
-<span class="cmt"># hook verification — from the package root, --target points at the attic</span>
-python hooks/install.py verify --harness all --target &lt;attic-dir&gt; --json</pre>
+<span class="cmt"># autonomous hook verification — inside &lt;attic-dir&gt;</span>
+python .attic/hooks/install.py verify --harness &lt;harness&gt; --target . --json</pre>
       </div>
     </div>
   </div>
@@ -543,6 +550,10 @@ python hooks/install.py verify --harness all --target &lt;attic-dir&gt; --json</
     <h2 data-ru="Документация и ресурсы">Project resources</h2>
     <p class="sec-lead" data-ru="Всё вышесказанное задокументировано в репозитории — начинайте с мануала.">Everything above is documented in the repository — start from the manual.</p>
     <div class="grid links">
+      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/INSTALL.md">
+        <span class="t" data-ru="Установка (INSTALL.md)">Installation guide (INSTALL.md)</span>
+        <small data-ru="Раздельная установка плагина и init-attic, OpenCode, обновления">Separate plugin install vs init-attic, OpenCode, updates</small>
+      </a>
       <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/README.md">
         <span class="t" data-ru="Документация (English)">Product documentation (English)</span>
         <small data-ru="Быстрый старт, таблицы сред, навыки">Quickstart, harness tables, skills</small>
@@ -558,6 +569,10 @@ python hooks/install.py verify --harness all --target &lt;attic-dir&gt; --json</
       <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/hooks/README.md">
         <span class="t" data-ru="Гайд по хукам">Hooks guide</span>
         <small data-ru="Схемы, приоритеты, честные границы">Schemas, precedence, honest boundaries</small>
+      </a>
+      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/releases">
+        <span class="t" data-ru="Релизы и дистрибутивы">Releases &amp; distribution archives</span>
+        <small data-ru="Готовый архив продукта (meta-pc-corp-&lt;ver&gt;.zip + SHA-256), отдельно от GitHub Source code">Ready product archive (meta-pc-corp-&lt;ver&gt;.zip + SHA-256), distinct from GitHub Source code</small>
       </a>
       <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp">
         <span class="t">GitHub</span>
@@ -575,8 +590,9 @@ python hooks/install.py verify --harness all --target &lt;attic-dir&gt; --json</
 <footer>
   <div class="wrap foot-in">
     <span class="foot-brand"><svg class="icon" aria-hidden="true"><use href="#i-logo"/></svg>meta<span class="brand-sep">·</span>pc<span class="brand-sep">·</span>corp</span>
-    <a href="https://github.com/vlv-code/meta-pc-corp/blob/main/LICENSE">MIT License</a>
-    <a href="https://github.com/vlv-code/meta-pc-corp/issues">Issues</a>
+    <a href="https://github.com/vlv-code/meta-pc-corp/blob/main/LICENSE" data-ru="Лицензия MIT">MIT License</a>
+    <a href="https://github.com/vlv-code/meta-pc-corp/releases" data-ru="Релизы">Releases</a>
+    <a href="https://github.com/vlv-code/meta-pc-corp/issues" data-ru="Проблемы">Issues</a>
     <a class="spacer" href="https://github.com/vlv-code/meta-pc-corp">GitHub</a>
   </div>
 </footer>
@@ -587,11 +603,16 @@ python hooks/install.py verify --harness all --target &lt;attic-dir&gt; --json</
   const KEY = "mpc-lang";
   const btn = document.getElementById("lang-toggle");
   const nodes = [...document.querySelectorAll("[data-ru]")];
+  const labeled = [...document.querySelectorAll("[data-label-ru]")];
   function apply(lang) {
     const ru = lang === "ru";
     for (const n of nodes) {
       if (!n.dataset.en) n.dataset.en = n.textContent;
       n.textContent = ru ? n.dataset.ru : n.dataset.en;
+    }
+    for (const td of labeled) {
+      if (!td.dataset.labelEn) td.dataset.labelEn = td.getAttribute("data-label") || "";
+      td.setAttribute("data-label", ru ? td.dataset.labelRu : td.dataset.labelEn);
     }
     document.documentElement.lang = ru ? "ru" : "en";
     btn.textContent = ru ? "EN" : "RU";
