@@ -28,7 +28,7 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 | `plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/` | Multi-harness plugin and marketplace manifests (`name: "meta-pc-corp"`) |
 | `docs/superpowers/specs/` | Design specification — development repository only (`docs/` is excluded from the published package) |
 | `docs/superpowers/plans/` | Implementation plan — development repository only |
-| `docs/review-backlog*.md` | Hardening wave backlogs (`v1.1`–`v1.4`) + `compatibility-matrix.md` + audit record — development repository only |
+| `docs/review-backlog*.md`, `docs/site/` | Hardening wave backlogs (`v1.1`–`v1.4`) + `compatibility-matrix.md` + audit record; `site/` = public one-page landing source (`index.html`, published via the `gh-pages` branch → GitHub Pages) — development repository only |
 
 ## Canonical Skills (11)
 

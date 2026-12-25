@@ -133,6 +133,7 @@ python hooks/install.py verify --harness all --target <attic-dir> --json
 - [Русская версия](README.ru.md) — this guide in Russian
 - [Product manual (AGENTS.md)](AGENTS.md) — the framework passport: North Stars, repository map, verification commands
 - [Hooks: schemas, precedence, honest boundaries](hooks/README.md)
+- Live site: [vlv-code.github.io/meta-pc-corp](https://vlv-code.github.io/meta-pc-corp/)
 
 ---
 

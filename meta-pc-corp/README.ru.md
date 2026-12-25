@@ -133,6 +133,7 @@ python hooks/install.py verify --harness all --target <attic-dir> --json
 - [English version](README.md) — this guide in English
 - [Мануал продукта (AGENTS.md)](AGENTS.md) — паспорт фреймворка: North Stars, карта репозитория, команды верификации
 - [Хуки: схемы, приоритеты, честные границы](hooks/README.md)
+- Живой сайт: [vlv-code.github.io/meta-pc-corp](https://vlv-code.github.io/meta-pc-corp/)
 
 ---
 
