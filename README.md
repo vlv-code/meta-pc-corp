@@ -85,9 +85,9 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 
 2. **Initialize a standalone corporate attic in your chosen empty folder (`<attic-dir>`):**
    ```bash
-   python "<package-dir>/scripts/init_attic.py" --target "<attic-dir>" --harness <harness> --access-profile corp-strict --install-hooks --json
+   python "<package-dir>/scripts/init_attic.py" --target "<attic-dir>" --harness <harness> --current-model "<active-model>" --access-profile corp-strict --install-hooks --hooks-mode required --json
    ```
-   Supported `--harness` values: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `opencode`, or `generic`. `--install-hooks` connects and verifies hooks for that single harness **after** the attic structure and local `.attic/hooks/` runtime exist (omit it for hook-free CLI fallback).
+   Supported `--harness` values: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `opencode`, or `generic`. Always pass `--current-model "<active-model>"` (and `--allow-model "<active-model>"` when authorizing a corporate model outside `local/*`) so preflight checks model compatibility before writing files. For required hook enforcement pass **both** `--install-hooks` and `--hooks-mode required` (omit `--install-hooks` and keep `--hooks-mode optional` for hook-free CLI fallback). For OpenCode, verify live client loading after init with `opencode debug agents --standalone --log-level debug --print-logs` (or `hooks/install.py verify --harness opencode --probe-opencode-loader`).
 
 3. **Open `<attic-dir>` in your AI harness — record and recall across chats:**
    ```bash
@@ -101,7 +101,7 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 4. **Lifecycle operations (re-init, second harness, autonomy, two-tier updates, uninstall):**
    - **Add a second harness:** re-run `init_attic.py --target "<attic-dir>" --harness <second-harness> --confirm-write`; existing pages, policies, and installed runtime version are preserved (no silent update).
    - **Autonomous operation:** once initialized, `<attic-dir>` runs from its own `.attic/scripts/`, `.attic/hooks/`, and `.attic/adapters/` even if the temporary checkout is removed.
-   - **Update plugin vs update attic:** update `<package-dir>` via your client (zero changes to existing attics), then run `update-attic` (`check -> apply --check-report`, reversible via `restore`) per attic.
+   - **Update plugin vs update attic:** update `<package-dir>` via your client (zero changes to existing attics), then run `python "<package-dir>/scripts/update_attic.py"` from the **verified new package** (`check` → save report → `apply --check-report`, reversible via `restore`; also updates an installed managed `.opencode/plugins/meta-pc-corp.js` copy). When upgrading from `v1.3.1`, inspect `policy_notices` afterwards (`opencode` is added to `policies/access.md` separately via `.attic/scripts/manage_policy.py`).
    - **Disable integration without losing data:** run `python "<attic-dir>/.attic/hooks/install.py" uninstall --harness <harness> --target "<attic-dir>"` (and `uninstall-global --harness opencode` if global OpenCode plugin was installed). Discussing or asking "why" never triggers moves, deletions, or migrations.
 
 ---

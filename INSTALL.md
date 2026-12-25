@@ -89,15 +89,15 @@ Open the desired empty folder in a new or existing chat and ask:
 Or via manual CLI (always pass `--target` explicitly — never rely on process cwd after `cd` into the package):
 
 ```bash
-python "<package-root>/scripts/init_attic.py" --target "<attic-root>" --harness <harness> --access-profile corp-strict --install-hooks --json
+python "<package-root>/scripts/init_attic.py" --target "<attic-root>" --harness <harness> --current-model "<active-model>" [--allow-model "<active-model>"] --access-profile corp-strict --install-hooks --hooks-mode required --json
 ```
 
-Hooks are installed **only after** the attic structure and local runtime (`.attic/hooks/`, `.attic/adapters/`, `.attic/manifest.json`) are created, and only for the chosen `--harness` (never `--harness all` by default). Once initialized, the attic is autonomous: removing a temporary checkout does not break daily CLI or local hook operation.
+Pass `--current-model "<active-model>"` so preflight validates the active model before creating files (never self-locks). For required hook enforcement pass **both** `--install-hooks` and `--hooks-mode required` (omit `--install-hooks` and keep `--hooks-mode optional` for hook-free CLI fallback). Hooks are installed **only after** the attic structure and local runtime (`.attic/hooks/`, `.attic/adapters/`, `.attic/manifest.json`) are created, and only for the chosen `--harness` (never `--harness all` by default). For OpenCode (`v2.5.1+`), `init_attic.py` reports `client_loader_verified: "not_checked"` until you verify live client loading (`opencode debug agents --standalone --log-level debug --print-logs` or `hooks/install.py verify --harness opencode --probe-opencode-loader`). Once initialized, the attic is autonomous: removing a temporary checkout does not break daily CLI or local hook operation.
 
 ---
 
 ## Two-Tier Updates & Clean Removal
 
 - **Update the plugin package:** replace/update `<package-root>` using your client's package mechanism. Existing attics keep their installed runtime and policies unchanged.
-- **Update one attic:** from inside `<attic-root>`, run `update-attic` (`check -> apply --check-report`, with journaled `restore`).
+- **Update one attic (including upgrades from v1.3.1):** run `python "<new-package-root>/scripts/update_attic.py"` from the **verified new package** (not the old `.attic/scripts/update_attic.py`, which may not know about newer runtime components such as `manifest.json`, `hooks/`, `adapters/`, or the managed `.opencode/plugins/meta-pc-corp.js` copy): save the `check` JSON and pass `--check-report` to `apply` (reversible via `restore`). After updating from `v1.3.1`, review `policy_notices` and add `opencode` to `policies/access.md` separately via `.attic/scripts/manage_policy.py` if needed. If `.opencode/plugins/meta-pc-corp.js` was updated, restart OpenCode and verify the loaded V2 adapter.
 - **Disable integration without losing data:** remove only plugin hooks/adapter (`python "<attic-root>/.attic/hooks/install.py" uninstall --harness <harness> --target "<attic-root>"`, and for global OpenCode `uninstall-global --harness opencode`). Your knowledge pages, books, policies, and unrelated client settings remain untouched.

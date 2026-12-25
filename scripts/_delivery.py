@@ -40,8 +40,10 @@ PRODUCT_PACKAGE_NAME = "meta-pc-corp"
 IDENTITY_MANIFEST_NAME = "plugin.json"
 MANIFEST_FORMAT_VERSION = 1
 MANIFEST_RELPATH = f"{ATTIC_DIR}/manifest.json"
+OPENCODE_CLIENT_PLUGIN_RELPATH = ".opencode/plugins/meta-pc-corp.js"
 TRUST_REGISTRY_ENV = "META_PC_CORP_TRUST_REGISTRY"
 _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
+_VALID_RED_POLICIES = frozenset({"ask", "force_ask", "deny"})
 
 EXPECTED_MANAGED_SCRIPTS = frozenset(
     {
@@ -632,12 +634,90 @@ def _extract_harness_flags(text: str) -> list[str]:
     return sorted(set(re.findall(r"--harness\s+([A-Za-z0-9_-]+)", text)))
 
 
+def has_opencode_v2_contract(text: str) -> bool:
+    """True when OpenCode plugin source implements the V2 setup(ctx) definition contract."""
+    if not isinstance(text, str) or not text:
+        return False
+    has_id = ('id: "meta-pc-corp"' in text) or ('PLUGIN_ID = "meta-pc-corp"' in text and "id: PLUGIN_ID" in text)
+    has_setup = "async setup(" in text or "setup(ctx" in text
+    has_v2_hooks = (
+        ".permission" in text
+        and ".session" in text
+        and ".tool" in text
+        and ".hook(" in text
+    )
+    return bool(has_id and has_setup and has_v2_hooks)
+
+
+def extract_opencode_plugin_settings(text: str) -> dict[str, Any]:
+    """Parse ownership, API version, bridge path, and red_policy from an OpenCode plugin JS file."""
+    import re
+
+    owned = f"_owner: {PRODUCT_PACKAGE_NAME}" in text
+    v2 = has_opencode_v2_contract(text)
+    m_rp = re.search(r'DEFAULT_RED_POLICY\s*=\s*"([^"]+)"', text)
+    red_policy = m_rp.group(1) if (m_rp and m_rp.group(1) in _VALID_RED_POLICIES) else "ask"
+    m_br = re.search(r'FALLBACK_BRIDGE_PATH\s*=\s*"([^"]+)"', text)
+    bridge_path = m_br.group(1) if (m_br and not m_br.group(1).startswith("__")) else ""
+    return {
+        "owned": owned,
+        "v2_compatible": v2,
+        "api_version": 2 if v2 else 1,
+        "red_policy": red_policy,
+        "bridge_path": bridge_path,
+    }
+
+
+def render_opencode_client_plugin(
+    template_path: Path,
+    *,
+    bridge_path: Path,
+    red_policy: str = "ask",
+) -> str:
+    """Render adapters/opencode/plugin.js with concrete bridge path and red_policy."""
+    rp = red_policy if red_policy in _VALID_RED_POLICIES else "ask"
+    raw = Path(template_path).read_text(encoding="utf-8").replace("\r\n", "\n")
+    return (
+        raw.replace("__META_PC_CORP_BRIDGE_PATH__", Path(bridge_path).resolve().as_posix())
+        .replace("__META_PC_CORP_RED_POLICY__", rp)
+    )
+
+
+def expected_opencode_client_plugin_text(
+    target_root: Path,
+    template_path: Path,
+    *,
+    existing_text: str,
+    fallback_bridge: Path | None = None,
+) -> str:
+    """Render the expected managed .opencode/plugins/meta-pc-corp.js preserving path/red_policy."""
+    settings = extract_opencode_plugin_settings(existing_text)
+    target_res = Path(target_root).resolve()
+    local_bridge = (target_res / ATTIC_DIR / "adapters" / "opencode" / "bridge.py").resolve()
+    source_bridge = (Path(template_path).resolve().parent / "bridge.py").resolve()
+    if local_bridge.is_file() or source_bridge.is_file():
+        chosen_bridge = local_bridge
+    elif settings["bridge_path"] and Path(settings["bridge_path"]).is_file():
+        chosen_bridge = Path(settings["bridge_path"]).resolve()
+    elif fallback_bridge is not None:
+        chosen_bridge = Path(fallback_bridge).resolve()
+    else:
+        chosen_bridge = local_bridge
+    return render_opencode_client_plugin(
+        template_path,
+        bridge_path=chosen_bridge,
+        red_policy=str(settings["red_policy"]),
+    )
+
+
 def _inspect_opencode_js(path: Path, scope: str) -> dict[str, Any]:
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
-    owned = f"_owner: {PRODUCT_PACKAGE_NAME}" in text
+    settings = extract_opencode_plugin_settings(text)
+    owned = bool(settings["owned"])
+    v2_ok = bool(settings["v2_compatible"])
     legacy = (not owned) and (
         "dispatch.py" in text or PRODUCT_PACKAGE_NAME in text or "meta-pc-corp" in text
     )
@@ -647,28 +727,37 @@ def _inspect_opencode_js(path: Path, scope: str) -> dict[str, Any]:
     elif "--harness zcode" in text:
         spoofed = "zcode"
     bridge_alive: bool | None = None
-    if owned:
-        import re
-
-        m = re.search(r'FALLBACK_BRIDGE_PATH\s*=\s*"([^"]+)"', text)
-        if m and not m.group(1).startswith("__"):
-            bridge_alive = Path(m.group(1)).is_file()
+    if owned and settings["bridge_path"]:
+        bridge_alive = Path(str(settings["bridge_path"])).is_file()
     caps = (
         [
+            "permission-evaluate",
             "session-context",
             "pre-tool-use",
             "post-tool-use",
             "pre-compact",
             "operator-dialog-passthrough",
         ]
-        if owned
-        else (["legacy-hook-bridge"] if legacy else [])
+        if (owned and v2_ok)
+        else (
+            [
+                "session-context",
+                "pre-tool-use",
+                "post-tool-use",
+                "pre-compact",
+                "operator-dialog-passthrough",
+            ]
+            if owned
+            else (["legacy-hook-bridge"] if legacy else [])
+        )
     )
     return {
         "harness": "opencode",
         "scope": scope,
         "path": path.as_posix(),
         "managed_by_meta_pc_corp": owned,
+        "api_version": int(settings["api_version"]) if owned else None,
+        "v2_compatible": v2_ok if owned else False,
         "legacy_bridge": legacy,
         "spoofed_identity": spoofed,
         "trust_gated": owned,
@@ -709,6 +798,11 @@ def detect_installed_adapters(
             info = _inspect_opencode_js(entry, "global")
             if info["managed_by_meta_pc_corp"] or info["legacy_bridge"]:
                 adapters.append(info)
+                if info["managed_by_meta_pc_corp"] and not info.get("v2_compatible"):
+                    identity_mismatches.append(
+                        f"global OpenCode plugin ({entry.name}) uses legacy V1 export instead of "
+                        "OpenCode V2 setup(ctx) — re-install with hooks/install.py install-global --harness opencode"
+                    )
                 if info["legacy_bridge"] and info["spoofed_identity"]:
                     identity_mismatches.append(
                         f"global legacy OpenCode plugin ({entry.name}) invokes "
@@ -733,6 +827,11 @@ def detect_installed_adapters(
                 if info["managed_by_meta_pc_corp"] or info["legacy_bridge"]:
                     adapters.append(info)
                     local_configs_present.append(rel)
+                    if info["managed_by_meta_pc_corp"] and not info.get("v2_compatible"):
+                        identity_mismatches.append(
+                            f"local OpenCode plugin ({rel}) uses legacy V1 export instead of "
+                            "OpenCode V2 setup(ctx) — update via update_attic.py or hooks/install.py install --harness opencode"
+                        )
             else:
                 try:
                     text = cfg.read_text(encoding="utf-8", errors="replace")
@@ -818,6 +917,7 @@ __all__ = [
     "MANAGED_COMPONENTS",
     "MANIFEST_FORMAT_VERSION",
     "MANIFEST_RELPATH",
+    "OPENCODE_CLIENT_PLUGIN_RELPATH",
     "PRODUCT_PACKAGE_NAME",
     "SUPPORTED_ADAPTER_HARNESSES",
     "TRUST_REGISTRY_ENV",
@@ -826,6 +926,9 @@ __all__ = [
     "component_for_relpath",
     "compute_source_fingerprint",
     "detect_installed_adapters",
+    "expected_opencode_client_plugin_text",
+    "extract_opencode_plugin_settings",
+    "has_opencode_v2_contract",
     "is_managed_relpath",
     "is_product_package",
     "is_trusted_attic",
@@ -835,6 +938,7 @@ __all__ = [
     "read_package_metadata",
     "register_trusted_attic",
     "render_manifest_json",
+    "render_opencode_client_plugin",
     "sha256_bytes",
     "trust_registry_path",
     "unregister_trusted_attic",

@@ -14,6 +14,7 @@ import json
 import os
 import py_compile
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,13 @@ if str(_FRAMEWORK_ROOT) not in sys.path:
     sys.path.insert(0, str(_FRAMEWORK_ROOT))
 
 from scripts._common import atomic_write_text  # noqa: E402
-from scripts._delivery import detect_installed_adapters  # noqa: E402
+from scripts._delivery import (  # noqa: E402
+    detect_installed_adapters,
+    expected_opencode_client_plugin_text,
+    extract_opencode_plugin_settings,
+    has_opencode_v2_contract,
+    render_opencode_client_plugin,
+)
 from scripts._workpolicy import (  # noqa: E402
     WORK_WRITE_ENV,
     parse_work_policy,
@@ -98,11 +105,54 @@ def _opencode_plugin_template(target_root: Path | None = None) -> Path:
 
 
 def _render_opencode_plugin(bridge_path: Path, red_policy: str, *, template_path: Path) -> str:
-    raw = template_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    return (
-        raw.replace("__META_PC_CORP_BRIDGE_PATH__", bridge_path.as_posix())
-        .replace("__META_PC_CORP_RED_POLICY__", red_policy)
+    return render_opencode_client_plugin(
+        template_path,
+        bridge_path=bridge_path,
+        red_policy=red_policy,
     )
+
+
+def _probe_opencode_client_loader(target_root: Path) -> tuple[str, list[str]]:
+    """Run an isolated live OpenCode loader check against target_root (read-only on user profile)."""
+    opencode_bin = shutil.which("opencode")
+    if not opencode_bin:
+        return "client_unavailable", ["opencode CLI not found on PATH for --probe-opencode-loader"]
+    with tempfile.TemporaryDirectory() as td:
+        home = Path(td) / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env["HOME"] = str(home)
+        env["XDG_CONFIG_HOME"] = str(home / ".config")
+        env["XDG_DATA_HOME"] = str(home / ".local" / "share")
+        env["XDG_CACHE_HOME"] = str(home / ".cache")
+        env["XDG_STATE_HOME"] = str(home / ".local" / "state")
+        try:
+            proc = subprocess.run(
+                [opencode_bin, "debug", "agents", "--standalone", "--log-level", "debug", "--print-logs"],
+                cwd=str(target_root),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
+        except Exception as exc:
+            return "failed", [f"live opencode loader probe failed to execute: {exc}"]
+    log_text = (proc.stderr or "") + "\n" + (proc.stdout or "")
+    load_errors = [
+        line.strip()
+        for line in log_text.splitlines()
+        if "meta-pc-corp.js" in line
+        and ("LoadError" in line or "level=ERROR" in line or "failed to load plugin" in line.lower())
+    ]
+    if proc.returncode != 0:
+        return "failed", [f"opencode debug agents exited rc={proc.returncode}"]
+    if load_errors:
+        return "failed", [f"OpenCode loader rejected meta-pc-corp.js: {load_errors[0][:240]}"]
+    if "meta-pc-corp.js" not in log_text:
+        return "failed", ["OpenCode loader log did not report loading meta-pc-corp.js"]
+    return "verified", []
 
 
 def _config_path(target_root: Path, harness: str) -> Path:
@@ -699,12 +749,14 @@ def _verify_result(
     checks: dict[str, bool],
     errors: list[str],
     identity_info: dict[str, Any] | None = None,
+    client_loader_verified: str = "not_checked",
 ) -> dict[str, object]:
     result: dict[str, object] = {
         "harness": h,
         "ok": all(checks.values()),
         "config": cfg_path.as_posix(),
         "probe_workspace": "target" if has_attic else "tempdir",
+        "client_loader_verified": client_loader_verified,
         "checks": checks,
         "errors": errors,
     }
@@ -715,7 +767,12 @@ def _verify_result(
     return result
 
 
-def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
+def verify_harness(
+    target_root: Path,
+    harness: str,
+    *,
+    probe_client_loader: bool = False,
+) -> dict[str, object]:
     """Verify syntax, installed config shape/marker, and 5 live dry-run probes for ``harness``.
 
     Profile-awareness (Step 21): a preflight parses the DEPLOYED access policy and
@@ -768,40 +825,62 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
     cfg_path = _config_path(target_root, h)
     cli_policy = "ask"
     identity_info: dict[str, Any] | None = None
+    client_loader_verified = "not_checked"
     if not cfg_path.is_file():
         checks["config"] = False
         errors.append(f"missing config file: {cfg_path}")
     elif h == "opencode":
         try:
-            text = cfg_path.read_text(encoding="utf-8")
+            text = cfg_path.read_text(encoding="utf-8").replace("\r\n", "\n")
             marker_ok = f"_owner: {OWNER_MARKER}" in text and "harness: opencode" in text
             if not marker_ok:
                 checks["config"] = False
                 errors.append(f"marker '{OWNER_MARKER}' / 'harness: opencode' absent from {cfg_path}")
             else:
-                import re as _re
-
-                m_rp = _re.search(r'DEFAULT_RED_POLICY\s*=\s*"([^"]+)"', text)
-                if m_rp and m_rp.group(1) in RED_POLICIES:
-                    cli_policy = m_rp.group(1)
-                m_br = _re.search(r'FALLBACK_BRIDGE_PATH\s*=\s*"([^"]+)"', text)
-                stored_bridge = m_br.group(1) if m_br else ""
+                settings = extract_opencode_plugin_settings(text)
+                cli_policy = str(settings["red_policy"])
+                stored_bridge = str(settings["bridge_path"])
                 local_bridge = target_root / ".attic" / "adapters" / "opencode" / "bridge.py"
                 bridge_ok = (bool(stored_bridge) and Path(stored_bridge).is_file()) or local_bridge.is_file()
+                v2_ok = has_opencode_v2_contract(text)
+                checks["v2_api"] = v2_ok
+                if not v2_ok:
+                    errors.append(
+                        f"OpenCode adapter {cfg_path} uses legacy V1 export instead of V2 setup(ctx) — {_REINSTALL_HINT}"
+                    )
+                template = _opencode_plugin_template(target_root)
+                copy_current = True
+                if template.is_file():
+                    expected_text = expected_opencode_client_plugin_text(
+                        target_root,
+                        template,
+                        existing_text=text,
+                        fallback_bridge=_opencode_bridge_path(target_root),
+                    )
+                    copy_current = text == expected_text
+                checks["client_copy_current"] = copy_current
+                if not copy_current:
+                    errors.append(
+                        f"installed client copy {cfg_path} is out of date with {template.as_posix()} — "
+                        "run update_attic.py or hooks/install.py install --harness opencode"
+                    )
                 if not bridge_ok:
-                    checks["config"] = False
                     errors.append(
                         f"dangling stored bridge path '{stored_bridge}' — {_REINSTALL_HINT}"
                     )
-                else:
-                    checks["config"] = True
+                checks["config"] = bool(bridge_ok and v2_ok and copy_current)
                 checks["identity"] = True
                 identity_info = {
                     "shared_surface": False,
                     "stored_identities": ["opencode"],
                     "carried_identity": "opencode",
                     "canonical_shared_identity": None,
+                    "api_version": 2 if v2_ok else 1,
                 }
+                if probe_client_loader:
+                    client_loader_verified, loader_errs = _probe_opencode_client_loader(target_root)
+                    checks["client_loader"] = client_loader_verified == "verified"
+                    errors.extend(loader_errs)
         except Exception as exc:
             checks["config"] = False
             errors.append(f"unreadable OpenCode plugin in {cfg_path}: {exc}")
@@ -880,7 +959,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
                 f"deployed access policy is malformed or missing: {policy.parse_error}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified)
         access_probe = evaluate_session_access(policy, harness=h, model=_PROBE_MODEL)
         if str(access_probe.get("decision")) != "allow":
             checks["access_policy"] = False
@@ -889,7 +968,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
                 f"by the deployed access policy: {access_probe.get('reason')}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified)
         checks["access_policy"] = True
 
         # Probe 1: session-start
@@ -964,7 +1043,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
         if not checks["bash_git_push_block"]:
             errors.append(f"bash git push expected (rc={exp_rc5}, {exp_dec5!r}), got (rc={rc5}, {dec5!r}) {err5}")
 
-    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info)
+    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified)
 
 
 def _reconfigure_streams() -> None:
@@ -1042,7 +1121,13 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--json", action="store_true", help="Emit JSON output")
 
     _add_common(sub.add_parser("install", help="Install harness hooks"), with_policy=True)
-    _add_common(sub.add_parser("verify", help="Verify installed hooks and run dry-run probes"))
+    p_ver = sub.add_parser("verify", help="Verify installed hooks and run dry-run probes")
+    _add_common(p_ver)
+    p_ver.add_argument(
+        "--probe-opencode-loader",
+        action="store_true",
+        help="Run an isolated live `opencode debug agents` loader check for OpenCode (never modifies user profile)",
+    )
     _add_common(sub.add_parser("uninstall", help="Uninstall meta-pc-corp hooks"))
 
     p_ig = sub.add_parser("install-global", help="Install global trust-gated adapter (OpenCode)")
@@ -1167,7 +1252,11 @@ def main(argv: list[str] | None = None) -> int:
 
     # verify
     targets = ALL_HARNESSES if args.harness == "all" else (args.harness,)
-    results = {h: verify_harness(target_root, h) for h in targets}
+    probe_oc = bool(getattr(args, "probe_opencode_loader", False))
+    results = {
+        h: verify_harness(target_root, h, probe_client_loader=(probe_oc and h == "opencode"))
+        for h in targets
+    }
     all_ok = all(bool(r["ok"]) for r in results.values())
     rc = 0 if all_ok else 1
 

@@ -56,9 +56,11 @@ try:
         EXPECTED_MANAGED_SKILLS,
         IDENTITY_MANIFEST_NAME,
         MANIFEST_RELPATH,
+        OPENCODE_CLIENT_PLUGIN_RELPATH,
         PRODUCT_PACKAGE_NAME,
         build_delivery_manifest,
         collect_delivery_items,
+        expected_opencode_client_plugin_text,
         is_managed_relpath as _delivery_is_managed_relpath,
         read_installed_manifest,
         render_manifest_json,
@@ -66,6 +68,7 @@ try:
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
+    from scripts.check_access import parse_access_policy
     from scripts.inspect_attic import (
         MIGRATION_GITIGNORE_LINES,
         MIGRATION_INTENT_RELPATH,
@@ -108,9 +111,11 @@ except ImportError:
         EXPECTED_MANAGED_SKILLS,
         IDENTITY_MANIFEST_NAME,
         MANIFEST_RELPATH,
+        OPENCODE_CLIENT_PLUGIN_RELPATH,
         PRODUCT_PACKAGE_NAME,
         build_delivery_manifest,
         collect_delivery_items,
+        expected_opencode_client_plugin_text,
         is_managed_relpath as _delivery_is_managed_relpath,
         read_installed_manifest,
         render_manifest_json,
@@ -118,6 +123,7 @@ except ImportError:
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
+    from scripts.check_access import parse_access_policy
     from scripts.inspect_attic import (
         MIGRATION_GITIGNORE_LINES,
         MIGRATION_INTENT_RELPATH,
@@ -160,9 +166,66 @@ class SourceCompositionError(ValueError):
     """The source package misses part of the pinned managed inventory."""
 
 
+_MANAGED_CLIENT_ADAPTER_RELPATHS = frozenset({OPENCODE_CLIENT_PLUGIN_RELPATH})
+_OWNER_MARKER_LINE = f"_owner: {PRODUCT_PACKAGE_NAME}"
+
+
 def _is_managed_relpath(relpath: str) -> bool:
     """Explicit allowlist for managed runtime files (.attic/{scripts,skills,hooks,adapters,manifest.json})."""
     return _delivery_is_managed_relpath(relpath)
+
+
+def _is_managed_client_adapter_relpath(relpath: str) -> bool:
+    """Narrow allowlist for managed per-attic client copies (updated ONLY if already owned by meta-pc-corp)."""
+    return relpath in _MANAGED_CLIENT_ADAPTER_RELPATHS
+
+
+def _is_owned_client_adapter_file(path: Path) -> bool:
+    """True strictly when an existing client adapter file carries the meta-pc-corp ownership marker."""
+    if not path.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return _OWNER_MARKER_LINE in text
+
+
+def _is_allowed_update_path(relpath: str, target_res: Path) -> bool:
+    if _is_managed_relpath(relpath):
+        return True
+    if _is_managed_client_adapter_relpath(relpath):
+        return _is_owned_client_adapter_file(target_res / relpath)
+    return False
+
+
+def _policy_upgrade_notices(target_res: Path) -> list[dict[str, str]]:
+    """Read-only upgrade advisories for preserved policies (e.g. v1.3.1 -> v1.4.2 opencode harness)."""
+    notices: list[dict[str, str]] = []
+    access_md = target_res / "policies" / "access.md"
+    if not access_md.is_file():
+        return notices
+    try:
+        policy = parse_access_policy(access_md)
+    except Exception:
+        return notices
+    if policy.parse_error is not None:
+        return notices
+    allowed = {h.strip().lower() for h in policy.allowed_harnesses}
+    if "opencode" not in allowed and "*" not in allowed:
+        notices.append(
+            {
+                "code": "OPENCODE_NOT_IN_ALLOWED_HARNESSES",
+                "path": "policies/access.md",
+                "message": (
+                    "Preserved policies/access.md does not list 'opencode' in allowed_harnesses "
+                    "(expected on workspaces initialized under v1.3.1). Policies are never modified "
+                    "automatically during update; add it explicitly with operator approval via "
+                    ".attic/scripts/manage_policy.py plan --root . --add-harness opencode"
+                ),
+            }
+        )
+    return notices
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -358,6 +421,27 @@ def _plan_managed_diff(
         else:
             unchanged_count += 1
 
+    # Synchronize an ALREADY-INSTALLED managed OpenCode client copy (.opencode/plugins/meta-pc-corp.js)
+    # against the rendered source template, preserving local bridge path and red_policy.
+    # Never creates the file if absent; never modifies foreign user plugins without our marker.
+    oc_client_path = target_res / OPENCODE_CLIENT_PLUGIN_RELPATH
+    oc_template_path = Path(source_repo).resolve() / "adapters" / "opencode" / "plugin.js"
+    if oc_client_path.is_file() and oc_template_path.is_file() and _is_owned_client_adapter_file(oc_client_path):
+        _, cur_oc_text, cur_oc_bytes = _read_normalized_payload(oc_client_path)
+        expected_oc_text = expected_opencode_client_plugin_text(
+            target_res,
+            oc_template_path,
+            existing_text=cur_oc_text,
+        )
+        expected_oc_bytes = expected_oc_text.encode("utf-8")
+        if _sha256_bytes(cur_oc_bytes) != _sha256_bytes(expected_oc_bytes):
+            changed_files.append(OPENCODE_CLIENT_PLUGIN_RELPATH)
+            plan.append(
+                (oc_template_path, OPENCODE_CLIENT_PLUGIN_RELPATH, True, expected_oc_text, expected_oc_bytes)
+            )
+        else:
+            unchanged_count += 1
+
     return plan, changed_files, added_files, unchanged_count
 
 
@@ -515,10 +599,27 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
     inventory = structural_drift_inventory(target_res)
     installed_manifest = verify_manifest_integrity(target_res)
     source_manifest = build_delivery_manifest(pkg)
+    client_adapter_updates = [p for p in changed_files if _is_managed_client_adapter_relpath(p)]
+    client_adapter_notices: list[dict[str, str]] = []
+    oc_client_path = target_res / OPENCODE_CLIENT_PLUGIN_RELPATH
+    if oc_client_path.is_file() and not _is_owned_client_adapter_file(oc_client_path):
+        client_adapter_notices.append(
+            {
+                "code": "FOREIGN_CLIENT_PLUGIN_PRESERVED",
+                "path": OPENCODE_CLIENT_PLUGIN_RELPATH,
+                "message": (
+                    f"Existing {OPENCODE_CLIENT_PLUGIN_RELPATH} lacks '{_OWNER_MARKER_LINE}' marker — "
+                    "preserved untouched as a user-authored adapter."
+                ),
+            }
+        )
     return {
         "status": status,
         "changed_files": changed_files,
         "added_files": added_files,
+        "client_adapter_updates": client_adapter_updates,
+        "client_adapter_notices": client_adapter_notices,
+        "policy_notices": _policy_upgrade_notices(target_res),
         "unchanged_count": unchanged_count,
         "source_resolved": str(pkg),
         "source_fingerprint": _source_fingerprint(sources),
@@ -544,12 +645,14 @@ def _rollback_applied(
 ) -> None:
     for entry in reversed(applied_entries):
         rel = str(entry["path"])
-        if not _is_managed_relpath(rel):
+        if not (_is_managed_relpath(rel) or (_is_managed_client_adapter_relpath(rel) and entry.get("existed"))):
             continue
         dest = target_res / rel
         if entry["existed"]:
             snap_file = snapshot_dir / str(entry["snapshot_file"])
             raw = snap_file.read_bytes()
+            if _is_managed_client_adapter_relpath(rel) and _OWNER_MARKER_LINE.encode("utf-8") not in raw:
+                continue
             try:
                 atomic_write_text(dest, raw.decode("utf-8").replace("\r\n", "\n"))
             except UnicodeDecodeError:
@@ -626,6 +729,8 @@ def apply_update(
             "status": "UP_TO_DATE",
             "updated_files": [],
             "added_files": [],
+            "client_adapter_updates": [],
+            "policy_notices": _policy_upgrade_notices(target_res),
             "journal_path": None,
             "source_resolved": str(pkg),
             "re_planned": check_report is None,
@@ -693,6 +798,8 @@ def _apply_update_locked(
                 "status": "UP_TO_DATE",
                 "updated_files": [],
                 "added_files": [],
+                "client_adapter_updates": [],
+                "policy_notices": _policy_upgrade_notices(target_res),
                 "journal_path": None,
                 "source_resolved": str(pkg_locked),
                 "re_planned": check_report is None,
@@ -710,7 +817,7 @@ def _apply_update_locked(
     snapshot_dir = target_res / snapshot_rel
     journal_entries: list[dict[str, Any]] = []
     for _, dest_rel, _, _, _ in plan:
-        if not _is_managed_relpath(dest_rel):
+        if not _is_allowed_update_path(dest_rel, target_res):
             return {"status": "REFUSED_PATH", "reason": f"non-managed path blocked: {dest_rel}"}
         dest_path = target_res / dest_rel
         if dest_path.is_file():
@@ -773,14 +880,24 @@ def _apply_update_locked(
             "journal_path": journal_rel,
         }
 
-    return {
+    client_adapter_updates = [p for p in changed_files if _is_managed_client_adapter_relpath(p)]
+    out_res: dict[str, object] = {
         "status": "UPDATED",
         "updated_files": changed_files,
         "added_files": added_files,
+        "client_adapter_updates": client_adapter_updates,
+        "policy_notices": _policy_upgrade_notices(target_res),
         "journal_path": journal_rel,
         "source_resolved": source_resolved,
         "re_planned": re_planned,
     }
+    if client_adapter_updates:
+        out_res["client_reload_note"] = (
+            "Managed client adapter copy was updated ("
+            + ", ".join(client_adapter_updates)
+            + "); restart OpenCode and verify the loaded plugin version."
+        )
+    return out_res
 
 
 @workspace_lock
@@ -836,11 +953,18 @@ def restore_update(target: Path, journal_path: Path, *, confirm: bool = False) -
             rel = normalize_relpath(entry["path"], target_res)
         except ValueError as exc:
             return {"status": "REFUSED_PATH", "reason": f"path traversal in journal: {exc}"}
-        if not _is_managed_relpath(rel):
+        is_client_adapter = _is_managed_client_adapter_relpath(rel)
+        if not (_is_managed_relpath(rel) or is_client_adapter):
             return {
                 "status": "REFUSED_PATH",
                 "path": rel,
                 "reason": f"inviolable guard blocked non-managed path in journal: {rel}",
+            }
+        if is_client_adapter and not entry.get("existed"):
+            return {
+                "status": "REFUSED_PATH",
+                "path": rel,
+                "reason": f"client adapter entry must reference a previously existing owned copy: {rel}",
             }
         snap_file: Path | None = None
         if entry.get("existed"):
@@ -854,6 +978,20 @@ def restore_update(target: Path, journal_path: Path, *, confirm: bool = False) -
                 return {"status": "REFUSED_PATH", "reason": "snapshot traversal rejected"}
             if not snap_file.is_file():
                 return {"status": "ERROR", "reason": f"snapshot file missing: {s_file_rel}"}
+            if is_client_adapter:
+                if not _is_owned_client_adapter_file(snap_file):
+                    return {
+                        "status": "REFUSED_PATH",
+                        "path": rel,
+                        "reason": f"refusing to restore client adapter snapshot lacking '{_OWNER_MARKER_LINE}' marker: {rel}",
+                    }
+                dest_existing = target_res / rel
+                if dest_existing.is_file() and not _is_owned_client_adapter_file(dest_existing):
+                    return {
+                        "status": "REFUSED_PATH",
+                        "path": rel,
+                        "reason": f"refusing to overwrite foreign user plugin lacking '{_OWNER_MARKER_LINE}' marker: {rel}",
+                    }
         validated.append({"path": rel, "existed": bool(entry.get("existed")), "snap_file": snap_file})
 
     restored_files: list[str] = []

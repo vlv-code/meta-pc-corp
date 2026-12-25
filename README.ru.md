@@ -85,9 +85,9 @@
 
 2. **Инициализируйте автономный чердак в выбранной пустой папке (`<attic-dir>`):**
    ```bash
-   python "<package-dir>/scripts/init_attic.py" --target "<attic-dir>" --harness <harness> --access-profile corp-strict --install-hooks --json
+   python "<package-dir>/scripts/init_attic.py" --target "<attic-dir>" --harness <harness> --current-model "<active-model>" --access-profile corp-strict --install-hooks --hooks-mode required --json
    ```
-   Поддерживаемые `--harness`: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `opencode`, `generic`. Флаг `--install-hooks` подключает и проверяет хуки выбранной среды **после** создания книги и локального `.attic/hooks/` (без него работает автономный CLI-режим).
+   Поддерживаемые `--harness`: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `opencode`, `generic`. Всегда передавайте `--current-model "<active-model>"` (и `--allow-model "<active-model>"` при согласовании корпоративной модели вне `local/*`), чтобы совместимость модели проверялась до записи файлов. Для обязательных хуков передавайте **оба** флага — `--install-hooks` и `--hooks-mode required` (для автономного CLI-режима без хуков опустите `--install-hooks` и оставьте `--hooks-mode optional`). В OpenCode загрузку плагина клиентом проверяйте отдельно через `opencode debug agents --standalone --log-level debug --print-logs` (или `hooks/install.py verify --harness opencode --probe-opencode-loader`).
 
 3. **Откройте `<attic-dir>` в агенте — запись и поиск в следующем чате:**
    ```bash
@@ -101,7 +101,7 @@
 4. **Повседневные сценарии (повторный init, второй клиент, автономность, обновления, отключение):**
    - **Добавить второй клиент:** повторный `init_attic.py --target "<attic-dir>" --harness <second-harness> --confirm-write` регистрирует среду и сохраняет страницы, политики и установленную версию без необъявленного update.
    - **Автономная работа:** после инициализации `<attic-dir>` работает из локальных `.attic/scripts/`, `.attic/hooks/`, `.attic/adapters/` даже после удаления временного checkout.
-   - **Двухуровневое обновление:** обновление пакета `<package-dir>` не меняет существующие Чердаки; обновление конкретного экземпляра выполняется через `update-attic` (`check -> apply --check-report`, откат через `restore`).
+   - **Двухуровневое обновление:** обновление пакета `<package-dir>` не меняет существующие Чердаки; обновление конкретного экземпляра запускайте скриптом `python "<package-dir>/scripts/update_attic.py"` из **нового проверенного пакета** (`check` → сохранить отчёт → `apply --check-report`, откат через `restore`; также обновляет установленную управляемую копию `.opencode/plugins/meta-pc-corp.js`). При переходе с `v1.3.1` отдельно проверьте `policy_notices` и допуск `opencode` в `policies/access.md` через `.attic/scripts/manage_policy.py`.
    - **Отключить интеграцию без потери данных:** `python "<attic-dir>/.attic/hooks/install.py" uninstall --harness <harness> --target "<attic-dir>"` (и `uninstall-global --harness opencode` для глобального адаптера). Простое обсуждение или вопрос «почему» не запускают перенос, удаление или миграцию.
 
 ---
