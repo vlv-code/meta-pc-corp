@@ -114,7 +114,7 @@ jobs:
           # item "bot-identity workflow fix"): public-safe noreply class
           # replaces the localhost domain (weak_spots open flag L113-114).
           git config user.name "sync-dist-bot"
-          git config user.email "194662661+vlv-code@users.noreply.github.com"
+          git config user.email "194662661+vlv-code@users.noreply.github.com"  # PRIVACY-WAIVE: EMAIL (public-safe noreply class; adjudicated A29 bot-identity fix)
           # A24 #5: --source is the PINNED SHA — the script resolves it to the
           # same sha and records `Source: <sha> @ <sha>` in the commit (the
           # commit's source record IS the tested revision).
