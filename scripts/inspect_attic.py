@@ -9,7 +9,6 @@ the ``update_attic`` migration surface.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -21,6 +20,7 @@ try:
     from scripts._delivery import (
         build_delivery_manifest,
         is_product_package,
+        read_normalized_payload,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import (
@@ -38,6 +38,7 @@ except ImportError:
     from scripts._delivery import (
         build_delivery_manifest,
         is_product_package,
+        read_normalized_payload,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import (
@@ -351,10 +352,6 @@ def _workability_assessment(
     }
 
 
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _compare_deployed_code(
     target_res: Path, source_res: Path, issues: list[str]
 ) -> dict[str, object]:
@@ -378,7 +375,15 @@ def _compare_deployed_code(
             if not dep.is_file():
                 drifted.append(src.name)
                 continue
-            if _sha256_file(dep) != _sha256_file(src):
+            # EOL/X1: deployed code is stored LF-normalized (init delivery
+            # writes normalized payloads); the source worktree may carry
+            # CRLF under core.autocrlf=true. Compare NORMALIZED payloads -
+            # the established platform-stable hashing form (verify_package
+            # hashes the same way) - so checkout line-ending artifacts never
+            # count as drift; true content drift still does.
+            _, _, dep_norm = read_normalized_payload(dep)
+            _, _, src_norm = read_normalized_payload(src)
+            if dep_norm != src_norm:
                 drifted.append(src.name)
     except OSError as exc:
         issues.append(f"code-vs-source comparison degraded: {exc}")

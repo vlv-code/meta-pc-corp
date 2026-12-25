@@ -505,7 +505,12 @@ def trust_registry_path() -> Path:
 
 
 def _canonical_key(target_root: Path) -> str:
-    return os.path.normcase(Path(target_root).resolve().as_posix())
+    # X-binding: MUST match adapters/opencode/plugin.js canonicalKey -
+    # POSIX separators, case-folded on Windows. os.path.normcase is NOT
+    # cross-language stable (it rewrites "/" to "\" on Windows), which
+    # breaks trust-registry lookups across the Python/JS boundary.
+    resolved = Path(target_root).resolve().as_posix()
+    return resolved.lower() if os.name == "nt" else resolved
 
 
 def _load_trust_registry() -> dict[str, Any]:
