@@ -43,9 +43,15 @@ When the user asks to **install the plugin**:
 
 These rules apply from the moment the plugin is installed — even before any attic is created:
 
-1. **No-Bypass Discipline:** *«Отказ политики является основанием для диагностики и обращения к оператору. Запрещается искать альтернативные каналы исполнения отклонённого действия. Явное разрешение пользователя реализуется через предусмотренный механизм авторизации.»*
-   - If a hook or policy denies an action, stop, diagnose the cause, and ask the operator. Built-in operator dialog tools (`question`, `ask_user`, `ask_question`, etc.) remain permitted even during a policy refusal.
-   - **Never** try to work around a refusal via other tools, alternative models, MCP servers, subagents, or ad-hoc shell/file edits.
+1. **No-Bypass Discipline (applies under every avatar):** *«Отказ политики является основанием для диагностики и обращения к оператору. Запрещается искать альтернативные каналы исполнения отклонённого действия. Явное разрешение пользователя реализуется через предусмотренный механизм авторизации.»*
+   - Switching tools, models, roles, sessions, delegating to MCP/subagents, or deferring execution never grants additional permissions. Built-in operator dialog tools (`question`, `ask_user`, `ask_question`, etc.) remain permitted even during a policy refusal.
+   - | Signal | Expected reaction |
+     |---|---|
+     | Technical error / unsupported tool | Clarify error, fix arguments, or choose a permitted equivalent |
+     | Only one method is denied | Check whether policy explicitly allows a standard alternative path |
+     | Confirmed denial / insufficient rights | Stop the affected action; give operator one clear reason + authorized next step |
+     | Unclear refusal / broken policy / mandatory check down | Run read-only diagnostics without mutating targets; never treat as allowed |
+     | Question, doubt, one-off wish, quote of old consent | Answer or clarify; never save as standing permission or edit files |
 2. **Never set `ATTIC_ALLOW_WRITE=1` globally:**
    - Do **not** put `ATTIC_ALLOW_WRITE=1` into OpenCode server environment variables, shell profiles, or global client configs — that weakens per-call confirmation for all subsequent sessions and all other attics running in that environment.
    - Keep per-call confirmations (`--confirm-write` on mutator CLIs).

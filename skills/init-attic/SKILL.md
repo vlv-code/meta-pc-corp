@@ -12,6 +12,7 @@ description: Initialize or non-destructively register a harness on a standalone 
 - The user explicitly asks to initialize a corporate operations attic ("Чердак") in the current folder or an explicitly named target directory (NEVER during plugin installation — plugin installation is separate and stops before init).
 - An existing attic needs a second harness registered (`HEALTHY_NEW_HARNESS`) or non-destructive recovery (`PARTIAL_CORRUPTED`).
 - The user wants to generate or refresh `knowledge/environment/host-profile.md` via `--probe-host`.
+- The user explicitly asks to configure or update only the local companion persona/voice (`personalization/avatar.md`, e.g. «настрой только аватар») on an existing attic without re-deploying runtime.
 
 ## Responsibility Boundaries
 
@@ -24,6 +25,9 @@ description: Initialize or non-destructively register a harness on a standalone 
   - Installing and verifying hooks for the single active harness **after** the attic structure and local runtime exist (`--install-hooks`).
 - **Must NOT do:**
   - Run automatically during plugin installation, even when the current directory is empty.
+  - Ask persona/avatar questions during Stage 1 plugin installation (personalization belongs strictly to `init-attic` or explicit re-configuration inside an attic).
+  - Save temporary session wishes («сегодня покороче», «без иронии»), answers to «почему», inferred profession guesses, secrets, addresses, or third-party data into `personalization/avatar.md`, or overwrite `personalization/avatar.md` without showing the exact preview and obtaining explicit consent via `pref_ledger.py set --page avatar --personalization`.
+  - Treat the avatar name as `personalization/identity.md` (instance ID) or let persona tone weaken policies/boundaries.
   - Pick an example path from documentation (e.g. `~/corp-attic`) or auto-create a child folder without explicit user instruction.
   - Claim that OpenCode (or any already-detected harness) is unsupported without checking `hooks/install.py detect` first.
   - Install hooks before `init_attic.py` creates the attic or recommend `--harness all` by default.
@@ -52,6 +56,14 @@ description: Initialize or non-destructively register a harness on a standalone 
    - *Current model:* «Вы сейчас работаете в `<harness>` с моделью `<active-model>`. Разрешить этой модели работать с этим Чердаком? (Если модель запущена на корпоративном сервере, можно также указать его адрес.)» (English: "You are using `<harness>` with model `<active-model>`. Allow this model in this attic? Optionally add your corporate inference URL.")
    - *Automatic checks (hooks):* «Подключить автоматическую защиту (хуки) для `<harness>`? Рекомендую только текущую среду — остальные можно подключить позже.» (English: "Enable automatic guard hooks for `<harness>`? Recommended: current harness only — others can be added later.")
    - *Strict mode & host notes:* «Оставить строгий корпоративный режим по умолчанию (облачные модели запрещены, отправка наружу выключена) и нужно ли снять краткую сводку об ОС/инструментах этой машины?» (English: "Keep strict corporate defaults (no external models, no outbound push) and optionally record basic host OS/tool metadata?")
+   - *Optional onboarding depth (user may skip any time):*
+     - **Fast (default):** neutral communication style, ready book immediately; personalization can be added later.
+     - **Personalized (opt-in):** after the book is verified `OK`, run a brief voice interview (work focus, preferred companion role/address/tone, 2 quick calibration examples on familiar admin situations — see `docs/personalization/calibration.ru.md` in dev repo), show the exact resulting `personalization/avatar.md` (target ≤ 30 lines, ~2 KB UTF-8, real `last_verified` date, observable behaviors rather than vague adjectives), and save ONLY after explicit approval via:
+       ```bash
+       python .attic/scripts/pref_ledger.py set --root "<abs-target>" --page avatar --content-file "<draft-path>" --personalization --json
+       ```
+     - **Extended (opt-in):** optional additional harnesses, agreed script/doc import locations, or voluntary team-sharing discussion (`push_policy` stays `disabled` by default in both profiles).
+   - **Avatar-only mode («настрой только аватар» on an existing attic):** read existing `personalization/avatar.md` + `pref_ledger.py list`, agree changes, show exact diff/preview, and save via `pref_ledger.py set --page avatar --personalization` without touching runtime or policies.
 5. **Run the single transactional initialization plan with explicit `--target` and `--current-model`:**
    ```bash
    python "<package-root>/scripts/init_attic.py" --target "<abs-target>" --harness <harness> --current-model "<active-model>" [--current-endpoint "<url>"] --access-profile corp-strict [--allow-model "<pattern>"] [--allow-endpoint "<url>"] [--probe-host] [--install-hooks --red-policy ask] --json
