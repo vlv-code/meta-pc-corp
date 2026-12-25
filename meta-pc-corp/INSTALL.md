@@ -1,0 +1,80 @@
+# Installing `meta-pc-corp` (Plugin First, Attic Later)
+
+> **Architectural rule:** Installing the **`meta-pc-corp`** plugin and initializing an attic ("Чердак") are **two separate user actions**. One installed plugin serves **zero, one, or many** independent attics.
+
+| User intent | What happens | Where the action stops |
+|---|---|---|
+| **Install plugin** (`"Install plugin https://github.com/vlv-code/meta-pc-corp"`) | Detects harness, installs package + 11 skills into client storage, verifies dependencies & `init-attic` availability | **Stops here.** Current working directory is untouched. No `.attic/`, no local hooks, no target folder chosen |
+| **Initialize an attic** (`"Run init-attic here"`) | Pins current working folder (or explicit path), agrees profile/models/hooks, deploys autonomous book + local runtime, binds and verifies hooks for the chosen harness | Verified autonomous attic in that folder (or an honest incomplete report with exact next steps) |
+| **Update plugin** (`"Update plugin"`) | Updates the client package and verifies skill discovery | Existing attics and their policies are untouched |
+| **Update an attic** (`"Run update-attic"`) | Runs `check -> apply` (with journal & rollback) on managed files of one chosen attic | Only that attic's managed runtime changes |
+
+---
+
+## Mandatory Rules for Agents Installing the Plugin (Stage 1)
+
+When the user asks to **install the plugin**:
+
+1. **NEVER run `init-attic` automatically** — not even when the current working directory is empty.
+2. **NEVER choose a folder from README examples** (paths like `~/corp-attic` in manuals are illustrative only).
+3. **NEVER store the current project folder as a "last target"** or inject attic-specific paths/rules into global client instructions.
+4. **Distinguish three paths at all times:**
+   - `<package-root>` — where the installed plugin package lives (contains `plugin.json`, `INSTALL.md`, `scripts/`, `skills/`, `hooks/`, `adapters/`, `templates/`);
+   - `<session-cwd>` — the user's current working directory (must remain byte-identical during plugin installation);
+   - `<attic-root>` — chosen later when the user explicitly invokes `init-attic`.
+5. **Keep the full package intact** in the client's native plugin storage (or client skills/apps directory if no native plugin store exists) so that removing any temporary checkout leaves a fresh process able to run `init-attic`. Never leave a permanent clone inside user project directories on your own initiative.
+6. **Verify the package before finishing:**
+   ```bash
+   python "<package-root>/scripts/check_package.py" --package "<package-root>" --json
+   ```
+   Confirm Python 3.10+, package identity (`meta-pc-corp`), 11 skills, templates, hooks, and adapters. Do not alter system-wide settings, global models, permissions, or foreign hooks.
+7. **Distinguish verification levels honestly:**
+   - *Files available* (package present on disk and verified by `check_package.py`);
+   - *Client discovered skills* (client recognizes `init-attic` and the other 10 skills);
+   - *Restart required* (if the client reloads plugins/skills only in a new session).
+8. **Stop with this concise confirmation once installation succeeds:**
+   - RU: `Плагин установлен. Доступны 11 навыков. Открой нужную папку и вызови init-attic.`
+   - EN: `Plugin installed. 11 skills are available. Open the target folder and invoke init-attic.`
+   Add any factual client limitations (for example, if a restart is required or native hooks are unavailable).
+
+---
+
+## Per-Harness Plugin Installation
+
+All 11 skills use attic-scoped names (`init-attic`, `scan-attic`, `curate-attic`, `tune-attic`, `harvest-artifact`, `export-sanitized`, `ground-attic`, `record-experience`, `triage-attic`, `update-attic`, `push-to-hive-attic`) with zero overlap against `meta-project`. Outside an initialized attic, skills that require a book return a brief message and suggest running `init-attic` — they never auto-initialize or scrape corporate data from ordinary folders.
+
+| Harness | Native plugin / skill install | Global hook/adapter rule |
+|---|---|---|
+| **Claude Code** | Install from marketplace/plugin root (`.claude-plugin/plugin.json` + `marketplace.json`) | Per-attic hooks configured later by `init-attic` (`.claude/settings.json`) |
+| **ZCode** | Install from `.claude-plugin/plugin.json` | Shares `.claude/settings.json` surface; configured later by `init-attic` |
+| **Antigravity** | Install product package root (`plugin.json` + `hooks.json`) | Per-attic `.attic/hooks.json` configured later by `init-attic` |
+| **Codex** | Register package `skills/` in client skill path (keep full package together) | Per-attic `.codex/hooks.json` configured later by `init-attic` |
+| **Gemini CLI** | Install extension from `gemini-extension.json` | Per-attic `.gemini/settings.json` configured later by `init-attic` |
+| **Cursor** | Install plugin from `.cursor-plugin/plugin.json` | Per-attic `.cursor/hooks.json` configured later by `init-attic` |
+| **GitHub Copilot** | Register skills from package `skills/` | Per-attic `.github/hooks/meta-pc-corp.json` configured later by `init-attic` |
+| **OpenCode (v2.5.1+)** | Copy/link package into client storage and register `skills/`; optional global plugin via `python "<package-root>/hooks/install.py" install-global --harness opencode` | Global OpenCode adapter is **trust-gated** and silent outside trusted attics (zero Python spawns in ordinary folders; no hardcoded attic paths) |
+| **Unknown / Base CLI** | Place the unpacked release archive in a user tools directory and run `check_package.py` | Full local CLI works without client plugins (`Base Fallback Mode`); state clearly if native hooks are unsupported |
+
+---
+
+## Stage 2 — Creating an Attic Later (`init-attic`)
+
+Open the desired empty folder in a new or existing chat and ask:
+
+> Запусти init-attic в текущей папке. Согласуй настройки, разверни Чердак и проверь интеграцию с этой средой.
+
+Or via manual CLI (always pass `--target` explicitly — never rely on process cwd after `cd` into the package):
+
+```bash
+python "<package-root>/scripts/init_attic.py" --target "<attic-root>" --harness <harness> --access-profile corp-strict --install-hooks --json
+```
+
+Hooks are installed **only after** the attic structure and local runtime (`.attic/hooks/`, `.attic/adapters/`, `.attic/manifest.json`) are created, and only for the chosen `--harness` (never `--harness all` by default). Once initialized, the attic is autonomous: removing a temporary checkout does not break daily CLI or local hook operation.
+
+---
+
+## Two-Tier Updates & Clean Removal
+
+- **Update the plugin package:** replace/update `<package-root>` using your client's package mechanism. Existing attics keep their installed runtime and policies unchanged.
+- **Update one attic:** from inside `<attic-root>`, run `update-attic` (`check -> apply --check-report`, with journaled `restore`).
+- **Disable integration without losing data:** remove only plugin hooks/adapter (`python "<attic-root>/.attic/hooks/install.py" uninstall --harness <harness> --target "<attic-root>"`, and for global OpenCode `uninstall-global --harness opencode`). Your knowledge pages, books, policies, and unrelated client settings remain untouched.

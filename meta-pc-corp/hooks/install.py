@@ -44,6 +44,7 @@ ALL_HARNESSES = (
     "gemini",
     "cursor",
     "copilot",
+    "opencode",
 )
 DEDUP_ALL_HARNESSES = (
     "claude-code",
@@ -52,6 +53,7 @@ DEDUP_ALL_HARNESSES = (
     "gemini",
     "cursor",
     "copilot",
+    "opencode",
 )
 RED_POLICIES = ("ask", "force_ask", "deny")
 
@@ -65,8 +67,41 @@ RED_POLICIES = ("ask", "force_ask", "deny")
 _PROBE_MODEL = "local/attic-verify"
 
 
-def _dispatch_script_path() -> Path:
+def _dispatch_script_path(target_root: Path | None = None) -> Path:
+    """Resolve the dispatcher path, preferring the attic's autonomous local runtime (W3 #4)."""
+    if target_root is not None:
+        local_dispatch = (Path(target_root).resolve() / ".attic" / "hooks" / "dispatch.py").resolve()
+        if local_dispatch.is_file():
+            return local_dispatch
     return (Path(__file__).resolve().parent / "dispatch.py").resolve()
+
+
+def _opencode_bridge_path(target_root: Path | None = None) -> Path:
+    if target_root is not None:
+        local_bridge = (
+            Path(target_root).resolve() / ".attic" / "adapters" / "opencode" / "bridge.py"
+        ).resolve()
+        if local_bridge.is_file():
+            return local_bridge
+    return (_FRAMEWORK_ROOT / "adapters" / "opencode" / "bridge.py").resolve()
+
+
+def _opencode_plugin_template(target_root: Path | None = None) -> Path:
+    if target_root is not None:
+        local_js = (
+            Path(target_root).resolve() / ".attic" / "adapters" / "opencode" / "plugin.js"
+        ).resolve()
+        if local_js.is_file():
+            return local_js
+    return (_FRAMEWORK_ROOT / "adapters" / "opencode" / "plugin.js").resolve()
+
+
+def _render_opencode_plugin(bridge_path: Path, red_policy: str, *, template_path: Path) -> str:
+    raw = template_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    return (
+        raw.replace("__META_PC_CORP_BRIDGE_PATH__", bridge_path.as_posix())
+        .replace("__META_PC_CORP_RED_POLICY__", red_policy)
+    )
 
 
 def _config_path(target_root: Path, harness: str) -> Path:
@@ -83,6 +118,8 @@ def _config_path(target_root: Path, harness: str) -> Path:
         return target_root / ".cursor" / "hooks.json"
     if h == "copilot":
         return target_root / ".github" / "hooks" / "meta-pc-corp.json"
+    if h == "opencode":
+        return target_root / ".opencode" / "plugins" / "meta-pc-corp.js"
     raise ValueError(f"unsupported harness: {harness}")
 
 
@@ -151,8 +188,10 @@ def _dispatch_cmd(
     event: str,
     red_policy: str | None = None,
     python_bin: str = "python",
+    *,
+    target_root: Path | None = None,
 ) -> str:
-    dispatch_posix = _dispatch_script_path().as_posix()
+    dispatch_posix = _dispatch_script_path(target_root).as_posix()
     cmd = f'{python_bin} "{dispatch_posix}" --harness {harness} --event {event}'
     if event == "pre-tool-use" and red_policy:
         cmd += f" --red-policy {red_policy}"
@@ -163,6 +202,16 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
     """Install hooks idempotently for ``harness`` under ``target_root``."""
     h = harness.strip().lower()
     cfg_path = _config_path(target_root, h)
+
+    if h == "opencode":
+        template = _opencode_plugin_template(target_root)
+        if not template.is_file():
+            raise ValueError(f"OpenCode adapter template not found: {template.as_posix()}")
+        bridge = _opencode_bridge_path(target_root)
+        rendered = _render_opencode_plugin(bridge, red_policy, template_path=template)
+        atomic_write_text(cfg_path, rendered)
+        return cfg_path
+
     data = _load_json_object(cfg_path)
 
     if h in ("claude-code", "zcode"):
@@ -173,28 +222,28 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
         hooks["SessionStart"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("SessionStart", [])),
             None,
-            {"type": "command", "command": _dispatch_cmd(h, "session-start"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "session-start", target_root=target_root), "_owner": OWNER_MARKER},
         )
         pre = _clean_hook_entries(hooks.get("PreToolUse", []))
         pre = _append_nested_hook(
             pre,
             "Edit|Write|MultiEdit",
-            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root), "_owner": OWNER_MARKER},
         )
         hooks["PreToolUse"] = _append_nested_hook(
             pre,
             "Bash",
-            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root), "_owner": OWNER_MARKER},
         )
         hooks["PostToolUseFailure"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("PostToolUseFailure", [])),
             None,
-            {"type": "command", "command": _dispatch_cmd(h, "post-tool-use-failure"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "post-tool-use-failure", target_root=target_root), "_owner": OWNER_MARKER},
         )
         hooks["PreCompact"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("PreCompact", [])),
             None,
-            {"type": "command", "command": _dispatch_cmd(h, "pre-compact"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-compact", target_root=target_root), "_owner": OWNER_MARKER},
         )
 
     elif h == "antigravity":
@@ -203,30 +252,30 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
             group = {}
 
         start = _clean_hook_entries(group.get("SessionStart", []))
-        start.append({"type": "command", "command": _dispatch_cmd(h, "session-start"), "_owner": OWNER_MARKER})
+        start.append({"type": "command", "command": _dispatch_cmd(h, "session-start", target_root=target_root), "_owner": OWNER_MARKER})
         group["SessionStart"] = start
 
         pre = _clean_hook_entries(group.get("PreToolUse", []))
         pre = _append_nested_hook(
             pre,
             "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content",
-            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root), "_owner": OWNER_MARKER},
         )
         group["PreToolUse"] = _append_nested_hook(
             pre,
             "run_command",
-            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root), "_owner": OWNER_MARKER},
         )
 
         post = _clean_hook_entries(group.get("PostToolUse", []))
         group["PostToolUse"] = _append_nested_hook(
             post,
             "*",
-            {"type": "command", "command": _dispatch_cmd(h, "post-tool-use"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "post-tool-use", target_root=target_root), "_owner": OWNER_MARKER},
         )
 
         pre_inv = _clean_hook_entries(group.get("PreInvocation", []))
-        pre_inv.append({"type": "command", "command": _dispatch_cmd(h, "pre-invocation"), "_owner": OWNER_MARKER})
+        pre_inv.append({"type": "command", "command": _dispatch_cmd(h, "pre-invocation", target_root=target_root), "_owner": OWNER_MARKER})
         group["PreInvocation"] = pre_inv
 
         data[AG_GROUP_KEY] = group
@@ -239,28 +288,28 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
         hooks["SessionStart"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("SessionStart", [])),
             None,
-            {"type": "command", "command": _dispatch_cmd(h, "session-start"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "session-start", target_root=target_root), "_owner": OWNER_MARKER},
         )
         pre = _clean_hook_entries(hooks.get("PreToolUse", []))
         pre = _append_nested_hook(
             pre,
             "apply_patch|Write|Edit",
-            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root), "_owner": OWNER_MARKER},
         )
         hooks["PreToolUse"] = _append_nested_hook(
             pre,
             "Bash",
-            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root), "_owner": OWNER_MARKER},
         )
         hooks["PostToolUseFailure"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("PostToolUseFailure", [])),
             None,
-            {"type": "command", "command": _dispatch_cmd(h, "post-tool-use-failure"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "post-tool-use-failure", target_root=target_root), "_owner": OWNER_MARKER},
         )
         hooks["PreCompact"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("PreCompact", [])),
             None,
-            {"type": "command", "command": _dispatch_cmd(h, "pre-compact"), "_owner": OWNER_MARKER},
+            {"type": "command", "command": _dispatch_cmd(h, "pre-compact", target_root=target_root), "_owner": OWNER_MARKER},
         )
 
     elif h == "gemini":
@@ -271,7 +320,7 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
         hooks["SessionStart"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("SessionStart", [])),
             "startup",
-            {"name": f"{OWNER_MARKER}-session-start", "type": "command", "command": _dispatch_cmd(h, "session-start")},
+            {"name": f"{OWNER_MARKER}-session-start", "type": "command", "command": _dispatch_cmd(h, "session-start", target_root=target_root)},
         )
         hooks["BeforeTool"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("BeforeTool", [])),
@@ -279,13 +328,13 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
             {
                 "name": f"{OWNER_MARKER}-boundary-gate",
                 "type": "command",
-                "command": _dispatch_cmd(h, "pre-tool-use", red_policy),
+                "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root),
             },
         )
         hooks["AfterTool"] = _append_nested_hook(
             _clean_hook_entries(hooks.get("AfterTool", [])),
             "*",
-            {"name": f"{OWNER_MARKER}-after-tool", "type": "command", "command": _dispatch_cmd(h, "post-tool-use")},
+            {"name": f"{OWNER_MARKER}-after-tool", "type": "command", "command": _dispatch_cmd(h, "post-tool-use", target_root=target_root)},
         )
 
     elif h == "cursor":
@@ -295,14 +344,14 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
             raise ValueError(f"'hooks' in {cfg_path} must be a JSON object")
 
         start = _clean_hook_entries(hooks.get("sessionStart", []))
-        start.append({"command": _dispatch_cmd(h, "session-start"), "_owner": OWNER_MARKER})
+        start.append({"command": _dispatch_cmd(h, "session-start", target_root=target_root), "_owner": OWNER_MARKER})
         hooks["sessionStart"] = start
 
         pre = _clean_hook_entries(hooks.get("preToolUse", []))
         pre.append(
             {
                 "matcher": "Write|Edit|StrReplace|Shell",
-                "command": _dispatch_cmd(h, "pre-tool-use", red_policy),
+                "command": _dispatch_cmd(h, "pre-tool-use", red_policy, target_root=target_root),
                 "failClosed": True,
                 "_owner": OWNER_MARKER,
             }
@@ -310,7 +359,7 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
         hooks["preToolUse"] = pre
 
         post = _clean_hook_entries(hooks.get("postToolUse", []))
-        post.append({"command": _dispatch_cmd(h, "post-tool-use"), "_owner": OWNER_MARKER})
+        post.append({"command": _dispatch_cmd(h, "post-tool-use", target_root=target_root), "_owner": OWNER_MARKER})
         hooks["postToolUse"] = post
 
     elif h == "copilot":
@@ -323,8 +372,8 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
         start.append(
             {
                 "type": "command",
-                "bash": _dispatch_cmd(h, "session-start", python_bin="python3"),
-                "powershell": _dispatch_cmd(h, "session-start", python_bin="python"),
+                "bash": _dispatch_cmd(h, "session-start", python_bin="python3", target_root=target_root),
+                "powershell": _dispatch_cmd(h, "session-start", python_bin="python", target_root=target_root),
                 "_owner": OWNER_MARKER,
             }
         )
@@ -334,8 +383,8 @@ def install_harness(target_root: Path, harness: str, *, red_policy: str = "ask")
         pre.append(
             {
                 "type": "command",
-                "bash": _dispatch_cmd(h, "pre-tool-use", red_policy, python_bin="python3"),
-                "powershell": _dispatch_cmd(h, "pre-tool-use", red_policy, python_bin="python"),
+                "bash": _dispatch_cmd(h, "pre-tool-use", red_policy, python_bin="python3", target_root=target_root),
+                "powershell": _dispatch_cmd(h, "pre-tool-use", red_policy, python_bin="python", target_root=target_root),
                 "_owner": OWNER_MARKER,
             }
         )
@@ -351,6 +400,16 @@ def uninstall_harness(target_root: Path, harness: str) -> dict[str, object]:
     cfg_path = _config_path(target_root, h)
     if not cfg_path.is_file():
         return {"harness": h, "config": cfg_path.as_posix(), "action": "absent"}
+
+    if h == "opencode":
+        try:
+            text = cfg_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return {"harness": h, "config": cfg_path.as_posix(), "action": "preserved_unreadable"}
+        if f"_owner: {OWNER_MARKER}" not in text:
+            return {"harness": h, "config": cfg_path.as_posix(), "action": "preserved_foreign"}
+        cfg_path.unlink(missing_ok=True)
+        return {"harness": h, "config": cfg_path.as_posix(), "action": "deleted"}
 
     data = _load_json_object(cfg_path)
 
@@ -420,7 +479,7 @@ def _expected_red_outcome(harness: str, effective_policy: str) -> tuple[int, str
         if effective_policy == "deny":
             return 2, "deny"
         return 0, "ask"
-    if h == "gemini":
+    if h in ("gemini", "opencode"):
         return 0, ("deny" if effective_policy == "deny" else "ask")
     if h == "codex":
         return 2, "block"
@@ -689,16 +748,21 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
     (NOT in policies/access.md — Red Zone).
     """
     h = harness.strip().lower()
-    dispatch_path = _dispatch_script_path()
+    dispatch_path = _dispatch_script_path(target_root)
     checks: dict[str, bool] = {}
     errors: list[str] = []
 
     try:
         py_compile.compile(str(dispatch_path), doraise=True)
+        if h == "opencode":
+            bridge_path = _opencode_bridge_path(target_root)
+            if not bridge_path.is_file():
+                raise py_compile.PyCompileError(FileNotFoundError, FileNotFoundError(str(bridge_path)), str(bridge_path))
+            py_compile.compile(str(bridge_path), doraise=True)
         checks["syntax"] = True
     except py_compile.PyCompileError as exc:
         checks["syntax"] = False
-        errors.append(f"syntax error in dispatch.py: {exc}")
+        errors.append(f"syntax error in runtime adapter: {exc}")
 
     cfg_path = _config_path(target_root, h)
     cli_policy = "ask"
@@ -706,6 +770,40 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
     if not cfg_path.is_file():
         checks["config"] = False
         errors.append(f"missing config file: {cfg_path}")
+    elif h == "opencode":
+        try:
+            text = cfg_path.read_text(encoding="utf-8")
+            marker_ok = f"_owner: {OWNER_MARKER}" in text and "harness: opencode" in text
+            if not marker_ok:
+                checks["config"] = False
+                errors.append(f"marker '{OWNER_MARKER}' / 'harness: opencode' absent from {cfg_path}")
+            else:
+                import re as _re
+
+                m_rp = _re.search(r'DEFAULT_RED_POLICY\s*=\s*"([^"]+)"', text)
+                if m_rp and m_rp.group(1) in RED_POLICIES:
+                    cli_policy = m_rp.group(1)
+                m_br = _re.search(r'FALLBACK_BRIDGE_PATH\s*=\s*"([^"]+)"', text)
+                stored_bridge = m_br.group(1) if m_br else ""
+                local_bridge = target_root / ".attic" / "adapters" / "opencode" / "bridge.py"
+                bridge_ok = (bool(stored_bridge) and Path(stored_bridge).is_file()) or local_bridge.is_file()
+                if not bridge_ok:
+                    checks["config"] = False
+                    errors.append(
+                        f"dangling stored bridge path '{stored_bridge}' — {_REINSTALL_HINT}"
+                    )
+                else:
+                    checks["config"] = True
+                checks["identity"] = True
+                identity_info = {
+                    "shared_surface": False,
+                    "stored_identities": ["opencode"],
+                    "carried_identity": "opencode",
+                    "canonical_shared_identity": None,
+                }
+        except Exception as exc:
+            checks["config"] = False
+            errors.append(f"unreadable OpenCode plugin in {cfg_path}: {exc}")
     else:
         try:
             text = cfg_path.read_text(encoding="utf-8")
@@ -857,7 +955,7 @@ def verify_harness(target_root: Path, harness: str) -> dict[str, object]:
         # harnesses (antigravity/gemini/claude-code/zcode) ride rc=0 — the
         # decision JSON IS the contract; the decision-alongside-rc-2 harnesses
         # (copilot/cursor/codex — H24 territory, C6 untouched) keep 2.
-        exp_rc5 = 0 if h in ("antigravity", "gemini", "claude-code", "zcode") else 2
+        exp_rc5 = 0 if h in ("antigravity", "gemini", "claude-code", "zcode", "opencode") else 2
         exp_dec5 = "block" if h == "codex" else "deny"
         rc5, d5, err5 = _run_probe(dispatch_path, h, "pre-tool-use", bash_payload, probe_root)
         dec5 = _extract_decision_from_probe(h, d5 or {})
@@ -874,6 +972,57 @@ def _reconfigure_streams() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+
+
+def _global_opencode_plugin_path(config_dir: Path | None = None) -> Path:
+    if config_dir is not None:
+        return Path(config_dir).resolve() / "plugins" / "meta-pc-corp.js"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+    return (base / "opencode" / "plugins" / "meta-pc-corp.js").resolve()
+
+
+def install_global_adapter(
+    harness: str, *, config_dir: Path | None = None, red_policy: str = "ask"
+) -> dict[str, object]:
+    """Install the trust-gated global adapter for ``harness`` without touching any workspace (W1 #6)."""
+    h = harness.strip().lower()
+    if h != "opencode":
+        raise ValueError(f"global adapter install is only defined for 'opencode', got {harness!r}")
+    dest = _global_opencode_plugin_path(config_dir)
+    if dest.is_file():
+        existing = dest.read_text(encoding="utf-8")
+        if f"_owner: {OWNER_MARKER}" not in existing:
+            raise ValueError(f"refusing to overwrite foreign file without {OWNER_MARKER} marker: {dest}")
+    template = _opencode_plugin_template(None)
+    bridge = _opencode_bridge_path(None)
+    rendered = _render_opencode_plugin(bridge, red_policy, template_path=template)
+    atomic_write_text(dest, rendered)
+    return {
+        "status": "OK",
+        "harness": h,
+        "plugin_path": dest.as_posix(),
+        "bridge_path": bridge.as_posix(),
+        "trust_gated": True,
+        "rc": 0,
+    }
+
+
+def uninstall_global_adapter(
+    harness: str, *, config_dir: Path | None = None
+) -> dict[str, object]:
+    """Remove ONLY the meta-pc-corp global adapter, preserving user settings and foreign plugins (T18)."""
+    h = harness.strip().lower()
+    if h != "opencode":
+        raise ValueError(f"global adapter uninstall is only defined for 'opencode', got {harness!r}")
+    dest = _global_opencode_plugin_path(config_dir)
+    if not dest.is_file():
+        return {"status": "OK", "harness": h, "plugin_path": dest.as_posix(), "action": "absent", "rc": 0}
+    text = dest.read_text(encoding="utf-8")
+    if f"_owner: {OWNER_MARKER}" not in text:
+        return {"status": "OK", "harness": h, "plugin_path": dest.as_posix(), "action": "preserved_foreign", "rc": 0}
+    dest.unlink(missing_ok=True)
+    return {"status": "OK", "harness": h, "plugin_path": dest.as_posix(), "action": "deleted", "rc": 0}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -895,7 +1044,56 @@ def main(argv: list[str] | None = None) -> int:
     _add_common(sub.add_parser("verify", help="Verify installed hooks and run dry-run probes"))
     _add_common(sub.add_parser("uninstall", help="Uninstall meta-pc-corp hooks"))
 
+    p_ig = sub.add_parser("install-global", help="Install global trust-gated adapter (OpenCode)")
+    p_ig.add_argument("--harness", required=True, choices=["opencode"])
+    p_ig.add_argument("--config-dir", default=None, help="Override OpenCode config directory")
+    p_ig.add_argument("--red-policy", default="ask", choices=RED_POLICIES)
+    p_ig.add_argument("--json", action="store_true", help="Emit JSON output")
+
+    p_ug = sub.add_parser("uninstall-global", help="Uninstall global adapter without touching foreign files")
+    p_ug.add_argument("--harness", required=True, choices=["opencode"])
+    p_ug.add_argument("--config-dir", default=None, help="Override OpenCode config directory")
+    p_ug.add_argument("--json", action="store_true", help="Emit JSON output")
+
     args = parser.parse_args(argv)
+
+    if args.command == "install-global":
+        try:
+            res = install_global_adapter(
+                args.harness,
+                config_dir=Path(args.config_dir) if args.config_dir else None,
+                red_policy=args.red_policy,
+            )
+        except (OSError, ValueError) as exc:
+            if args.json:
+                print(json.dumps({"status": "ERROR", "error": str(exc), "rc": 2}, indent=2))
+            else:
+                sys.stderr.write(f"[INSTALL-GLOBAL-ERROR] {exc}\n")
+            return 2
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"[OK] Installed global {OWNER_MARKER} adapter for {args.harness} -> {res['plugin_path']}")
+        return 0
+
+    if args.command == "uninstall-global":
+        try:
+            res = uninstall_global_adapter(
+                args.harness,
+                config_dir=Path(args.config_dir) if args.config_dir else None,
+            )
+        except (OSError, ValueError) as exc:
+            if args.json:
+                print(json.dumps({"status": "ERROR", "error": str(exc), "rc": 2}, indent=2))
+            else:
+                sys.stderr.write(f"[UNINSTALL-GLOBAL-ERROR] {exc}\n")
+            return 2
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"[OK] {args.harness} global adapter: {res['action']} ({res['plugin_path']})")
+        return 0
+
     target_root = Path(args.target).resolve()
 
     if args.command == "install":

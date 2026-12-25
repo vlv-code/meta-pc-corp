@@ -5,7 +5,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
 
-**Портативный корпоративный «Чердак» (agent attic)** для AI-агентов и CLI-помощников без внешних зависимостей — постоянная книга операционного знания с гейтами приватности, общая для **Claude Code, ZCode, Antigravity, Codex, Gemini CLI, Cursor и GitHub Copilot** на чистом **Python 3.10+ stdlib**.
+**Портативный корпоративный «Чердак» (agent attic)** для AI-агентов и CLI-помощников без внешних зависимостей — постоянная книга операционного знания с гейтами приватности, общая для **Claude Code, ZCode, Antigravity, Codex, Gemini CLI, Cursor, GitHub Copilot и OpenCode** на чистом **Python 3.10+ stdlib**.
+
+> **Выбор действия (два раздельных шага):**
+> - **Установить плагин** (рабочая папка не меняется, Чердак не создаётся) → инструкция в [INSTALL.md](INSTALL.md).
+> - **Создать Чердак позже** в выбранной папке → вызвать `init-attic` внутри этой папки. Один установленный плагин обслуживает 0, 1 или несколько независимых Чердаков.
+> - **Обновить плагин** и **выполнить `update-attic`** → два отдельных действия; обновление плагина не меняет существующие Чердаки.
 
 **Память, которая переживает чат.** Чердак превращает одну выделенную директорию на рабочей станции в постоянную книгу команды: правила, факты, проверенные инструменты и опыт. Любой агент — в новом чате, на новой машине или в команде — продолжает с места, где остановился предыдущий, по циклу `Orient → Recall → Reuse → Work → Capture`.
 
@@ -26,22 +31,33 @@
 
 ## Установка
 
-Пакет использует изолированное пространство имён **`meta-pc-corp`** и не конфликтует с `meta-project`. Установите плагин для своей среды, затем подключите хуки в рабочую директорию чердака (опционально, рекомендуется):
+**Шаг 1 — Установить только плагин** (подробности по средам и OpenCode — в [INSTALL.md](INSTALL.md)):
 
-| Среда | Манифесты пакета | Установка хуков |
+> Установи плагин https://github.com/vlv-code/meta-pc-corp. Проверь зависимости и доступность init-attic.
+
+Агент устанавливает пакет и 11 навыков и на этом останавливается — текущая рабочая папка остаётся неизменной.
+
+**Шаг 2 — Развернуть Чердак позже** (в выбранной пустой папке, в новом или том же чате):
+
+> Запусти init-attic в текущей папке. Согласуй настройки, разверни Чердак и проверь интеграцию с этой средой.
+
+Пакет использует изолированное пространство имён **`meta-pc-corp`** и не конфликтует с `meta-project`. Команды хуков ниже запускаются **после** инициализации, только для **одной** выбранной среды (опционально):
+
+| Среда | Манифесты пакета | Подключение хуков (после `init-attic`) |
 |---|---|---|
-| **Antigravity** | `plugin.json` + `hooks.json` (`meta-pc-corp-guard`) | `python hooks/install.py install --harness antigravity --target ~/corp-attic` (`.attic/hooks.json`) |
-| **Claude Code** | `.claude-plugin/plugin.json` + `marketplace.json` + `hooks/hooks.json` | `python hooks/install.py install --harness claude-code --target ~/corp-attic` (`.claude/settings.json`) |
-| **ZCode** | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `python hooks/install.py install --harness zcode --target ~/corp-attic` (`.claude/settings.json`) |
-| **Codex** | `skills/` + `hooks/dispatch.py` | `python hooks/install.py install --harness codex --target ~/corp-attic` (`.codex/hooks.json`) |
-| **Gemini CLI** | `gemini-extension.json` | `python hooks/install.py install --harness gemini --target ~/corp-attic` (`.gemini/settings.json`) |
-| **Cursor** | `.cursor-plugin/plugin.json` + `marketplace.json` | `python hooks/install.py install --harness cursor --target ~/corp-attic` (`.cursor/hooks.json`) |
-| **GitHub Copilot** | `hooks/dispatch.py` | `python hooks/install.py install --harness copilot --target ~/corp-attic` (`.github/hooks/meta-pc-corp.json`) |
+| **Antigravity** | `plugin.json` + `hooks.json` (`meta-pc-corp-guard`) | `python <attic-dir>/.attic/hooks/install.py install --harness antigravity --target <attic-dir>` (`.attic/hooks.json`) |
+| **Claude Code** | `.claude-plugin/plugin.json` + `marketplace.json` + `hooks/hooks.json` | `python <attic-dir>/.attic/hooks/install.py install --harness claude-code --target <attic-dir>` (`.claude/settings.json`) |
+| **ZCode** | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `python <attic-dir>/.attic/hooks/install.py install --harness zcode --target <attic-dir>` (`.claude/settings.json`) |
+| **Codex** | `skills/` + `hooks/dispatch.py` | `python <attic-dir>/.attic/hooks/install.py install --harness codex --target <attic-dir>` (`.codex/hooks.json`) |
+| **Gemini CLI** | `gemini-extension.json` | `python <attic-dir>/.attic/hooks/install.py install --harness gemini --target <attic-dir>` (`.gemini/settings.json`) |
+| **Cursor** | `.cursor-plugin/plugin.json` + `marketplace.json` | `python <attic-dir>/.attic/hooks/install.py install --harness cursor --target <attic-dir>` (`.cursor/hooks.json`) |
+| **GitHub Copilot** | `hooks/dispatch.py` | `python <attic-dir>/.attic/hooks/install.py install --harness copilot --target <attic-dir>` (`.github/hooks/meta-pc-corp.json`) |
+| **OpenCode** | `adapters/opencode/` (`plugin.js` + `bridge.py`) | `python <attic-dir>/.attic/hooks/install.py install --harness opencode --target <attic-dir>` (`.opencode/plugins/meta-pc-corp.js`) |
 | **Любой CLI / локальная LLM (Base Fallback Mode)** | `AGENTS.md` + `.attic/scripts/` + `.attic/skills/` | Хуки не требуются; команды запускаются напрямую через `.attic/scripts/*.py` |
 
-> Когда запускаются команды хуков: **после** инициализации чердака, для выбранной среды, и опционально. Установка хуков в целевую папку **до** инициализации приводит к штатному отказу `init_attic` (`REFUSED_NONEMPTY_TARGET`) — сначала инициализация.
+> Когда запускаются команды хуков: **после** инициализации чердака, для одной выбранной среды и опционально (не `--harness all` по умолчанию). Установка хуков **до** инициализации приводит к штатному отказу `init_attic` (`REFUSED_NONEMPTY_TARGET`). До инициализации установщик находится в `<package-dir>/hooks/install.py`; после инициализации каждый Чердак несёт автономный `<attic-dir>/.attic/hooks/install.py`.
 
-Подробности схем хуков, приоритет `Red-Zone Policy` и честные границы безопасности описаны в [hooks/README.md](hooks/README.md).
+Подробности см. в [INSTALL.md](INSTALL.md) и [hooks/README.md](hooks/README.md).
 
 ---
 
@@ -53,7 +69,7 @@
 ├── knowledge/  tools/  experience/  workflows/  inbox/   # Страницы: факты, рецепты, прошлые решения, сырые заметки
 ├── policies/                 # access.md · privacy.md · work.md — зоны, уровни приватности, Write Policy
 ├── tasks/  personalization/  # Реестр агентов · локальная идентичность (в gitignore, никогда не пушатся)
-└── .attic/                   # Скрытое состояние: оглавление index.md, развёрнутые scripts/ + skills/, reports/
+└── .attic/                   # Скрытое состояние: attic.json, manifest.json, index.md, scripts/, skills/, hooks/, adapters/, reports/, runtime/
 ```
 
 Три слоя, одна книга: **Инструкция** (мануал и политики), **Страницы** (накопленное корпоративное знание), **Состояние и оглавление** (индекс `.attic/` и развёрнутый runtime). Зоны доступа — Green (свободная запись), Yellow (запись по протоколу), Red (подтверждение оператора), Black (запрет по умолчанию) — и три профиля приватности (`corp-attic`, `portable-export` и ОПЦИОНАЛЬНЫЙ, отключённый по умолчанию `hive-push`) заданы развёрнутыми политиками; сводка — в разделе [Модель безопасности](#модель-безопасности).
@@ -62,30 +78,31 @@
 
 ## Быстрый старт
 
-1. **Инициализируйте изолированный корпоративный чердак:**
+1. **Проверьте установленный пакет (`<package-dir>`) — без изменений рабочих папок:**
    ```bash
-   python scripts/init_attic.py --target ~/corp-attic --harness antigravity --probe-host
-   ```
-   Поддерживаемые значения `--harness`: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `generic`.
-
-2. **Установите хуки в целевой чердак (опционально, рекомендуется):**
-   ```bash
-   python hooks/install.py install --harness all --red-policy ask --target ~/corp-attic
-   python hooks/install.py verify --harness all --target ~/corp-attic --json
+   python "<package-dir>/scripts/check_package.py" --package "<package-dir>" --json
    ```
 
-3. **Откройте директорию чердака в вашем агенте:**
-   Агент сначала читает `AGENTS.md` и `.attic/index.md`, вспоминает предыдущий опыт через `.attic/scripts/recall.py` (цикл `Orient → Recall → Reuse → Work → Capture`), складывает черновые заметки в `inbox/` и `tools/drafts/`, а проверенные результаты фиксирует через `.attic/scripts/record_exp.py`.
-
-4. **Короткий путь агента (установка плагина → сохранённое решение → recall в следующем чате):**
+2. **Инициализируйте автономный чердак в выбранной пустой папке (`<attic-dir>`):**
    ```bash
-   # a) шаг 1 (или навык init-attic) разворачивает воркспейс и доставляет .attic/scripts/
-   cd ~/corp-attic
-   # b) зафиксируйте решённую проблему В ЭТОЙ СЕССИИ (явное разрешение Write-Policy)
+   python "<package-dir>/scripts/init_attic.py" --target "<attic-dir>" --harness <harness> --access-profile corp-strict --install-hooks --json
+   ```
+   Поддерживаемые `--harness`: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `opencode`, `generic`. Флаг `--install-hooks` подключает и проверяет хуки выбранной среды **после** создания книги и локального `.attic/hooks/` (без него работает автономный CLI-режим).
+
+3. **Откройте `<attic-dir>` в агенте — запись и поиск в следующем чате:**
+   ```bash
+   cd "<attic-dir>"
+   # зафиксировать проверенное решение (явное разрешение Write-Policy)
    python .attic/scripts/record_exp.py --root . --kind solution --category "<cat>" --target "<target>" --summary "<problem>" --outcome "<verified fix>" --confirm-write --json
-   # c) в СЛЕДУЮЩЕМ чате, тот же воркспейс — recall по ключевым словам или по постоянному ID
+   # в СЛЕДУЮЩЕМ чате в той же папке — recall по ключевым словам или постоянному ID
    python .attic/scripts/recall.py --root . --query "<problem keywords or SOL-0001>"
    ```
+
+4. **Повседневные сценарии (повторный init, второй клиент, автономность, обновления, отключение):**
+   - **Добавить второй клиент:** повторный `init_attic.py --target "<attic-dir>" --harness <second-harness> --confirm-write` регистрирует среду и сохраняет страницы, политики и установленную версию без необъявленного update.
+   - **Автономная работа:** после инициализации `<attic-dir>` работает из локальных `.attic/scripts/`, `.attic/hooks/`, `.attic/adapters/` даже после удаления временного checkout.
+   - **Двухуровневое обновление:** обновление пакета `<package-dir>` не меняет существующие Чердаки; обновление конкретного экземпляра выполняется через `update-attic` (`check -> apply --check-report`, откат через `restore`).
+   - **Отключить интеграцию без потери данных:** `python "<attic-dir>/.attic/hooks/install.py" uninstall --harness <harness> --target "<attic-dir>"` (и `uninstall-global --harness opencode` для глобального адаптера). Простое обсуждение или вопрос «почему» не запускают перенос, удаление или миграцию.
 
 ---
 
@@ -123,20 +140,24 @@
 # portable-export, чистота всего репозитория
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
 
-# Проверка хуков — из КОРНЯ ПАКЕТА, --target указывает на чердак
-# (в развёрнутом чердаке hooks/install.py нет)
-python hooks/install.py verify --harness all --target <attic-dir> --json
+# Проверка установленного пакета — из <package-dir> (только чтение)
+python scripts/check_package.py --package . --json
+
+# Проверка хуков — из <attic-dir> (автономный локальный runtime) или <package-dir>
+python .attic/hooks/install.py verify --harness <harness> --target . --json
 ```
 
-> Набор тестов (12 модулей, параллельный runner `tests/run_parallel.py`) поставляется в репозитории разработки и намеренно исключён из публикуемого пакета.
+> Набор тестов поставляется в репозитории разработки и намеренно исключён из публикуемого пакета.
 
 ---
 
 ## Документация
 
+- [Инструкция по установке (INSTALL.md)](INSTALL.md) — раздельная установка плагина и `init-attic`, среды, двухуровневые обновления
 - [English version](README.md) — this guide in English
 - [Мануал продукта (AGENTS.md)](AGENTS.md) — паспорт фреймворка: North Stars, карта репозитория, команды верификации
 - [Хуки: схемы, приоритеты, честные границы](hooks/README.md)
+- [Адаптер OpenCode](adapters/opencode/README.md)
 - Живой сайт: [vlv-code.github.io/meta-pc-corp](https://vlv-code.github.io/meta-pc-corp/)
 
 ---

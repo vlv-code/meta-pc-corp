@@ -68,5 +68,11 @@ Source: the pin extracted via the product X1 mechanism — `git -c core.autocrlf
 | Dist set | 75 files (`docs/` + `tests/` + `scripts/sync_dist_branch.py` excluded) |
 | Skills census | 11/11 |
 | Prior matrix provenance | 2026-12-21 @ `223b520` · plugin 1.0.0 (historical — hooks/README.md aspect section) |
-| Harness versions checked | Antigravity 1.6.0 · Codex 0.179.0 (auditor, historical); none others present on host |
-| Battery | 12/12 modules — see the wave RESULT (run after this document landed; hooks/README.md is dist content, so the battery runs even for docs-only changes) |
+| Harness versions checked | Antigravity 1.6.0 · Codex 0.179.0 (auditor, historical); OpenCode 2.5.1 (CLI binary version verified; JS+Python adapter probes PASS; live interactive session PENDING) |
+| Battery | 13/13 modules (incl. `test_install_init_lifecycle` T01–T18) |
+
+## 8. v1.4.2 Addendum (Install/Init Separation, Autonomous Runtime & OpenCode)
+
+- **Plugin vs Attic separation (W1–W2):** `INSTALL.md` + `scripts/check_package.py` + outside-attic guards on 10 skills + transactional `init_attic.py` (external bare-dir lock, nested-attic guard, single write plan, no silent re-init update, honest `INCOMPLETE_INIT` / `INIT_ROLLED_BACK`).
+- **Autonomous runtime & manifest (W3/W5/W6):** `.attic/manifest.json` (format v1 + deterministic `build_id`), `.attic/hooks/`, `.attic/adapters/`; unified delivery inventory (`scripts/_delivery.py`) across `init`, `inspect`, `repair`, `update`, `restore`, `sync_dist_branch`; atomic `update_attic` rollback covering `build_index` and post-update manifest check; `migrate_restore` relative manifest path fixed.
+- **OpenCode v2.5.1 native adapter (W4):** `adapters/opencode/{bridge.py,plugin.js}` — native `opencode` identity, pure-JS zero-spawn fast exit outside attics, trust-gated execution (`trusted-attics.json`), per-session/per-root isolation, stricter-decision merge, redacted diagnostics. Full interactive client session stays honestly `PENDING`.

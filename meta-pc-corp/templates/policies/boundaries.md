@@ -28,12 +28,16 @@ Red-Zone Policy: ask
 - `.gitignore`
 - `.attic/scripts/**`
 - `.attic/skills/**`
+- `.attic/hooks/**`
+- `.attic/adapters/**`
+- `.attic/manifest.json`
 - `.attic/hooks.json`
 - `.claude/settings.json`
 - `.codex/hooks.json`
 - `.cursor/hooks.json`
 - `.gemini/settings.json`
 - `.github/hooks/meta-pc-corp.json`
+- `.opencode/plugins/meta-pc-corp.js`
 
 ## Default Deny (Black Zone)
 

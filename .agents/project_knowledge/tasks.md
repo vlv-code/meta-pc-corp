@@ -63,6 +63,11 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 0 of 0 tasks closed
 
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 12:49] **Assignment 29:** v1.4.2 wave: apply operator-supplied patch pair (dev+main) — OpenCode adapter, install/init separation, W0-W8 hardening; gates + battery + main pair + gh-pages republish
+  - plan: n/a
+  - mode: route
+  - status: open — 0 of 0 tasks closed
+
 ---
 
 ## Delegated Subtasks and Blockers

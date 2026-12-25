@@ -106,8 +106,8 @@ jobs:
           # no-op. Local simulation of this exact step (a20-ci-sim):
           # noop=true, rc=0, dist_files=75, zero commits.
           mkdir -p /tmp/dev-tree
-          git -c core.autocrlf=false archive "${PINNED_SHA}" meta-pc-corp \
-            | tar -x -C /tmp/dev-tree --strip-components=1
+          git -c core.autocrlf=false archive "${PINNED_SHA}:meta-pc-corp" \
+            | tar -x -C /tmp/dev-tree
           # The mirror step commits on main: configure the workflow identity
           # (bare runners have none - 'empty ident name' fatal).
           git config user.name "sync-dist-bot"
@@ -153,6 +153,7 @@ jobs:
           set -eu
           python - <<'PY'
           import os
+          import subprocess
           import sys
           from pathlib import Path
 
@@ -161,26 +162,38 @@ jobs:
 
           repo_root = Path(os.environ["GITHUB_WORKSPACE"])
           _full, dist = build_archive(os.environ["PINNED_SHA"], repo_root=repo_root)
-          # The dist mirror's layout is PRODUCT-ROOT (the mirror branch carries
-          # the dist set at the repository root — no meta-pc-corp/ subtree;
-          # _sync_commit writes repo_root/<rel>): the prepared tree IS
-          # repo_root after the mirror step's commit.
           workspace = repo_root
           drift = []
           for rel, data in sorted(dist.items()):
               prepared = workspace / rel
               if not prepared.is_file() or prepared.read_bytes() != data:
-                  drift.append(rel)
+                  drift.append(f"mismatch:{rel}")
+          # W8 #2 bidirectional check: detect extra or undeleted files in HEAD tree
+          tracked = [
+              line.strip()
+              for line in subprocess.check_output(
+                  ["git", "ls-tree", "-r", "--name-only", "HEAD"],
+                  cwd=str(repo_root),
+                  text=True,
+              ).splitlines()
+              if line.strip()
+          ]
+          extra = sorted(set(tracked) - set(dist))
+          for rel in extra:
+              drift.append(f"extra:{rel}")
+          missing_in_head = sorted(set(dist) - set(tracked))
+          for rel in missing_in_head:
+              drift.append(f"untracked:{rel}")
           if drift:
               print(
-                  f"sync-dist: PRE-PUBLISH DRIFT ({len(drift)} file(s)): "
+                  f"sync-dist: PRE-PUBLISH DRIFT ({len(drift)} item(s)): "
                   f"{drift[:10]}",
                   file=sys.stderr,
               )
               sys.exit(1)
           print(
               "sync-dist: prepared main tree == filtered pinned revision "
-              f"({len(dist)} dist files verified)"
+              f"({len(dist)} dist files verified, 0 extra)"
           )
           PY
       - name: Push synced main

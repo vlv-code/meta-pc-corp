@@ -110,7 +110,7 @@ class TestIntegrity(unittest.TestCase):
                 # (scope C: contract pin edit sanctioned; A9 re-adjudication
                 # precedent). Pin semantics UNCHANGED: namespaced identity +
                 # valid manifest + license + exact version.
-                self.assertEqual(data.get("version"), "1.4.0")
+                self.assertEqual(data.get("version"), "1.4.2")
                 self.assertEqual(data.get("license"), "MIT")
 
         ag_hooks_path = REPO_ROOT / "hooks.json"

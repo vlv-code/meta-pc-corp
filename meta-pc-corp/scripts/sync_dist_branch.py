@@ -41,11 +41,13 @@ Zero external dependencies: Python 3.10+ stdlib + git subprocess.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import subprocess
 import sys
 import tarfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -167,13 +169,13 @@ def build_archive(
 
 
 def _managed_floor() -> set[str]:
-    from scripts.update_attic import EXPECTED_MANAGED_SCRIPTS
+    from scripts._delivery import EXPECTED_MANAGED_SCRIPTS
 
     return set(EXPECTED_MANAGED_SCRIPTS)
 
 
 def validate_dist_set(dist: dict[str, bytes]) -> list[str]:
-    """F5 file-list check: plugin identity + managed floor + no wrapper roles.
+    """F5/W8 file-list check: plugin identity + INSTALL.md + managed floor + adapters + no wrapper roles.
 
     Returns honest error lines (empty = valid). Run BEFORE any write.
     """
@@ -182,12 +184,18 @@ def validate_dist_set(dist: dict[str, bytes]) -> list[str]:
         if rel.startswith(".agents/"):
             errors.append(f"wrapper service role in the dist set: {rel}")
     for name in (
-        "plugin.json", "gemini-extension.json",
+        "plugin.json", "INSTALL.md", "gemini-extension.json",
         ".claude-plugin/marketplace.json", ".cursor-plugin/marketplace.json",
-        "hooks/hooks.json", "README.md",
+        "hooks/hooks.json", "hooks/install.py", "hooks/dispatch.py",
+        "adapters/opencode/bridge.py", "adapters/opencode/plugin.js",
+        "README.md", "README.ru.md",
     ):
         if name not in dist:
-            errors.append(f"plugin identity absent from the dist set: {name}")
+            errors.append(f"plugin identity or required runtime absent from the dist set: {name}")
+    hooks_install_raw = dist.get("hooks/install.py")
+    if hooks_install_raw is not None:
+        if b'OWNER_MARKER = "meta-pc-corp"' not in hooks_install_raw:
+            errors.append("hooks/install.py does not belong to meta-pc-corp (possible wrapper leak)")
     pj_raw = dist.get("plugin.json")
     if pj_raw is not None:
         try:
@@ -294,6 +302,31 @@ def _sync_commit(
     }
 
 
+def build_release_zip(dist: dict[str, bytes], out_zip: Path) -> dict[str, Any]:
+    """Build a standalone product release archive with ONE outer folder + SHA-256 checksum (W8 #3)."""
+    pj = json.loads(dist["plugin.json"].decode("utf-8"))
+    version = str(pj.get("version") or "0.0.0")
+    top_dir = f"meta-pc-corp-{version}"
+    out_path = Path(out_zip).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel in sorted(dist):
+            info = zipfile.ZipInfo(f"{top_dir}/{rel}", date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, dist[rel])
+    digest = hashlib.sha256(out_path.read_bytes()).hexdigest()
+    sha_path = out_path.with_name(out_path.name + ".sha256")
+    sha_path.write_text(f"{digest}  {out_path.name}\n", encoding="utf-8", newline="\n")
+    return {
+        "zip_path": out_path.as_posix(),
+        "sha256_path": sha_path.as_posix(),
+        "sha256": digest,
+        "top_dir": top_dir,
+        "files": len(dist),
+        "version": version,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sync_dist_branch",
@@ -317,6 +350,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Push the target branch after commit (implies --commit; INERT until a remote + operator word)",
     )
     parser.add_argument("--repo-root", default=None, help="Repository root (default: the development repo above this script)")
+    parser.add_argument(
+        "--build-release-zip",
+        default=None,
+        help="Write a validated single-folder product release archive (.zip + .sha256) without modifying git branches",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
     execute = args.execute or args.commit or args.push
@@ -355,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
             "dry_run": not execute,
             "rc": _RC_OK,
         }
+        if args.build_release_zip:
+            zip_info = build_release_zip(dist, Path(args.build_release_zip))
+            plan["release_archive"] = zip_info
         if execute:
             if not target_branch_exists:
                 raise SyncDistError(

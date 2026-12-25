@@ -9,6 +9,8 @@ description: Orchestrate OPTIONAL pushes of an attic workspace (or the framework
 
 The single source of truth for ALL push subtleties (spec §4.2). Push is **OPTIONAL** and **disabled by default**: the `push_policy` frontmatter field in `policies/access.md` is the switch, enabling it is a deliberate manual Red-Zone policy edit (the access.md governance page is the one egress place), and every push happens only under an explicit operator instruction given for THAT push. This skill never implies a standing permission.
 
+> **Outside an attic workspace (W1 guard):** If the current directory (or its parents) does not contain `.attic/attic.json`, STOP immediately with a short explanation and tell the user they can run `init-attic` in a chosen folder when they want an attic. Never auto-initialize an attic or scrape corporate context from ordinary project folders.
+
 ## When to invoke skill
 
 - The operator explicitly instructs a push of an attic workspace or the framework repo to a corporate git remote / hive attic, and `policies/access.md` carries `push_policy: enabled`.

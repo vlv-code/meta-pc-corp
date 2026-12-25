@@ -1,6 +1,6 @@
 ---
 # access_profile: corp-strict (default; rendered by init-attic --access-profile)
-allowed_harnesses: ["claude-code", "zcode", "antigravity", "codex", "gemini", "cursor", "copilot"]
+allowed_harnesses: ["claude-code", "zcode", "antigravity", "codex", "gemini", "cursor", "copilot", "opencode"]
 allowed_models: ["local/*", "ollama/*", "vllm/*", "llama.cpp/*"]
 unknown_model_policy: deny
 allowed_endpoints: ["http://127.0.0.1:*", "http://localhost:*"]

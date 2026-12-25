@@ -699,7 +699,9 @@ class TestInitAttic(unittest.TestCase):
             (root / "policies" / "boundaries.md").write_text(broken_boundaries, encoding="utf-8")
 
             res = init_workspace(root, harness="codex", source_repo=REPO_ROOT)
-            self.assertEqual(res["status"], "OK")
+            # W5 #3: post-init PARTIAL_CORRUPTED never claims unconditional OK
+            self.assertEqual(res["status"], "INCOMPLETE_INIT")
+            self.assertEqual(res["rc"], 1)
             self.assertEqual(res["state_before"], "PARTIAL_CORRUPTED")
             self.assertEqual(res["state_after"], "PARTIAL_CORRUPTED")
             self.assertEqual(
