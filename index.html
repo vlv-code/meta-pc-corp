@@ -405,8 +405,8 @@ footer{padding:34px 0;border-top:1px solid var(--border)}
           <pre id="cli-init"><span class="cmt"># 1) verify unpacked/installed package (zero workspace changes)</span>
 python "&lt;package-dir&gt;/scripts/check_package.py" --package "&lt;package-dir&gt;" --json
 
-<span class="cmt"># 2) initialize an autonomous attic in a chosen empty folder (single harness)</span>
-python "&lt;package-dir&gt;/scripts/init_attic.py" --target "&lt;attic-dir&gt;" --harness &lt;harness&gt; --access-profile corp-strict --install-hooks --json</pre>
+<span class="cmt"># 2) initialize an autonomous attic in a chosen empty folder (single harness + active model preflight)</span>
+python "&lt;package-dir&gt;/scripts/init_attic.py" --target "&lt;attic-dir&gt;" --harness &lt;harness&gt; --current-model "&lt;active-model&gt;" --access-profile corp-strict --install-hooks --hooks-mode required --json</pre>
         </div>
         <div class="cmd">
           <button class="copy-btn" type="button" data-for="cli-short" data-ru="Копировать" aria-label="Copy short-path commands">Copy</button>
