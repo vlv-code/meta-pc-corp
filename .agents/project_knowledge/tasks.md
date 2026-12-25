@@ -36,38 +36,29 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-
-
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 11:33] **Assignment 23:** Wave E2+E1-remainder (v1.3 backlog, Publication and Support) - compatibility matrix, live hooks runs, lifecycle sim; operator word granted 2026-12-24
-  - plan: n/a
-  - mode: route
-  - status: closed — 2 of 2 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-github-steward @ 2026-12-24 11:35] Step 154: A23 steward wave: E2+E1-remainder (compatibility matrix, live hooks runs on TEMP attic, clean-root lifecycle sim, fetch-by-address) — operator word «го всё одним прогоном» 2026-12-24
-  - goal: zero-product-code docs+README+sims; baseline walk 96/tracked 227; battery 12/12 tally 710; zero commits; RESULT to dispatcher inbox (no doorbell — dead session)
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: RESULT packet after battery+gates; dispatcher cross-check follows
-- [x] [meta-pc-corp::zcode::zc-main::agent-github-steward @ 2026-12-24 11:49] Step 155: A23 steward wave COMPLETE — RESULT h-691506cc974f sent to dispatcher inbox
-
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-24 12:44] **Assignment 24:** v1.4 auditor-findings wave - HANDOFF.ru.md items 1-7 + review_checks.py folding into canonical modules; operator word granted 2026-12-24
-  - plan: n/a
-  - mode: route
-  - status: closed — 2 of 2 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-24 12:46] Step 156: A24 wave v1.4: auditor findings #1-#7 + review_checks.py folding — step1 (#1/#2/#3), step2 (#4/#6a/b/c/#7), step3 (#5 CI SHA-pin); TDD per finding RED-at-origin eae8bd2 -> fix -> GREEN
-  - goal: A24: fold the auditor 7 tests/14 checks into canonical modules (mapping declared in RESULT); fix #1 hive stale permission (single push-URL-aware recipient resolver, plan+recheck), #2 empty identity (line-based parsing, UNRESOLVED on empty template), #3 recall author selection (install/type/number triple everywhere), #4 REFUSED_STALE_CHECK under lock, #6a single delivery composition, #6b required-source pre-plan check, #6c restore base --target, #7 record-experience SKILL.md status branches + README path, #5 CI single immutable SHA (operator-sanctioned, citations in-comment + step row) + g1-pin evolution; acceptance = their 7 tests green vs fixed tree + battery 12/12; gates walk 97 / tracked 228 EXACT; tally grows from 710 — honest report; zero commits; scratch zz-a24-*; auditor files READ-ONLY outside repo
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: read HANDOFF.ru.md + review_checks.py; baseline gates + battery; fold step-1 tests -> RED
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-24 14:02] Step 157: A24 wave-end dev-side: all 7 findings + folding complete and verified; awaiting dispatcher cross-check / guardian verdict / commit-word
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 09:15] **Assignment 25:** Docs+landing wave: v1.4 doc-sync + muted one-page site (gh-pages) + CI run #7
   - plan: n/a
   - mode: route
   - status: closed — 0 of 0 tasks closed
 
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 09:53] **Assignment 26:** Release v1.3.1: annotated tag + GitHub Release (no version bump - contract pin)
+  - plan: n/a
+  - mode: route
+  - status: closed — 0 of 0 tasks closed
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 11:17] **Assignment 27:** A26 H2: site rework (agent-first, mobile/RU/zones/honesty, copy buttons) + README clarifications + bump 1.4.0 TDD
+  - plan: n/a
+  - mode: route
+  - status: closed — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-25 11:19] Step 158: A26 H2: site rework + README clarifications + bump 1.4.0 TDD
+  - goal: Scope A (agent-first landing: 4 copyable prompts, hooks table to details, hero variant, mobile/RU/zones-completion/honesty/caption fixes, nav 960, copy buttons); Scope B (README EN/RU timing + cwd notes, e1 pins verbatim); Scope C (bump 1.4.0 strictly TDD: RED pin -> 4 manifests GREEN + gates). Commits on dev, NO push; history/refs/knowledge-docs/workflows untouched.
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: commit the three surfaces on dev (site / README EN+RU / bump+pin), then verdict packet to dispatcher inbox; executor: dev-lead
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-25 11:20] Step 159: A26 H2 wave-end dev-side: A/B/C complete and committed on dev (c6dd553 + 3dc75f7 + ef470b8), NOT pushed; verdict packet to dispatcher
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 11:50] **Assignment 28:** A26 H1b+H3: identity-rewrite push leg (LANDED, <SERVER_89a35109>=0 on all refs) + release v1.4.0 pipeline + gh-pages republish
   - plan: n/a
   - mode: route
   - status: closed — 0 of 0 tasks closed
