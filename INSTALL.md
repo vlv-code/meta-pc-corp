@@ -39,6 +39,23 @@ When the user asks to **install the plugin**:
 
 ---
 
+## Policy Refusals & Authorization Rules (Before and After Init)
+
+These rules apply from the moment the plugin is installed — even before any attic is created:
+
+1. **No-Bypass Discipline:** *«Отказ политики является основанием для диагностики и обращения к оператору. Запрещается искать альтернативные каналы исполнения отклонённого действия. Явное разрешение пользователя реализуется через предусмотренный механизм авторизации.»*
+   - If a hook or policy denies an action, stop, diagnose the cause, and ask the operator. Built-in operator dialog tools (`question`, `ask_user`, `ask_question`, etc.) remain permitted even during a policy refusal.
+   - **Never** try to work around a refusal via other tools, alternative models, MCP servers, subagents, or ad-hoc shell/file edits.
+2. **Never set `ATTIC_ALLOW_WRITE=1` globally:**
+   - Do **not** put `ATTIC_ALLOW_WRITE=1` into OpenCode server environment variables, shell profiles, or global client configs — that weakens per-call confirmation for all subsequent sessions and all other attics running in that environment.
+   - Keep per-call confirmations (`--confirm-write` on mutator CLIs).
+3. **Never hand-edit `policies/access.md` with `sed`:**
+   - Always preflight the active model during `init-attic` (`--current-model` + agreed `--allow-model`), and edit existing `policies/access.md` files strictly through `.attic/scripts/manage_policy.py` (`show` / `plan` / `apply --plan --confirm-hash --confirm-write` / `rollback`), which validates syntax, previews diffs, and backs up before writing.
+4. **Connect only your active harness by default:**
+   - Check already-installed adapters first via `python "<package-root>/hooks/install.py" detect --target "<target>" --json`. Recommend connecting **only the current harness** (never `--harness all` by default, which creates unused `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.github/` directories). Additional harnesses can always be added later.
+
+---
+
 ## Per-Harness Plugin Installation
 
 All 11 skills use attic-scoped names (`init-attic`, `scan-attic`, `curate-attic`, `tune-attic`, `harvest-artifact`, `export-sanitized`, `ground-attic`, `record-experience`, `triage-attic`, `update-attic`, `push-to-hive-attic`) with zero overlap against `meta-project`. Outside an initialized attic, skills that require a book return a brief message and suggest running `init-attic` — they never auto-initialize or scrape corporate data from ordinary folders.

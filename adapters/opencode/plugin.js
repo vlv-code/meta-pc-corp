@@ -20,6 +20,34 @@ const DEFAULT_TIMEOUT_MS = 10000;
 const FALLBACK_BRIDGE_PATH = "__META_PC_CORP_BRIDGE_PATH__";
 const DEFAULT_RED_POLICY = "__META_PC_CORP_RED_POLICY__";
 
+// Built-in operator dialog tools remain reachable even when policy denies
+// actions or required-mode Python verification fails (prevents self-lockout).
+const OPERATOR_DIALOG_TOOLS = new Set([
+  "question",
+  "ask_question",
+  "ask_user",
+  "askuserquestion",
+  "request_user_input",
+  "prompt_user",
+  "notify_user",
+]);
+
+function isOperatorDialogTool(name) {
+  if (!name || typeof name !== "string") return false;
+  return OPERATOR_DIALOG_TOOLS.has(name.trim().toLowerCase());
+}
+
+function isInitialInitInProgress(atticRoot) {
+  try {
+    const statePath = path.join(atticRoot, ".attic", "runtime", "init-state.json");
+    if (!fs.existsSync(statePath)) return false;
+    const raw = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return Boolean(raw && typeof raw === "object" && raw.state_before === "NONE" && raw.stage !== "completed");
+  } catch {
+    return false;
+  }
+}
+
 function canonicalKey(dirPath) {
   const resolved = path.resolve(dirPath).replace(/\\/g, "/");
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -185,7 +213,7 @@ export const MetaPcCorpPlugin = async (ctx = {}) => {
         return;
       }
 
-      if (!isTrustedAttic(atticRoot)) {
+      if (!isTrustedAttic(atticRoot) || isInitialInitInProgress(atticRoot)) {
         return;
       }
 
@@ -208,12 +236,17 @@ export const MetaPcCorpPlugin = async (ctx = {}) => {
     },
 
     "tool.execute.before": async (input, output) => {
+      const toolName = (input && (input.tool || input.tool_name || input.name)) || "";
+      // Operator dialog tools NEVER block even in required mode or on access refusal.
+      if (isOperatorDialogTool(toolName)) {
+        return;
+      }
       const cwd = resolveCwd(input);
       const atticRoot = findAtticRoot(cwd);
       if (!atticRoot) {
         return;
       }
-      if (!isTrustedAttic(atticRoot)) {
+      if (!isTrustedAttic(atticRoot) || isInitialInitInProgress(atticRoot)) {
         return;
       }
       const mode = readHooksMode(atticRoot);
@@ -226,14 +259,15 @@ export const MetaPcCorpPlugin = async (ctx = {}) => {
         session_id: sKey,
         model: input && input.model,
         endpoint: input && input.endpoint,
-        tool_name: (input && (input.tool || input.tool_name || input.name)) || "",
+        tool_name: toolName,
         tool_input: (output && output.args) || (input && (input.args || input.tool_input)) || {},
         client_decision: input && input.clientDecision,
       });
       if (!call.ok) {
         if (mode === "required") {
           throw new Error(
-            `[meta-pc-corp] Required attic verification failed (${call.category}); action blocked fail-closed.`,
+            `[meta-pc-corp] Required attic verification failed (${call.category}); action blocked fail-closed. ` +
+              "Ask the operator (dialog tools remain available); do not bypass via other tools or models.",
           );
         }
         return;

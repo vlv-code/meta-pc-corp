@@ -24,7 +24,9 @@ try:
         EXPECTED_MANAGED_SCRIPTS,
         EXPECTED_MANAGED_SKILLS,
         PRODUCT_PACKAGE_NAME,
+        SUPPORTED_ADAPTER_HARNESSES,
         build_delivery_manifest,
+        detect_installed_adapters,
         is_product_package,
         read_package_metadata,
         verify_source_inventory,
@@ -37,7 +39,9 @@ except ImportError:
         EXPECTED_MANAGED_SCRIPTS,
         EXPECTED_MANAGED_SKILLS,
         PRODUCT_PACKAGE_NAME,
+        SUPPORTED_ADAPTER_HARNESSES,
         build_delivery_manifest,
+        detect_installed_adapters,
         is_product_package,
         read_package_metadata,
         verify_source_inventory,
@@ -58,7 +62,12 @@ REQUIRED_ROOT_FILES = (
 )
 
 
-def verify_package(package_root: Path, *, check_exec: bool = True) -> dict[str, Any]:
+def verify_package(
+    package_root: Path,
+    *,
+    check_exec: bool = True,
+    client_config_dir: Path | None = None,
+) -> dict[str, Any]:
     """Verify a meta-pc-corp product package strictly read-only."""
     pkg = Path(package_root).resolve()
     errors: list[str] = []
@@ -178,18 +187,24 @@ def verify_package(package_root: Path, *, check_exec: bool = True) -> dict[str, 
         1 for s in EXPECTED_MANAGED_SKILLS if (pkg / "skills" / s / "SKILL.md").is_file()
     )
     ok = not errors
-    return {
+    out: dict[str, Any] = {
         "status": "OK" if ok else "FAIL",
         "package_name": PRODUCT_PACKAGE_NAME if is_pkg else meta.get("name"),
         "package_root": pkg.as_posix(),
         "version": version,
         "build_id": build_id,
         "skills_count": skills_present,
+        "supported_harnesses": list(SUPPORTED_ADAPTER_HARNESSES),
         "init_attic_available": (pkg / "skills" / "init-attic" / "SKILL.md").is_file() and has_init,
         "checks": checks,
         "errors": errors,
         "rc": 0 if ok else 1,
     }
+    if client_config_dir is not None:
+        out["detected_global_adapters"] = detect_installed_adapters(
+            None, client_config_dir=client_config_dir
+        )
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -202,6 +217,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Path to the meta-pc-corp package root (default: this script's package root)",
     )
+    parser.add_argument(
+        "--client-config-dir",
+        default=None,
+        help="Optional client config dir (e.g. OpenCode) for read-only global adapter detection",
+    )
     parser.add_argument("--no-exec", action="store_true", help="Skip subprocess --help invocation check")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
@@ -213,7 +233,11 @@ def main(argv: list[str] | None = None) -> int:
             pass
 
     pkg = Path(args.package).resolve() if args.package else Path(__file__).resolve().parents[1]
-    result = verify_package(pkg, check_exec=not args.no_exec)
+    result = verify_package(
+        pkg,
+        check_exec=not args.no_exec,
+        client_config_dir=Path(args.client_config_dir) if args.client_config_dir else None,
+    )
     if args.json:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:

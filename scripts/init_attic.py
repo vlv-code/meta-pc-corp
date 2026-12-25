@@ -31,6 +31,7 @@ try:
         MANIFEST_RELPATH,
         build_delivery_manifest,
         collect_delivery_items,
+        detect_installed_adapters,
         is_product_package,
         read_installed_manifest,
         read_normalized_payload,
@@ -41,9 +42,12 @@ try:
     )
     from scripts.build_index import build_index
     from scripts.check_access import (
+        AccessPolicy,
         DEFAULT_ACCESS_PROFILE,
         VALID_ACCESS_PROFILES,
+        evaluate_session_access,
         get_access_profile,
+        parse_access_policy,
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.inspect_attic import inspect_workspace
@@ -66,6 +70,7 @@ except ImportError:
         MANIFEST_RELPATH,
         build_delivery_manifest,
         collect_delivery_items,
+        detect_installed_adapters,
         is_product_package,
         read_installed_manifest,
         read_normalized_payload,
@@ -76,9 +81,12 @@ except ImportError:
     )
     from scripts.build_index import build_index
     from scripts.check_access import (
+        AccessPolicy,
         DEFAULT_ACCESS_PROFILE,
         VALID_ACCESS_PROFILES,
+        evaluate_session_access,
         get_access_profile,
+        parse_access_policy,
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.inspect_attic import inspect_workspace
@@ -274,6 +282,124 @@ def _render_access_policy(
         "---",
     ]
     return "\n".join(header) + "\n" + body
+
+
+def preflight_session_compatibility(
+    *,
+    access_profile: str,
+    harness_name: str | None,
+    extra_models: list[str] | None = None,
+    extra_endpoints: list[str] | None = None,
+    current_model: str | None = None,
+    current_endpoint: str | None = None,
+    existing_access_path: Path | None = None,
+) -> dict[str, Any]:
+    """Check whether the active session (harness, model, endpoint) is compatible
+    with the planned or existing access policy BEFORE any write or guard activation
+    (W2 P0 self-lockout prevention).
+    """
+    clean_model = current_model.strip() if isinstance(current_model, str) and current_model.strip() else None
+    clean_endpoint = (
+        current_endpoint.strip() if isinstance(current_endpoint, str) and current_endpoint.strip() else None
+    )
+
+    if existing_access_path is not None and existing_access_path.is_file():
+        policy = parse_access_policy(existing_access_path)
+        policy_source = "existing_access_policy"
+    else:
+        prof = get_access_profile(access_profile)
+        models = list(prof["allowed_models"]) if isinstance(prof.get("allowed_models"), list) else []
+        for raw in extra_models or []:
+            c = str(raw).strip()
+            if c and c != "*" and c not in models:
+                models.append(c)
+        endpoints = list(prof["allowed_endpoints"]) if isinstance(prof.get("allowed_endpoints"), list) else []
+        for raw in extra_endpoints or []:
+            c = str(raw).strip()
+            if c and c != "*" and c not in endpoints:
+                endpoints.append(c)
+        policy = AccessPolicy(
+            allowed_harnesses=list(prof["allowed_harnesses"]),  # type: ignore[arg-type]
+            allowed_models=models,
+            unknown_model_policy=str(prof["unknown_model_policy"]),
+            git_remote_policy=str(prof["git_remote_policy"]),
+            allowed_git_remotes=list(prof["allowed_git_remotes"]),  # type: ignore[arg-type]
+            allowed_endpoints=endpoints,
+            push_policy=str(prof["push_policy"]),
+            parse_error=None,
+        )
+        policy_source = f"planned_profile:{access_profile}"
+
+    if policy.parse_error:
+        return {
+            "checked": True,
+            "compatible": False,
+            "policy_source": policy_source,
+            "harness": harness_name,
+            "current_model": clean_model,
+            "current_endpoint": clean_endpoint,
+            "decision": "deny",
+            "reason": f"access policy parse error: {policy.parse_error}",
+            "suggested_flags": [],
+        }
+
+    # If neither model nor endpoint was provided, still verify explicit harness compatibility
+    if clean_model is None and clean_endpoint is None:
+        if harness_name:
+            allowed_h = {h.strip().lower() for h in policy.allowed_harnesses}
+            if "*" not in allowed_h and harness_name.strip().lower() not in allowed_h:
+                return {
+                    "checked": True,
+                    "compatible": False,
+                    "policy_source": policy_source,
+                    "harness": harness_name,
+                    "current_model": None,
+                    "current_endpoint": None,
+                    "decision": "deny",
+                    "reason": (
+                        f"harness {harness_name!r} is not permitted by {policy_source} "
+                        f"(allowed_harnesses={policy.allowed_harnesses})"
+                    ),
+                    "suggested_flags": [],
+                }
+        return {
+            "checked": False,
+            "compatible": True,
+            "policy_source": policy_source,
+            "harness": harness_name,
+            "current_model": None,
+            "current_endpoint": None,
+            "decision": "not_checked",
+            "reason": "no --current-model supplied; pass --current-model to preflight active session compatibility",
+            "suggested_flags": [],
+        }
+
+    eval_res = evaluate_session_access(
+        policy,
+        harness=harness_name,
+        model=clean_model,
+        endpoint=clean_endpoint,
+    )
+    decision = str(eval_res.get("decision", "deny"))
+    compatible = decision == "allow"
+    suggested: list[str] = []
+    reason_text = str(eval_res.get("reason", ""))
+    if not compatible:
+        if clean_model and ("model" in reason_text.lower() or "allowlist" in reason_text.lower()):
+            suggested.extend(["--allow-model", clean_model])
+        if clean_endpoint and "endpoint" in reason_text.lower():
+            suggested.extend(["--allow-endpoint", clean_endpoint])
+    return {
+        "checked": True,
+        "compatible": compatible,
+        "policy_source": policy_source,
+        "harness": harness_name,
+        "current_model": clean_model,
+        "current_endpoint": clean_endpoint,
+        "decision": decision,
+        "reason": reason_text,
+        "suggested_flags": suggested,
+    }
 
 
 def _find_ancestor_attic(target_path: Path) -> Path | None:
@@ -602,6 +728,12 @@ def _init_write_phase_inner(
     hooks_mode: str,
     red_policy: str,
     register_trust: bool,
+    current_model: str | None = None,
+    current_endpoint: str | None = None,
+    allow_incompatible_model: bool = False,
+    client_config_dir: Path | None = None,
+    session_compatibility: dict[str, Any] | None = None,
+    detected_adapters: dict[str, Any] | None = None,
     _fail_stage: str | None = None,
 ) -> dict[str, object]:
     """Locked write phase for fresh init and non-updating re-init."""
@@ -845,6 +977,8 @@ def _init_write_phase_inner(
                 "harness": harness_name,
                 "state_before": state_before,
                 "planned_actions": planned_actions,
+                "session_compatibility": session_compatibility,
+                "detected_adapters": detected_adapters,
                 "update_available": update_available,
                 "update_hint": update_hint,
                 "rc": 0,
@@ -921,8 +1055,25 @@ def _init_write_phase_inner(
         if _fail_stage == "before_verify":
             raise RuntimeError("injected failure before final verification")
 
-        # 8. Post-init verification (W5 #3: NO unconditional OK!)
-        after = inspect_workspace(target_path, harness=harness_name)
+        if track_fresh:
+            _write_init_state(
+                target_path,
+                op_id=op_id,
+                stage="verify",
+                state_before=state_before,
+                created_files=created_files,
+                created_hashes=created_hashes,
+                created_dirs=created_dirs,
+            )
+
+        # 8. Post-init verification (W5 #3: NO unconditional OK; guard stays deferred until OK!)
+        after = inspect_workspace(
+            target_path,
+            harness=harness_name,
+            model=current_model,
+            endpoint=current_endpoint,
+            client_config_dir=client_config_dir,
+        )
         state_after = str(after["state"])
         manifest_check = verify_manifest_integrity(target_path)
 
@@ -940,6 +1091,17 @@ def _init_write_phase_inner(
                 f"(missing={len(manifest_check['missing'])}, modified={len(manifest_check['modified'])})"
             )
             next_steps.append("run repair_attic.py --target <attic> to restore missing runtime files")
+        if current_model and not allow_incompatible_model:
+            post_model_diag = (after.get("diagnostics") or {}).get("model_access", {})  # type: ignore[union-attr]
+            if post_model_diag.get("status") != "verified":
+                failure_reasons.append(
+                    "deployed policies/access.md denies the active session model: "
+                    + str(post_model_diag.get("reason", current_model))
+                )
+                next_steps.append(
+                    "update policies/access.md via .attic/scripts/manage_policy.py (never raw sed) "
+                    "or re-run init with --allow-model after operator approval"
+                )
         if install_hooks and hooks_mode != "disabled":
             if hooks_result.get("status") == "failed":
                 failure_reasons.append(
@@ -956,26 +1118,36 @@ def _init_write_phase_inner(
         final_status = "OK" if not failure_reasons else "INCOMPLETE_INIT"
         final_rc = 0 if final_status == "OK" else 1
 
-        # Trust registry registration on verified OK init (W4 #4)
+        # Deferred guard activation (W2/W4 P0): remove init-state marker and
+        # register trust ONLY AFTER full post-init verification succeeds!
         trust_registered = False
         trust_note: str | None = None
-        if final_status == "OK" and register_trust:
-            try:
-                bid = (
-                    (installed_manifest or {}).get("build_id")
-                    or (source_manifest or {}).get("build_id")
-                )
-                register_trusted_attic(target_path, harness=harness_name, build_id=str(bid) if bid else None)
-                trust_registered = True
-            except OSError as exc:
-                trust_note = f"trust registry not writable ({exc}); local CLI remains usable"
-
-        # Clean up init-state marker upon normal completion
-        if track_fresh:
-            try:
-                (target_path / _INIT_STATE_RELPATH).unlink(missing_ok=True)
-            except OSError:
-                pass
+        if final_status == "OK":
+            if track_fresh:
+                try:
+                    (target_path / _INIT_STATE_RELPATH).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            if register_trust:
+                try:
+                    bid = (
+                        (installed_manifest or {}).get("build_id")
+                        or (source_manifest or {}).get("build_id")
+                    )
+                    register_trusted_attic(target_path, harness=harness_name, build_id=str(bid) if bid else None)
+                    trust_registered = True
+                except OSError as exc:
+                    trust_note = f"trust registry not writable ({exc}); local CLI remains usable"
+        elif track_fresh:
+            _write_init_state(
+                target_path,
+                op_id=op_id,
+                stage="incomplete",
+                state_before=state_before,
+                created_files=created_files,
+                created_hashes=created_hashes,
+                created_dirs=created_dirs,
+            )
 
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         report_rel = f"{ATTIC_DIR}/reports/init-{stamp}.json"
@@ -1022,6 +1194,9 @@ def _init_write_phase_inner(
             "skipped_existing": skipped_existing,
             "hooks": hooks_result,
             "trust_registered": trust_registered,
+            "guard_activated": bool(trust_registered),
+            "session_compatibility": session_compatibility,
+            "detected_adapters": detected_adapters,
             "update_available": update_available,
             "report_path": report_rel,
             "rc": final_rc,
@@ -1069,6 +1244,10 @@ def init_workspace(
     hooks_mode: str = "optional",
     red_policy: str = "ask",
     register_trust: bool = True,
+    current_model: str | None = None,
+    current_endpoint: str | None = None,
+    allow_incompatible_model: bool = False,
+    client_config_dir: Path | None = None,
     write_log: dict[str, object] | None = None,
     write_confirm: bool | None = None,
     _fail_stage: str | None = None,
@@ -1171,6 +1350,49 @@ def init_workspace(
                 "rc": 2,
             }
 
+    detected_adapters = detect_installed_adapters(
+        target_path if target_path.is_dir() else None,
+        client_config_dir=client_config_dir,
+    )
+    existing_access = (
+        target_path / "policies" / "access.md"
+        if state_before in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS")
+        and (target_path / "policies" / "access.md").is_file()
+        else None
+    )
+    session_compat = preflight_session_compatibility(
+        access_profile=access_profile,
+        harness_name=harness_name,
+        extra_models=allowed_models,
+        extra_endpoints=allowed_endpoints,
+        current_model=current_model,
+        current_endpoint=current_endpoint,
+        existing_access_path=existing_access,
+    )
+    if not dry_run and not session_compat["compatible"] and not allow_incompatible_model:
+        flags_hint = " ".join(session_compat.get("suggested_flags", []))
+        step = (
+            f"ask the operator to confirm adding the active model/endpoint ({flags_hint}) "
+            "or select a compatible model before initializing; do NOT hand-edit policies/access.md with sed"
+            if flags_hint
+            else "ask the operator to align the active harness/model with policies/access.md "
+            "(for an existing attic, use .attic/scripts/manage_policy.py) before retrying"
+        )
+        return {
+            "status": "REFUSED_MODEL_INCOMPATIBLE",
+            "target": target_path.as_posix(),
+            "harness": harness_name,
+            "state_before": state_before,
+            "session_compatibility": session_compat,
+            "detected_adapters": detected_adapters,
+            "reason": (
+                "active session is incompatible with the planned/existing access policy "
+                f"(refusing BEFORE writing files to prevent self-lockout): {session_compat['reason']}"
+            ),
+            "next_step": step,
+            "rc": 1,
+        }
+
     if dry_run:
         return _init_write_phase_inner(
             target_path,
@@ -1188,6 +1410,12 @@ def init_workspace(
             hooks_mode=hooks_mode,
             red_policy=red_policy,
             register_trust=register_trust,
+            current_model=current_model,
+            current_endpoint=current_endpoint,
+            allow_incompatible_model=allow_incompatible_model,
+            client_config_dir=client_config_dir,
+            session_compatibility=session_compat,
+            detected_adapters=detected_adapters,
         )
 
     # Serialize ALL mutating init/re-init runs under the external target lock
@@ -1223,6 +1451,12 @@ def init_workspace(
                     hooks_mode=hooks_mode,
                     red_policy=red_policy,
                     register_trust=register_trust,
+                    current_model=current_model,
+                    current_endpoint=current_endpoint,
+                    allow_incompatible_model=allow_incompatible_model,
+                    client_config_dir=client_config_dir,
+                    session_compatibility=session_compat,
+                    detected_adapters=detected_adapters,
                     _fail_stage=_fail_stage,
                 )
 
@@ -1242,6 +1476,12 @@ def init_workspace(
             hooks_mode=hooks_mode,
             red_policy=red_policy,
             register_trust=register_trust,
+            current_model=current_model,
+            current_endpoint=current_endpoint,
+            allow_incompatible_model=allow_incompatible_model,
+            client_config_dir=client_config_dir,
+            session_compatibility=session_compat,
+            detected_adapters=detected_adapters,
             _fail_stage=_fail_stage,
         )
 
@@ -1300,6 +1540,26 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=None,
         help="Explicitly agreed endpoint URL/pattern to include in initial policies/access.md (repeatable; bare '*' refused)",
+    )
+    parser.add_argument(
+        "--current-model",
+        default=None,
+        help="Active session model identifier — preflighted against planned policy BEFORE writing files to prevent self-lockout",
+    )
+    parser.add_argument(
+        "--current-endpoint",
+        default=None,
+        help="Active session endpoint URL — preflighted against planned policy BEFORE writing files",
+    )
+    parser.add_argument(
+        "--client-config-dir",
+        default=None,
+        help="Optional client config directory (e.g. OpenCode) for read-only installed-adapter detection",
+    )
+    parser.add_argument(
+        "--allow-incompatible-model",
+        action="store_true",
+        help="Explicitly override preflight REFUSED_MODEL_INCOMPATIBLE when initializing for a different future model",
     )
     parser.add_argument(
         "--install-hooks",
@@ -1369,6 +1629,10 @@ def main(argv: list[str] | None = None) -> int:
             hooks_mode=args.hooks_mode,
             red_policy=args.red_policy,
             register_trust=not bool(args.no_trust_register),
+            current_model=args.current_model,
+            current_endpoint=args.current_endpoint,
+            allow_incompatible_model=bool(args.allow_incompatible_model),
+            client_config_dir=Path(args.client_config_dir) if args.client_config_dir else None,
             write_log=write_log or None,
             write_confirm=bool(args.confirm_write),
         )
@@ -1389,6 +1653,7 @@ def main(argv: list[str] | None = None) -> int:
         "REFUSED_FOREIGN_WORKSPACE",
         "REFUSED_NONEMPTY_TARGET",
         "REFUSED_NESTED_ATTIC",
+        "REFUSED_MODEL_INCOMPATIBLE",
         "REFUSED_WRITE_POLICY",
         "INCOMPLETE_INIT",
         "INIT_ROLLED_BACK",
