@@ -2,47 +2,56 @@
 name: init-attic
 license: MIT
 compatibility: "Requires Python 3.10+"
-description: Initialize or non-destructively repair a standalone corporate workstation attic workspace (AGENTS.md, pages, policies, .attic/ state, fallback scripts and skills, and optional read-only host profile).
+description: Initialize or non-destructively register a harness on a standalone autonomous corporate workstation attic workspace (AGENTS.md, pages, policies, .attic/ manifest, local scripts, skills, hooks, adapters, and optional read-only host profile).
 ---
 
 # init-attic
 
 ## When to invoke skill
 
-- The user wants to create a new standalone corporate operations attic ("Чердак") in a target directory.
-- A directory is `PARTIAL_CORRUPTED` or `HEALTHY_NEW_HARNESS` and needs non-destructive scaffolding or additional harness registration.
+- The user explicitly asks to initialize a corporate operations attic ("Чердак") in the current folder or an explicitly named target directory (NEVER during plugin installation — plugin installation is separate and stops before init).
+- An existing attic needs a second harness registered (`HEALTHY_NEW_HARNESS`) or non-destructive recovery (`PARTIAL_CORRUPTED`).
 - The user wants to generate or refresh `knowledge/environment/host-profile.md` via `--probe-host`.
 
 ## Responsibility Boundaries
 
 - **Owns:**
-  - Read-only workspace survey via `scripts/inspect_attic.py --read-only`.
-  - Non-destructive scaffolding of templates, `.attic/scripts/`, `.attic/skills/`, and `.attic/attic.json` via `scripts/init_attic.py` — including the v1.2 workspace sections: `tasks/` (two task books + archive), `personalization/` (seeds + archive), the policy pages `work.md` + `privacy.md`, and the gitignore exclusions.
-  - Read-only local OS/tool probing into `knowledge/environment/host-profile.md` (`--probe-host`).
-  - Installing harness hook configurations via `hooks/install.py` when requested.
+  - Pinning the absolute session working directory BEFORE changing directories into `<package-root>`.
+  - Read-only workspace survey via `<package-root>/scripts/inspect_attic.py --target "<abs-target>" --read-only --json`.
+  - Negotiating meaningful initial choices (access profile, explicitly allowed models/endpoints, host probe, hook posture for the current harness only).
+  - Transactional non-destructive scaffolding of templates, `.attic/manifest.json`, `.attic/scripts/`, `.attic/skills/`, `.attic/hooks/`, `.attic/adapters/`, and `.attic/attic.json` via `<package-root>/scripts/init_attic.py`.
+  - Installing and verifying hooks for the single active harness **after** the attic structure and local runtime exist (`--install-hooks`).
 - **Must NOT do:**
-  - Overwrite existing user knowledge, tools, experience, workflows, inbox, or policy files.
-  - Force-initialize over a `FOREIGN_WORKSPACE` (e.g., a `meta-project` repo with `.agents/`, `AGENTS.md`, `CLAUDE.md`, or `.cursorrules`) without explicit user confirmation (`--force-foreign`).
-  - Probe or store credentials, private keys, or sensitive tokens during host discovery.
+  - Run automatically during plugin installation, even when the current directory is empty.
+  - Pick an example path from documentation (e.g. `~/corp-attic`) or auto-create a child folder without explicit user instruction.
+  - Install hooks before `init_attic.py` creates the attic or run `--harness all` by default.
+  - Overwrite existing user pages, custom policies, or silently update an already-initialized runtime version on re-init (use `update-attic` for upgrades, `repair_attic.py` for missing files).
+  - Force-initialize over a `FOREIGN_WORKSPACE`, non-empty unmarked folder, or nested subdirectory of an existing attic without explicit user confirmation (`--force-foreign`, `--confirm-nonempty`, `--allow-nested`).
+  - Auto-add wildcard `*` model/provider allowlists or probe/store credentials during host discovery.
 
 ## Execution steps
 
-1. Run a read-only survey of the target directory:
+1. **Pin the absolute target directory first** (before any `cd` into `<package-root>`). An explicit user-supplied path takes priority; otherwise capture the current session directory verbatim.
+2. **Survey the target strictly read-only:**
    ```bash
-   python scripts/inspect_attic.py --target <target-dir> --harness <harness> --read-only --json
+   python "<package-root>/scripts/inspect_attic.py" --target "<abs-target>" --harness <harness> --read-only --json
    ```
-2. Inspect the returned `state`:
-   - `FOREIGN_WORKSPACE`: STOP and ask the user for explicit confirmation before passing `--force-foreign` (explain which foreign markers were found).
+3. **Inspect the returned `state` and preconditions:**
+   - `FOREIGN_WORKSPACE`: STOP and ask the user for explicit confirmation before passing `--force-foreign` (name the detected markers).
    - `INCOMPATIBLE_SCHEMA`: STOP and report the schema mismatch; do not mutate the directory.
-   - `NONE`, `HEALTHY_NEW_HARNESS`, `HEALTHY_ACTIVE`, or `PARTIAL_CORRUPTED`: preview with `--dry-run` if unsure, then initialize non-destructively:
-     ```bash
-     python scripts/init_attic.py --target <target-dir> --harness <harness> --probe-host --access-profile corp-strict --json
-     ```
-     `--access-profile` selects the fail-closed access policy rendered into `policies/access.md`: `corp-strict` (default) or `corp-managed`; unknown names are refused fail-closed and nothing is deployed.
-3. Optionally install harness hooks in the target attic workspace if the user uses a supported hook harness (`claude-code`, `zcode`, `antigravity`, `codex`, `gemini`, `cursor`, `copilot`):
+   - Non-empty unmarked `NONE`: STOP and ask for explicit confirmation before passing `--confirm-nonempty`.
+   - Subdirectory of an existing attic: report the discovered parent attic root and do NOT create a nested attic accidentally.
+4. **Agree only the meaningful initial choices before writing:**
+   - Access profile: `corp-strict` (default, Hive off) or `corp-managed` (Hive still disabled by default).
+   - Explicitly allowed model patterns (`--allow-model`) and observed endpoints (`--allow-endpoint`), never auto-widening to `*`.
+   - Whether to probe local host metadata (`--probe-host`).
+   - Hook posture for the **current harness only** (`--install-hooks --hooks-mode optional|required` or hook-free CLI fallback `--hooks-mode disabled`).
+5. **Run the single transactional initialization plan with explicit `--target`:**
    ```bash
-   python hooks/install.py install --harness <harness> --red-policy ask --target <target-dir>
-   python hooks/install.py verify --harness <harness> --target <target-dir> --json
+   python "<package-root>/scripts/init_attic.py" --target "<abs-target>" --harness <harness> --access-profile corp-strict [--allow-model "<pattern>"] [--allow-endpoint "<url>"] [--probe-host] [--install-hooks --red-policy ask] --json
    ```
-   `verify` is read-only and parse-only: it checks every owned stored entry (dispatch-path existence + `--harness`/`--event`/`--red-policy` shape against the installer grammar) and runs live dry-run probes; stored command text is never executed. A moved or stale installation (dangling stored path after a cache-dir move, version replacement, or re-install elsewhere) FAILs honestly naming the path — the remediation is to re-run `install` (idempotent; it rewrites entries at the current location). The additive `identity` disclosure reports which stored harness identity the config carries; on the shared Claude Code/ZCode surface the canonical identity is `claude-code` under `--harness all` (zcode is deduped — no double execution). Note: the stored `--harness` string drives the runtime allowed-client evaluation, so a customized `allowed_harnesses` list must cover the installed identity family (the shipped template default allows both `claude-code` and `zcode`).
-4. Read the generated `.attic/index.md` and `policies/access.md`, verify the scaffolded v1.2 sections (`tasks/agent.md` + `tasks/user.md` + `tasks/archive/`; `personalization/` seeds + `archive/`; `policies/work.md` + `policies/privacy.md`; gitignore excludes `tasks/` + `personalization/`), and confirm the deployed `AGENTS.md` working loop carries the joint Orient preload (agent task book + Write-Policy state + personalization pages — one deterministic read at every agent entry). Then report created/skipped counts and any `unknown_model_policy` / allowlist notes to the user.
+   - On **fresh init**, this creates the workspace structure, deploys the autonomous local runtime (`.attic/scripts/`, `.attic/skills/`, `.attic/hooks/`, `.attic/adapters/`, `.attic/manifest.json`), builds `.attic/index.md`, connects and verifies hooks for `<harness>`, registers the attic in the user trust registry, and runs post-init verification.
+   - On **re-init** (e.g. adding a second harness under `Write Policy: deny`, with explicit `--confirm-write`), existing pages, policies, and runtime files are preserved untouched; if the package build differs from `.attic/manifest.json`, report `update_available: true` and advise `update-attic` instead of silently overwriting.
+6. **Check the JSON `status` honestly (never assume success):**
+   - `OK` (`rc=0`): report created/skipped counts, registered harness, local `.attic/manifest.json` build ID, hook verification verdict, and any `update_hint` / policy notes.
+   - `INCOMPLETE_INIT` or `INIT_ROLLED_BACK` (`rc=1`): surface `reason`, `warnings`, and `next_step` verbatim so the user can resolve the blocker cleanly.

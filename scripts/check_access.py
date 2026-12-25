@@ -48,6 +48,7 @@ _PROFILE_HARNESSES = [
     "gemini",
     "cursor",
     "copilot",
+    "opencode",
 ]
 _PROFILE_LOCAL_MODELS = ["local/*", "ollama/*", "vllm/*", "llama.cpp/*"]
 _LOOPBACK_ENDPOINTS = ["http://127.0.0.1:*", "http://localhost:*"]

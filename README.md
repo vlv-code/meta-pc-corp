@@ -5,7 +5,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
 
-**Zero-dependency corporate workstation agent attic («Чердак»)** for AI coding and CLI agents — a persistent, privacy-gated operational knowledge book, shared across **Claude Code, ZCode, Antigravity, Codex, Gemini CLI, Cursor, and GitHub Copilot** on the pure **Python 3.10+ standard library**.
+**Zero-dependency corporate workstation agent attic («Чердак»)** for AI coding and CLI agents — a persistent, privacy-gated operational knowledge book, shared across **Claude Code, ZCode, Antigravity, Codex, Gemini CLI, Cursor, GitHub Copilot, and OpenCode** on the pure **Python 3.10+ standard library**.
+
+> **Choose your action first (two separate steps):**
+> - **Install the plugin** (zero changes to your working folder, does NOT create an attic) → follow [INSTALL.md](INSTALL.md).
+> - **Create an attic later** in a chosen folder → invoke `init-attic` inside that folder. One installed plugin serves 0, 1, or many independent attics.
+> - **Update the plugin** vs **update one attic** (`update-attic`) → two separate operations; updating the plugin never alters existing attics.
 
 **Memory that survives the chat.** The attic turns one dedicated directory on your workstation into the team's persistent book: rules, facts, verified tools, and experience. Any agent — in a new chat, on a new machine, or across a team — picks up where the previous one left off, following the `Orient → Recall → Reuse → Work → Capture` loop.
 
@@ -26,22 +31,33 @@
 
 ## Installation
 
-The product ships native manifests (`name: "meta-pc-corp"`) with zero skill or hook collisions against `meta-project`. Install the plugin for your harness, then wire hooks into your attic workspace (optional, recommended):
+**Step 1 — Install the plugin only** (see [INSTALL.md](INSTALL.md) for per-harness storage rules, verification, and OpenCode):
 
-| Harness | Packaging / Config | Hook Integration |
+> Установи плагин https://github.com/vlv-code/meta-pc-corp. Проверь зависимости и доступность init-attic.
+
+The agent stops after installing the package and 11 skills; your current working directory remains untouched.
+
+**Step 2 — Initialize an attic later** (open the desired empty folder in the same or a new chat):
+
+> Запусти init-attic в текущей папке. Согласуй настройки, разверни Чердак и проверь интеграцию с этой средой.
+
+The product ships native manifests (`name: "meta-pc-corp"`) with zero skill or hook collisions against `meta-project`. Hook commands below run **only after** `init-attic` creates the attic, for **one** chosen harness (optional):
+
+| Harness | Packaging / Config | Hook Integration (after `init-attic`) |
 |---|---|---|
-| **Antigravity** | `plugin.json` + `hooks.json` (`meta-pc-corp-guard`) | `python hooks/install.py install --harness antigravity --target ~/corp-attic` (`.attic/hooks.json`) |
-| **Claude Code** | `.claude-plugin/plugin.json` + `marketplace.json` + `hooks/hooks.json` | `python hooks/install.py install --harness claude-code --target ~/corp-attic` (`.claude/settings.json`) |
-| **ZCode** | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `python hooks/install.py install --harness zcode --target ~/corp-attic` (`.claude/settings.json`) |
-| **Codex** | `skills/` + `hooks/dispatch.py` | `python hooks/install.py install --harness codex --target ~/corp-attic` (`.codex/hooks.json`) |
-| **Gemini CLI** | `gemini-extension.json` | `python hooks/install.py install --harness gemini --target ~/corp-attic` (`.gemini/settings.json`) |
-| **Cursor** | `.cursor-plugin/plugin.json` + `marketplace.json` | `python hooks/install.py install --harness cursor --target ~/corp-attic` (`.cursor/hooks.json`) |
-| **GitHub Copilot** | `hooks/dispatch.py` | `python hooks/install.py install --harness copilot --target ~/corp-attic` (`.github/hooks/meta-pc-corp.json`) |
+| **Antigravity** | `plugin.json` + `hooks.json` (`meta-pc-corp-guard`) | `python <attic-dir>/.attic/hooks/install.py install --harness antigravity --target <attic-dir>` (`.attic/hooks.json`) |
+| **Claude Code** | `.claude-plugin/plugin.json` + `marketplace.json` + `hooks/hooks.json` | `python <attic-dir>/.attic/hooks/install.py install --harness claude-code --target <attic-dir>` (`.claude/settings.json`) |
+| **ZCode** | `.claude-plugin/plugin.json` + `hooks/hooks.json` | `python <attic-dir>/.attic/hooks/install.py install --harness zcode --target <attic-dir>` (`.claude/settings.json`) |
+| **Codex** | `skills/` + `hooks/dispatch.py` | `python <attic-dir>/.attic/hooks/install.py install --harness codex --target <attic-dir>` (`.codex/hooks.json`) |
+| **Gemini CLI** | `gemini-extension.json` | `python <attic-dir>/.attic/hooks/install.py install --harness gemini --target <attic-dir>` (`.gemini/settings.json`) |
+| **Cursor** | `.cursor-plugin/plugin.json` + `marketplace.json` | `python <attic-dir>/.attic/hooks/install.py install --harness cursor --target <attic-dir>` (`.cursor/hooks.json`) |
+| **GitHub Copilot** | `hooks/dispatch.py` | `python <attic-dir>/.attic/hooks/install.py install --harness copilot --target <attic-dir>` (`.github/hooks/meta-pc-corp.json`) |
+| **OpenCode** | `adapters/opencode/` (`plugin.js` + `bridge.py`) | `python <attic-dir>/.attic/hooks/install.py install --harness opencode --target <attic-dir>` (`.opencode/plugins/meta-pc-corp.js`) |
 | **Any CLI / Local LLM (Base Fallback Mode)** | `AGENTS.md` + `.attic/scripts/` + `.attic/skills/` | No hooks required; invoke `.attic/scripts/*.py` directly |
 
-> When the hook commands run: **after** the attic is initialized, for your chosen harness, and optionally. Installing hooks into the target folder **before** init makes `init_attic` refuse by design (`REFUSED_NONEMPTY_TARGET`) — initialize first.
+> When the hook commands run: **after** the attic is initialized, for your chosen harness, and optionally (never `--harness all` by default). Installing hooks into the target folder **before** init makes `init_attic` refuse by design (`REFUSED_NONEMPTY_TARGET`) — initialize first. Before init, the package installer lives at `<package-dir>/hooks/install.py`; after init, every attic carries its own autonomous `<attic-dir>/.attic/hooks/install.py`.
 
-See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy` precedence, and honest security boundaries.
+See [INSTALL.md](INSTALL.md) and [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy` precedence, and honest security boundaries.
 
 ---
 
@@ -53,7 +69,7 @@ See [hooks/README.md](hooks/README.md) for per-harness schemas, `Red-Zone Policy
 ├── knowledge/  tools/  experience/  workflows/  inbox/   # Pages: facts, recipes, prior solutions, raw intake
 ├── policies/                 # access.md · privacy.md · work.md — zones, privacy tiers, Write Policy
 ├── tasks/  personalization/  # Agent ledger · local identity (gitignored, never pushed)
-└── .attic/                   # Hidden state: index.md TOC, deployed scripts/ + skills/, reports/
+└── .attic/                   # Hidden state: attic.json, manifest.json, index.md, scripts/, skills/, hooks/, adapters/, reports/, runtime/
 ```
 
 Three layers, one book: **Instructions** (the manual and the policies), **Pages** (the accumulated corporate knowledge), **State & TOC** (the `.attic/` index and the deployed runtime). Path zones — Green (autonomous writes), Yellow (deliberate content), Red (explicit confirmation), Black (default deny) — and the three privacy profiles (`corp-attic`, `portable-export`, and the OPTIONAL, disabled-by-default `hive-push`) are defined by the deployed policy templates; a summary lives in the [Safety Model](#safety-model).
@@ -62,30 +78,31 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 
 ## Quickstart
 
-1. **Initialize a standalone corporate attic workspace:**
+1. **Verify the installed package (`<package-dir>`) — does not touch any workspace:**
    ```bash
-   python scripts/init_attic.py --target ~/corp-attic --harness antigravity --probe-host
-   ```
-   Supported `--harness` values include `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, or `generic`.
-
-2. **Install harness hooks inside the attic workspace (optional, recommended):**
-   ```bash
-   python hooks/install.py install --harness all --red-policy ask --target ~/corp-attic
-   python hooks/install.py verify --harness all --target ~/corp-attic --json
+   python "<package-dir>/scripts/check_package.py" --package "<package-dir>" --json
    ```
 
-3. **Open the workspace in your AI harness:**
-   The agent reads `AGENTS.md` and `.attic/index.md` first, recalls prior art with `.attic/scripts/recall.py` (the `Orient → Recall → Reuse → Work → Capture` loop), uses `inbox/` and `tools/drafts/` during work, and records outcomes with `.attic/scripts/record_exp.py`.
-
-4. **The short path an agent walks (plugin install → saved solution → recall in the next chat):**
+2. **Initialize a standalone corporate attic in your chosen empty folder (`<attic-dir>`):**
    ```bash
-   # a) step 1 (or the init-attic skill) provisions the workspace and deploys .attic/scripts/
-   cd ~/corp-attic
-   # b) capture the solved problem IN THIS SESSION (explicit Write-Policy authorization)
+   python "<package-dir>/scripts/init_attic.py" --target "<attic-dir>" --harness <harness> --access-profile corp-strict --install-hooks --json
+   ```
+   Supported `--harness` values: `antigravity`, `claude-code`, `zcode`, `codex`, `gemini`, `cursor`, `copilot`, `opencode`, or `generic`. `--install-hooks` connects and verifies hooks for that single harness **after** the attic structure and local `.attic/hooks/` runtime exist (omit it for hook-free CLI fallback).
+
+3. **Open `<attic-dir>` in your AI harness — record and recall across chats:**
+   ```bash
+   cd "<attic-dir>"
+   # capture a verified solution (explicit Write-Policy authorization)
    python .attic/scripts/record_exp.py --root . --kind solution --category "<cat>" --target "<target>" --summary "<problem>" --outcome "<verified fix>" --confirm-write --json
-   # c) in the NEXT chat, same workspace — recall by keywords or by the issued permanent ID
+   # in the NEXT chat, same attic — recall by keywords or permanent ID
    python .attic/scripts/recall.py --root . --query "<problem keywords or SOL-0001>"
    ```
+
+4. **Lifecycle operations (re-init, second harness, autonomy, two-tier updates, uninstall):**
+   - **Add a second harness:** re-run `init_attic.py --target "<attic-dir>" --harness <second-harness> --confirm-write`; existing pages, policies, and installed runtime version are preserved (no silent update).
+   - **Autonomous operation:** once initialized, `<attic-dir>` runs from its own `.attic/scripts/`, `.attic/hooks/`, and `.attic/adapters/` even if the temporary checkout is removed.
+   - **Update plugin vs update attic:** update `<package-dir>` via your client (zero changes to existing attics), then run `update-attic` (`check -> apply --check-report`, reversible via `restore`) per attic.
+   - **Disable integration without losing data:** run `python "<attic-dir>/.attic/hooks/install.py" uninstall --harness <harness> --target "<attic-dir>"` (and `uninstall-global --harness opencode` if global OpenCode plugin was installed). Discussing or asking "why" never triggers moves, deletions, or migrations.
 
 ---
 
@@ -123,20 +140,24 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 # cleanliness across the repository
 python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
 
-# Hook verification — from the PACKAGE root, --target points at the attic
-# (hooks/install.py does not exist inside a deployed attic)
-python hooks/install.py verify --harness all --target <attic-dir> --json
+# Package verification — from <package-dir> (read-only, zero workspace writes)
+python scripts/check_package.py --package . --json
+
+# Hook verification — from <attic-dir> (autonomous local runtime) or <package-dir>
+python .attic/hooks/install.py verify --harness <harness> --target . --json
 ```
 
-> The unittest suite (12 modules, parallel runner `tests/run_parallel.py`) ships in the development repository and is intentionally excluded from the published package.
+> The unittest suite ships in the development repository and is intentionally excluded from the published package.
 
 ---
 
 ## Documentation
 
+- [Installation guide (INSTALL.md)](INSTALL.md) — separate plugin installation vs `init-attic`, per-harness setup, two-tier updates
 - [Русская версия](README.ru.md) — this guide in Russian
 - [Product manual (AGENTS.md)](AGENTS.md) — the framework passport: North Stars, repository map, verification commands
 - [Hooks: schemas, precedence, honest boundaries](hooks/README.md)
+- [OpenCode adapter](adapters/opencode/README.md)
 - Live site: [vlv-code.github.io/meta-pc-corp](https://vlv-code.github.io/meta-pc-corp/)
 
 ---

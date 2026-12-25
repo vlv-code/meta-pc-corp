@@ -7,6 +7,8 @@ description: Safely export a single artifact or bounded multi-source context-pac
 
 # export-sanitized
 
+> **Outside an attic workspace (W1 guard):** If the current directory (or its parents) does not contain `.attic/attic.json`, STOP immediately with a short explanation and tell the user they can run `init-attic` in a chosen folder when they want an attic. Never auto-initialize an attic or scrape corporate context from ordinary project folders.
+
 ## When to invoke skill
 
 - Exporting a script, workflow, or knowledge note outside the corporate attic (`artifact` mode).

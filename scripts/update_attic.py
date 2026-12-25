@@ -51,6 +51,19 @@ try:
         utc_now_iso,
         workspace_lock,
     )
+    from scripts._delivery import (
+        EXPECTED_MANAGED_SCRIPTS,
+        EXPECTED_MANAGED_SKILLS,
+        IDENTITY_MANIFEST_NAME,
+        MANIFEST_RELPATH,
+        PRODUCT_PACKAGE_NAME,
+        build_delivery_manifest,
+        collect_delivery_items,
+        is_managed_relpath as _delivery_is_managed_relpath,
+        read_installed_manifest,
+        render_manifest_json,
+        verify_manifest_integrity,
+    )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
     from scripts.inspect_attic import (
@@ -90,6 +103,19 @@ except ImportError:
         utc_now_iso,
         workspace_lock,
     )
+    from scripts._delivery import (
+        EXPECTED_MANAGED_SCRIPTS,
+        EXPECTED_MANAGED_SKILLS,
+        IDENTITY_MANIFEST_NAME,
+        MANIFEST_RELPATH,
+        PRODUCT_PACKAGE_NAME,
+        build_delivery_manifest,
+        collect_delivery_items,
+        is_managed_relpath as _delivery_is_managed_relpath,
+        read_installed_manifest,
+        render_manifest_json,
+        verify_manifest_integrity,
+    )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
     from scripts.inspect_attic import (
@@ -126,54 +152,6 @@ _SKIP_WALK_DIRS = frozenset({"__pycache__", ".git"})
 # re-pins these sets in the same step. Old same-name root manifests fail the
 # floor (auditor acceptance: the manifest name alone is NOT sufficient
 # identity).
-PRODUCT_PACKAGE_NAME = "meta-pc-corp"
-IDENTITY_MANIFEST_NAME = "plugin.json"
-
-# A24 auditor finding #6b (v1.4 HANDOFF.ru.md §6): the floor re-pin — recall
-# and the repair surface NEED _realstate.py and repair_attic.py; an incomplete
-# source that lacks them is REFUSED_SOURCE_COMPOSITION, not a silent update
-# (the inventory comment above mandates the same-step re-pin).
-EXPECTED_MANAGED_SCRIPTS = frozenset({
-    "__init__.py",
-    "_common.py",
-    "_privacy.py",
-    "_realstate.py",
-    "_toolcards.py",
-    "_workpolicy.py",
-    "build_index.py",
-    "check_access.py",
-    "check_boundaries.py",
-    "check_privacy.py",
-    "compact_memory.py",
-    "curate_inbox.py",
-    "export_sanitized.py",
-    "init_attic.py",
-    "inspect_attic.py",
-    "pref_ledger.py",
-    "recall.py",
-    "record_exp.py",
-    "repair_attic.py",
-    "task_ledger.py",
-    "triage_incident.py",
-    "tune_attic.py",
-    "update_attic.py",
-})
-
-EXPECTED_MANAGED_SKILLS = frozenset({
-    "curate-attic",
-    "export-sanitized",
-    "ground-attic",
-    "harvest-artifact",
-    "init-attic",
-    "push-to-hive-attic",
-    "record-experience",
-    "scan-attic",
-    "triage-attic",
-    "tune-attic",
-    "update-attic",
-})
-
-
 class SourceIdentityError(ValueError):
     """The --source root is not a verified meta-pc-corp product package."""
 
@@ -183,21 +161,8 @@ class SourceCompositionError(ValueError):
 
 
 def _is_managed_relpath(relpath: str) -> bool:
-    """Strictly allow ONLY .attic/scripts/*.py and .attic/skills/**."""
-    if "\x00" in relpath:
-        return False
-    parts = relpath.split("/")
-    if any(p in ("", ".", "..") for p in parts):
-        return False
-    if parts[0] != ATTIC_DIR:
-        return False
-    if len(parts) == 3 and parts[1] == "scripts" and parts[2].endswith(".py"):
-        return True
-    if len(parts) >= 3 and parts[1] == "skills":
-        if "__pycache__" in parts or parts[-1].endswith(".pyc"):
-            return False
-        return True
-    return False
+    """Explicit allowlist for managed runtime files (.attic/{scripts,skills,hooks,adapters,manifest.json})."""
+    return _delivery_is_managed_relpath(relpath)
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -328,45 +293,17 @@ def _verify_source_composition(pkg: Path) -> None:
 
 
 def _collect_managed_sources(source_repo: Path) -> list[tuple[Path, str]]:
-    """Collect (src_path, target_relpath) pairs exclusively for managed framework files."""
+    """Collect (src_path, target_relpath) pairs from the unified delivery composition."""
     src_root = Path(source_repo).resolve()
-    items: list[tuple[Path, str]] = []
-
     scripts_dir = src_root / "scripts"
     if not scripts_dir.is_dir():
         raise ValueError(f"source_repo/scripts directory not found: {scripts_dir}")
 
-    for src in sorted(scripts_dir.glob("*.py"), key=lambda p: p.name):
-        if not src.is_file():
-            continue
-        # A24 #6a: ONE delivery composition for init AND update — the dev-side
-        # tool never enters the managed set (remnants in older books are
-        # REPORTED by check_update legacy_components, never managed).
-        if is_attic_delivery_excluded(src.name):
-            continue
-        dest_rel = f"{ATTIC_DIR}/scripts/{src.name}"
-        if _is_managed_relpath(dest_rel):
-            items.append((src, dest_rel))
-
-    skills_dir = src_root / "skills"
-    if skills_dir.is_dir():
-        skill_folders = [
-            d
-            for d in sorted(skills_dir.iterdir(), key=lambda p: p.name)
-            if d.is_dir() and not d.name.startswith(".")
-        ]
-        for folder in skill_folders:
-            for dirpath, dirnames, filenames in os.walk(folder):
-                dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_WALK_DIRS)
-                for name in sorted(filenames):
-                    if name.endswith(".pyc"):
-                        continue
-                    full = Path(dirpath) / name
-                    rel_in_folder = normalize_relpath(full, folder)
-                    dest_rel = f"{ATTIC_DIR}/skills/{folder.name}/{rel_in_folder}"
-                    if _is_managed_relpath(dest_rel):
-                        items.append((full, dest_rel))
-
+    items: list[tuple[Path, str]] = [
+        (src, dest_rel)
+        for src, dest_rel, _comp in collect_delivery_items(src_root)
+        if _is_managed_relpath(dest_rel)
+    ]
     items.sort(key=lambda pair: pair[1])
     return items
 
@@ -398,6 +335,28 @@ def _plan_managed_diff(
                 plan.append((src_path, dest_rel, is_text, text_val, norm_bytes))
             else:
                 unchanged_count += 1
+
+    # Include synthetic .attic/manifest.json in the planned diff so updates keep
+    # local manifest + build_id atomically synchronized and rollback-covered (W3/W6).
+    existing_manifest, existing_err = read_installed_manifest(target_res)
+    src_manifest = build_delivery_manifest(
+        source_repo,
+        preserve_from=existing_manifest if existing_err is None else None,
+    )
+    man_text = render_manifest_json(src_manifest)
+    man_bytes = man_text.encode("utf-8")
+    man_hash = _sha256_bytes(man_bytes)
+    man_dest = target_res / MANIFEST_RELPATH
+    if not man_dest.is_file():
+        added_files.append(MANIFEST_RELPATH)
+        plan.append((Path(source_repo).resolve() / IDENTITY_MANIFEST_NAME, MANIFEST_RELPATH, True, man_text, man_bytes))
+    else:
+        _, _, cur_man_bytes = _read_normalized_payload(man_dest)
+        if _sha256_bytes(cur_man_bytes) != man_hash:
+            changed_files.append(MANIFEST_RELPATH)
+            plan.append((Path(source_repo).resolve() / IDENTITY_MANIFEST_NAME, MANIFEST_RELPATH, True, man_text, man_bytes))
+        else:
+            unchanged_count += 1
 
     return plan, changed_files, added_files, unchanged_count
 
@@ -553,9 +512,9 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         return {"status": "ERROR", "reason": str(exc)}
 
     status = "UPDATE_AVAILABLE" if (changed_files or added_files) else "UP_TO_DATE"
-    # v1.3 U2 F6: surface the STRUCTURAL drift the code-only diff never sees
-    # (verdicts stay here; the repair surface is migrate-plan/apply/restore).
     inventory = structural_drift_inventory(target_res)
+    installed_manifest = verify_manifest_integrity(target_res)
+    source_manifest = build_delivery_manifest(pkg)
     return {
         "status": status,
         "changed_files": changed_files,
@@ -563,9 +522,12 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         "unchanged_count": unchanged_count,
         "source_resolved": str(pkg),
         "source_fingerprint": _source_fingerprint(sources),
+        "source_version": source_manifest.get("package_version"),
+        "source_build_id": source_manifest.get("build_id"),
+        "installed_version": installed_manifest.get("package_version"),
+        "installed_build_id": installed_manifest.get("build_id"),
+        "locally_modified": list(installed_manifest.get("modified", [])),
         "expected_before": _expected_before_map(target_res, plan),
-        # A24 #6a: dev-side remnants in the installed book are REPORTED here
-        # (empty list = clean) — the delivery composition never manages them.
         "legacy_components": _legacy_delivery_components(target_res),
         "migration_drift": {
             "missing_components": inventory["missing_components"],
@@ -776,24 +738,40 @@ def _apply_update_locked(
     )
 
     applied_entries: list[dict[str, Any]] = []
-    for idx, (_, dest_rel, is_text, text_val, norm_bytes) in enumerate(plan):
-        dest_path = target_res / dest_rel
-        try:
+    index_path = target_res / ATTIC_DIR / "index.md"
+    index_snap_bytes: bytes | None = index_path.read_bytes() if index_path.is_file() else None
+    try:
+        for idx, (_, dest_rel, is_text, text_val, norm_bytes) in enumerate(plan):
+            dest_path = target_res / dest_rel
             if is_text:
                 atomic_write_text(dest_path, text_val)
             else:
                 _atomic_write_bytes(dest_path, norm_bytes)
             applied_entries.append(journal_entries[idx])
-        except Exception as exc:  # noqa: BLE001 - intentional atomic batch rollback
-            _rollback_applied(target_res, snapshot_dir, applied_entries)
-            return {
-                "status": "ROLLED_BACK",
-                "failed_path": dest_rel,
-                "error": str(exc),
-                "journal_path": journal_rel,
-            }
 
-    build_index(target_res, write=True)
+        # W6 #4: index rebuild + post-update manifest check run INSIDE the
+        # rollback-protected block so a failure at build_index rolls back every
+        # replaced file and restores the previous index cleanly.
+        build_index(target_res, write=True)
+        post_check = verify_manifest_integrity(target_res)
+        if post_check["present"] and not post_check["valid"]:
+            raise RuntimeError(
+                "post-update manifest integrity failed "
+                f"(missing={len(post_check['missing'])}, modified={len(post_check['modified'])})"
+            )
+    except Exception as exc:  # noqa: BLE001 - intentional atomic batch rollback
+        _rollback_applied(target_res, snapshot_dir, applied_entries)
+        if index_snap_bytes is not None:
+            try:
+                _atomic_write_bytes(index_path, index_snap_bytes)
+            except OSError:
+                pass
+        return {
+            "status": "ROLLED_BACK",
+            "failed_path": dest_rel if "dest_rel" in locals() else f"{ATTIC_DIR}/index.md",
+            "error": str(exc),
+            "journal_path": journal_rel,
+        }
 
     return {
         "status": "UPDATED",
@@ -880,25 +858,39 @@ def restore_update(target: Path, journal_path: Path, *, confirm: bool = False) -
 
     restored_files: list[str] = []
     removed_files: list[str] = []
-    for entry in validated:
-        rel = str(entry["path"])
-        dest = target_res / rel
-        if entry["existed"]:
-            snap_file = entry["snap_file"]
-            assert isinstance(snap_file, Path)
-            raw = snap_file.read_bytes()
-            try:
-                atomic_write_text(dest, raw.decode("utf-8").replace("\r\n", "\n"))
-            except UnicodeDecodeError:
-                _atomic_write_bytes(dest, raw)
-            restored_files.append(rel)
-        else:
-            if dest.exists():
-                dest.unlink()
-            removed_files.append(rel)
+    try:
+        for entry in validated:
+            rel = str(entry["path"])
+            dest = target_res / rel
+            if entry["existed"]:
+                snap_file = entry["snap_file"]
+                assert isinstance(snap_file, Path)
+                raw = snap_file.read_bytes()
+                try:
+                    atomic_write_text(dest, raw.decode("utf-8").replace("\r\n", "\n"))
+                except UnicodeDecodeError:
+                    _atomic_write_bytes(dest, raw)
+                restored_files.append(rel)
+            else:
+                if dest.exists():
+                    dest.unlink()
+                removed_files.append(rel)
 
-    if (target_res / ATTIC_DIR).is_dir():
-        build_index(target_res, write=True)
+        if (target_res / ATTIC_DIR).is_dir():
+            build_index(target_res, write=True)
+    except Exception as exc:  # noqa: BLE001 — honest recovery plan if restore fails mid-way (W6 #4)
+        return {
+            "status": "RESTORE_INCOMPLETE",
+            "error": str(exc),
+            "restored_files": restored_files,
+            "removed_files": removed_files,
+            "journal_path": j_path.as_posix(),
+            "recovery_plan": (
+                "Snapshots and journal remain intact; resolve the filesystem error and "
+                f"re-run update_attic.py restore --target {target_res.as_posix()} "
+                f"--journal {j_path.as_posix()} --confirm-write"
+            ),
+        }
 
     return {
         "status": "RESTORED",
@@ -1903,7 +1895,11 @@ def migrate_restore(target: Path, manifest_path: Path, *, confirm: bool = False)
     if not auth["allowed"]:
         return dict(auth["refusal"])
 
-    m_path = Path(manifest_path).resolve()
+    # W6: resolve relative manifest_path against target_res (mirrors restore_update)
+    m_path_raw = Path(manifest_path)
+    if not m_path_raw.is_absolute():
+        m_path_raw = target_res / m_path_raw
+    m_path = m_path_raw.resolve()
     snap_root = target_res / ATTIC_DIR / "reports" / "update-snapshots"
     try:
         rel_manifest = m_path.relative_to(snap_root)
@@ -2247,7 +2243,16 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({**result, "rc": rc}, indent=2, ensure_ascii=False))
     else:
         if rc == 0 or status == "UPDATE_AVAILABLE":
-            print(f"[UPDATE] status={status}")
+            extra = ""
+            if result.get("source_build_id"):
+                extra += f" source_build={result['source_build_id']}"
+            if result.get("installed_build_id"):
+                extra += f" installed_build={result['installed_build_id']}"
+            print(f"[UPDATE] status={status}{extra}")
+            legacy = result.get("legacy_components")
+            if isinstance(legacy, list) and legacy:
+                for item in legacy:
+                    print(f"  legacy: {item.get('path')} ({item.get('reason')})")
         else:
             msg = result.get("reason") or result.get("error") or status
             sys.stderr.write(f"[UPDATE-{status}] {msg}\n")

@@ -2,6 +2,11 @@
 
 This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-harness plugin and workspace initializer for deploying an isolated corporate workstation agent attic ("Чердак").
 
+> **Choose your action (W1 separation):**
+> - **Installing the plugin** -> read [INSTALL.md](INSTALL.md); install package + 11 skills ONLY; NEVER run `init-attic` or touch the current working directory.
+> - **Creating an attic later** -> invoke `init-attic` inside the chosen folder.
+> - **Working inside this framework repository** -> follow the North Stars and verification commands below.
+
 > Note: This file governs development of the `meta-pc-corp` framework repository itself. Deployed attic workspaces receive their own book manual from `templates/AGENTS.md`.
 
 > **Repository position:** The published package is FLAT at the repository root — this manual, the distribution manifests (`plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/`), and the runtime trees (`scripts/`, `hooks/`, `skills/`, `templates/`) all live here. All product commands (attic CLI, privacy audit, hook verification) run from **this directory** — the directory containing this manual.
@@ -20,10 +25,12 @@ This repository is the source of **`meta-pc-corp`**, a zero-dependency cross-har
 
 | Path | Purpose |
 |---|---|
-| `skills/` | 11 canonical skills (`SKILL.md` with frontmatter, boundaries, execution steps) |
-| `scripts/` | Python 3.10+ stdlib CLI suite (`_common.py` — incl. cross-process `attic_lock()` / `@workspace_lock`, `_privacy.py`, `_toolcards.py`, `_workpolicy.py`, `init_attic.py`, `inspect_attic.py`, `build_index.py`, `check_boundaries.py`, `check_access.py`, `check_privacy.py`, `record_exp.py`, `curate_inbox.py`, `compact_memory.py`, `triage_incident.py`, `tune_attic.py`, `export_sanitized.py`, `update_attic.py`, `task_ledger.py`, `pref_ledger.py`, `recall.py` — deterministic prior-art recall) |
+| `INSTALL.md` | Separate plugin-installation vs `init-attic` guide (per-harness storage, verification, two-tier updates) |
+| `skills/` | 11 canonical skills (`SKILL.md` with frontmatter, boundaries, execution steps, outside-attic guards) |
+| `scripts/` | Python 3.10+ stdlib CLI suite (`_common.py`, `_delivery.py` — single delivery composition + manifest + trust registry, `check_package.py`, `check_git_metadata.py`, `init_attic.py`, `inspect_attic.py`, `repair_attic.py`, `update_attic.py`, `build_index.py`, `check_boundaries.py`, `check_access.py`, `check_privacy.py`, `record_exp.py`, `curate_inbox.py`, `compact_memory.py`, `triage_incident.py`, `tune_attic.py`, `export_sanitized.py`, `task_ledger.py`, `pref_ledger.py`, `recall.py`) |
 | `templates/` | Canonical workspace templates (`AGENTS.md`, `policies/`, `knowledge/`, `experience/`, `tools/`, `workflows/`, `inbox/`, `reports/*.json`, `gitignore.tmpl`) |
-| `hooks/` | Thin cross-harness hook adapter (`dispatch.py`, `install.py`, `hooks.json`, `README.md`) |
+| `hooks/` | Thin cross-harness hook adapter (`dispatch.py`, `install.py`, `hooks.json`, `README.md`) — deployed into each attic under `.attic/hooks/` |
+| `adapters/` | Client-native adapters (`opencode/bridge.py`, `opencode/plugin.js`, `opencode/README.md`) — deployed into each attic under `.attic/adapters/` |
 | `tests/` | Stdlib `unittest` suite (`test_*.py`) and parallel runner — development repository only; the published package excludes `tests/` |
 | `plugin.json`, `hooks.json`, `gemini-extension.json`, `.claude-plugin/`, `.cursor-plugin/` | Multi-harness plugin and marketplace manifests (`name: "meta-pc-corp"`) |
 | `docs/superpowers/specs/` | Design specification — development repository only (`docs/` is excluded from the published package) |

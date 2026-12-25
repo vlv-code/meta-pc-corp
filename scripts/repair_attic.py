@@ -46,7 +46,12 @@ try:
         atomic_write_text,
         attic_lock,
         find_attic_root,
+        is_attic_delivery_excluded,
         utc_now_iso,
+    )
+    from scripts._delivery import (
+        collect_delivery_items,
+        verify_manifest_integrity,
     )
     from scripts.build_index import build_index
     from scripts.inspect_attic import _agent_checkpoint_projection
@@ -60,7 +65,12 @@ except ImportError:
         atomic_write_text,
         attic_lock,
         find_attic_root,
+        is_attic_delivery_excluded,
         utc_now_iso,
+    )
+    from scripts._delivery import (
+        collect_delivery_items,
+        verify_manifest_integrity,
     )
     from scripts.build_index import build_index
     from scripts.inspect_attic import _agent_checkpoint_projection
@@ -72,25 +82,26 @@ REPORT_TYPE = "repair"
 
 def _atomic_copy_bytes(src: Path, dest: Path) -> None:
     """Copy bytes atomically (tmp + replace) — deploy, never execute."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".repair-tmp")
     tmp.write_bytes(src.read_bytes())
     tmp.replace(dest)
 
 
-def _collect_missing_modules(scripts_src: Path, deployed_dir: Path) -> list[Path]:
-    """The required set = the source product tree's ``scripts/*.py``; the
-    missing set = required names absent from the deployed directory."""
-    if not scripts_src.is_dir():
-        return []
-    present = (
-        {p.name for p in deployed_dir.glob("*.py") if p.is_file()}
-        if deployed_dir.is_dir()
-        else set()
-    )
-    return sorted(
-        (src for src in scripts_src.glob("*.py") if src.is_file() and src.name not in present),
-        key=lambda p: p.name,
-    )
+def _collect_missing_delivery(source_res: Path, target_res: Path) -> list[tuple[Path, str, str]]:
+    """Collect missing delivered files across unified delivery components (W3 #2, W5 #5).
+
+    Excludes dev-side tools (sync_dist_branch.py); never returns already-present
+    files so local edits are preserved verbatim.
+    """
+    items = collect_delivery_items(source_res)
+    missing: list[tuple[Path, str, str]] = []
+    for src, dest_rel, comp in items:
+        if comp == "scripts" and is_attic_delivery_excluded(src.name):
+            continue
+        if not (target_res / dest_rel).is_file():
+            missing.append((src, dest_rel, comp))
+    return missing
 
 
 def _agent_checkpoint(target: Path) -> dict[str, Any] | None:
@@ -132,26 +143,26 @@ def repair_workspace(
         if (target_res / ATTIC_DIR).is_dir()
         else contextlib.nullcontext()
     ):
-        # 1. Missing-module redeployment (COPY ONLY — never executed).
-        missing = _collect_missing_modules(scripts_src, deployed_dir)
+        # 1. Missing delivered-runtime redeployment (COPY ONLY — never executed,
+        #    never overwrites existing/locally-modified files; excludes dev tools).
+        manifest_info = verify_manifest_integrity(target_res)
+        locally_modified = list(manifest_info.get("modified", []))
+        missing_items = _collect_missing_delivery(source_res, target_res)
         redeployed: list[str] = []
+        redeployed_paths: list[str] = []
         _fragment: dict[str, object] = {}
-        if missing:
-            # Bug 5c (P0 security; A4 re-adjudication h-31050a5808cf): the
-            # Red-Zone write is gated HERE, fail-closed — general scope per
-            # the A4 vocabulary. ADDITIVE recovery: only MISSING modules are
-            # copied, never overwritten; copies are never executed. The gate
-            # does NOT engage when nothing is missing (no-op stays
-            # byte-identical). The index rebuild + the report write stay
-            # UNGATED (restorative/idempotent — operator disposition).
+        if missing_items:
             auth = authorize_write(target_res, confirm=confirm, scope="general")
             if not auth["allowed"]:
                 return dict(auth["refusal"])
             _fragment = write_log_fragment(auth)
-            deployed_dir.mkdir(parents=True, exist_ok=True)
-            for src in missing:
-                _atomic_copy_bytes(src, deployed_dir / src.name)
-                redeployed.append(src.name)
+            for src, dest_rel, comp in missing_items:
+                _atomic_copy_bytes(src, target_res / dest_rel)
+                redeployed_paths.append(dest_rel)
+                if comp == "scripts":
+                    redeployed.append(src.name)
+                else:
+                    redeployed.append(dest_rel)
         # 2. Index rebuild via the existing generator (lock + atomic).
         build_index(target_res, write=True)
         # 3. The agent-book checkpoint projection (sanctioned read path).
@@ -176,6 +187,8 @@ def repair_workspace(
             "index_rebuilt": True,
             "modules_missing_found": redeployed,
             "modules_redeployed": redeployed,
+            "redeployed_paths": redeployed_paths,
+            "locally_modified_preserved": locally_modified,
             "books_written": [],
             "note": source_note,
         },
@@ -189,6 +202,8 @@ def repair_workspace(
         "target": target_res.as_posix(),
         "report_path": report_rel,
         "redeployed": redeployed,
+        "redeployed_paths": redeployed_paths,
+        "locally_modified": locally_modified,
         "index_rebuilt": True,
         "checkpoint": checkpoint,
         "rc": 0,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import re
@@ -402,6 +403,7 @@ class AtticLock:
         timeout: float = DEFAULT_LOCK_TIMEOUT,
         stale_ttl: float = DEFAULT_LOCK_STALE_TTL,
         poll: float = DEFAULT_LOCK_POLL,
+        lock_path: str | Path | None = None,
     ) -> None:
         for name, value in (("timeout", timeout), ("stale_ttl", stale_ttl), ("poll", poll)):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -413,7 +415,11 @@ class AtticLock:
         if poll <= 0:
             raise ValueError(f"poll must be > 0, got {poll!r}")
         self._root = Path(root).resolve()
-        self._lock_path = self._root / ATTIC_DIR / "runtime" / "attic.lock"
+        self._lock_path = (
+            Path(lock_path).resolve()
+            if lock_path is not None
+            else self._root / ATTIC_DIR / "runtime" / "attic.lock"
+        )
         self._key = os.path.normcase(str(self._lock_path))
         self._timeout = float(timeout)
         self._stale_ttl = float(stale_ttl)
@@ -621,8 +627,28 @@ def workspace_lock(fn):
     return wrapper
 
 
+def init_target_lock(
+    root: str | Path,
+    *,
+    timeout: float = DEFAULT_LOCK_TIMEOUT,
+    stale_ttl: float = DEFAULT_LOCK_STALE_TTL,
+    poll: float = DEFAULT_LOCK_POLL,
+) -> AtticLock:
+    """External cross-process lock for first-time initialization of ``root``.
+
+    Lives under OS temp rather than ``<root>/.attic/runtime/`` so locking a
+    bare/empty target never creates files inside the target before validation
+    passes (W2 #7: zero filesystem traces on refusal or dry-run).
+    """
+    resolved = Path(root).resolve()
+    key = hashlib.sha256(os.path.normcase(resolved.as_posix()).encode("utf-8")).hexdigest()[:24]
+    ext_path = Path(tempfile.gettempdir()) / "meta-pc-corp-init-locks" / f"{key}.lock"
+    return AtticLock(resolved, timeout=timeout, stale_ttl=stale_ttl, poll=poll, lock_path=ext_path)
+
+
 __all__ = [
     "ATTIC_DIR",
+    "ATTIC_DELIVERY_EXCLUDED_SCRIPTS",
     "SCHEMA_VERSION",
     "AtticLock",
     "AtticLockTimeout",
@@ -632,6 +658,8 @@ __all__ = [
     "attic_lock",
     "atomic_write_text",
     "find_attic_root",
+    "init_target_lock",
+    "is_attic_delivery_excluded",
     "normalize_relpath",
     "parse_frontmatter",
     "today_iso",

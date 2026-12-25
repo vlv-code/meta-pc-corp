@@ -66,6 +66,7 @@ SUPPORTED_HARNESSES = (
     "gemini",
     "cursor",
     "copilot",
+    "opencode",
 )
 
 SUPPORTED_EVENTS = (
@@ -210,6 +211,15 @@ def _extract_model(payload: dict[str, Any]) -> str | None:
     return env_model or None
 
 
+def _extract_endpoint(payload: dict[str, Any]) -> str | None:
+    for key in ("endpoint", "baseURL", "base_url", "providerEndpoint"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    env_ep = os.environ.get("ATTIC_ENDPOINT", "").strip()
+    return env_ep or None
+
+
 def _extract_tool_name(payload: dict[str, Any]) -> str:
     tool_call = payload.get("toolCall")
     if isinstance(tool_call, dict) and tool_call.get("name"):
@@ -333,8 +343,14 @@ def _extract_shell_command(tool_input: dict[str, Any]) -> str:
     return ""
 
 
-def _classify_target_path(raw_path: str, root: Path, spec: Any) -> tuple[str, str]:
-    """Return (display_path, zone) where zone is green|yellow|red|black|outside."""
+def _classify_target_path(
+    raw_path: str, root: Path, spec: Any, *, cwd: Path | None = None
+) -> tuple[str, str]:
+    """Return (display_path, zone) where zone is green|yellow|red|black|outside.
+
+    When ``cwd`` is supplied, relative paths resolve against the actual session
+    working directory first before normalizing against ``root`` (W4 #6).
+    """
     if "\x00" in raw_path or not raw_path.strip():
         return raw_path, "black"
 
@@ -348,6 +364,14 @@ def _classify_target_path(raw_path: str, root: Path, spec: Any) -> tuple[str, st
             # Absolute path outside attic workspace (e.g. OS temp files) is outside attic scope.
             return cleaned, "outside"
 
+    if cwd is not None:
+        try:
+            candidate = (Path(cwd).resolve() / cleaned).resolve()
+            rel = normalize_relpath(candidate, root)
+            return rel, classify_path(rel, spec)
+        except ValueError:
+            return cleaned, "black"
+
     try:
         rel = normalize_relpath(cleaned, root)
         return rel, classify_path(rel, spec)
@@ -360,6 +384,8 @@ def _evaluate_paths(
     paths: list[str],
     root: Path,
     red_policy: str,
+    *,
+    cwd: Path | None = None,
 ) -> tuple[str, str]:
     """Evaluate one or more target paths against boundaries.md."""
     spec = parse_boundaries(root / "policies" / "boundaries.md")
@@ -367,7 +393,7 @@ def _evaluate_paths(
         return "deny", f"boundaries policy error: {spec.policy_error}"
     protected: list[tuple[str, str]] = []
     for raw_p in paths:
-        rel_disp, zone = _classify_target_path(raw_p, root, spec)
+        rel_disp, zone = _classify_target_path(raw_p, root, spec, cwd=cwd)
         if zone in ("red", "black"):
             protected.append((rel_disp, zone))
 
@@ -395,6 +421,8 @@ def _write_policy_authorized() -> bool:
 def _evaluate_write_policy(
     paths: list[str],
     root: Path,
+    *,
+    cwd: Path | None = None,
 ) -> tuple[str | None, str]:
     """Stacked verdict for NON-Green-Zone targets under `Write Policy: deny`.
 
@@ -412,7 +440,7 @@ def _evaluate_write_policy(
     spec = parse_boundaries(root / "policies" / "boundaries.md")
     blocked: list[str] = []
     for raw_p in paths:
-        rel_disp, zone = _classify_target_path(raw_p, root, spec)
+        rel_disp, zone = _classify_target_path(raw_p, root, spec, cwd=cwd)
         if zone in ("yellow", "red", "black"):
             blocked.append(f"{rel_disp} ({zone})")
     if not blocked:
@@ -459,7 +487,7 @@ def _map_pre_tool_output(
         # territory — C6 does not touch them).
         return {"hookSpecificOutput": out}, 0
 
-    if h == "gemini":
+    if h in ("gemini", "opencode"):
         dec = "ask" if raw_decision == "force_ask" else raw_decision
         if dec not in ("allow", "ask", "deny"):
             dec = "deny"
@@ -629,16 +657,19 @@ def _handle_pre_tool_use(
     payload: dict[str, Any],
     red_policy: str,
     malformed_stdin: bool,
+    *,
+    cwd: Path | None = None,
 ) -> int:
     if malformed_stdin:
         out, rc = _map_pre_tool_output(harness, "deny", "malformed pre-tool-use JSON payload")
         return _emit_json(out, rc=rc)
 
-    # 1. Access gate (enforced on all harnesses, crucial for Gemini BeforeTool)
+    # 1. Access gate (enforced on all harnesses, crucial for Gemini BeforeTool / OpenCode)
     model = _extract_model(payload)
+    endpoint = _extract_endpoint(payload)
     with contextlib.redirect_stdout(io.StringIO()):
         policy = parse_access_policy(root / "policies" / "access.md")
-        access = evaluate_session_access(policy, harness=harness, model=model)
+        access = evaluate_session_access(policy, harness=harness, model=model, endpoint=endpoint)
     if access.get("decision") == "deny":
         out, rc = _map_pre_tool_output(harness, "deny", str(access.get("reason", "access denied")))
         return _emit_json(out, rc=rc)
@@ -672,11 +703,11 @@ def _handle_pre_tool_use(
             # emit stays OUTSIDE it (a swallowed emit would return rc
             # without the JSON verdict the harness needs).
             with contextlib.redirect_stdout(io.StringIO()):
-                wp_dec, wp_reason = _evaluate_write_policy(patch_paths, root)
+                wp_dec, wp_reason = _evaluate_write_policy(patch_paths, root, cwd=cwd)
                 if wp_dec:
                     dec, reason = wp_dec, wp_reason
                 else:
-                    dec, reason = _evaluate_paths(patch_paths, root, red_policy)
+                    dec, reason = _evaluate_paths(patch_paths, root, red_policy, cwd=cwd)
             out, rc = _map_pre_tool_output(harness, dec, reason)
             return _emit_json(out, rc=rc)
 
@@ -700,7 +731,7 @@ def _handle_pre_tool_use(
                 non_green = [
                     t
                     for t in targets
-                    if _classify_target_path(t, root, wp_spec)[1]
+                    if _classify_target_path(t, root, wp_spec, cwd=cwd)[1]
                     in ("yellow", "red", "black")
                 ]
                 if non_green:
@@ -728,11 +759,11 @@ def _handle_pre_tool_use(
             # `Write Policy: deny` unless the exact-value env authorization
             # is active (the Red-Zone override does not satisfy it).
             # Emit stays outside the redirect (see the patch-heredoc note).
-            wp_dec, wp_reason = _evaluate_write_policy(paths, root)
+            wp_dec, wp_reason = _evaluate_write_policy(paths, root, cwd=cwd)
             if wp_dec:
                 dec, reason = wp_dec, wp_reason
             else:
-                dec, reason = _evaluate_paths(paths, root, red_policy)
+                dec, reason = _evaluate_paths(paths, root, red_policy, cwd=cwd)
         out, rc = _map_pre_tool_output(harness, dec, reason)
         return _emit_json(out, rc=rc)
 
@@ -895,7 +926,9 @@ def main(argv: list[str] | None = None) -> int:
         if ev == "session-start":
             return _handle_session_start(root, args.harness, payload)
         if ev == "pre-tool-use":
-            return _handle_pre_tool_use(root, args.harness, payload, args.red_policy, malformed_stdin)
+            return _handle_pre_tool_use(
+                root, args.harness, payload, args.red_policy, malformed_stdin, cwd=cwd
+            )
         if ev == "post-tool-use":
             return _handle_post_tool_use(root, args.harness, payload)
         if ev == "post-tool-use-failure":
@@ -907,9 +940,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return _emit_json({}, rc=0)
     except Exception as exc:
-        sys.stderr.write(f"[HOOK-ERROR] {args.harness}/{args.event}: {exc}\n")
+        sys.stderr.write(f"[HOOK-ERROR] {args.harness}/{args.event}: {type(exc).__name__}\n")
         if args.event.lower() == "pre-tool-use":
-            out, rc = _map_pre_tool_output(args.harness, "deny", f"hook runtime error: {exc}")
+            out, rc = _map_pre_tool_output(
+                args.harness, "deny", f"hook runtime error ({type(exc).__name__})"
+            )
             return _emit_json(out, rc=rc)
         return _emit_json({}, rc=0)
 

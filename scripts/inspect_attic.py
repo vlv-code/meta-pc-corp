@@ -18,28 +18,36 @@ from typing import Any
 
 try:
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION, is_attic_delivery_excluded
+    from scripts._delivery import (
+        build_delivery_manifest,
+        is_product_package,
+        verify_manifest_integrity,
+    )
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
         parse_work_policy,
         resolve_work_policy,
     )
     from scripts.build_index import collect_book_state
-    from scripts.check_access import parse_access_policy
+    from scripts.check_access import evaluate_session_access, parse_access_policy
     from scripts.check_boundaries import parse_boundaries
-    # D3/O1 (adjudicated F6-A): the sanctioned read path for the agent book.
     from scripts.task_ledger import read_entries
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts._common import ATTIC_DIR, SCHEMA_VERSION, is_attic_delivery_excluded
+    from scripts._delivery import (
+        build_delivery_manifest,
+        is_product_package,
+        verify_manifest_integrity,
+    )
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
         parse_work_policy,
         resolve_work_policy,
     )
     from scripts.build_index import collect_book_state
-    from scripts.check_access import parse_access_policy
+    from scripts.check_access import evaluate_session_access, parse_access_policy
     from scripts.check_boundaries import parse_boundaries
-    # D3/O1 (adjudicated F6-A): the sanctioned read path for the agent book.
     from scripts.task_ledger import read_entries
 
 CANONICAL_STATES = (
@@ -246,9 +254,36 @@ def _workability_assessment(
             source_scripts = candidate
     deployed_dir = target_res / ATTIC_DIR / "scripts"
     if source_scripts is None:
-        checks["modules"] = {"state": "unknown", "missing": []}
+        manifest_info = verify_manifest_integrity(target_res)
+        if manifest_info["present"] and manifest_info["error"] is None:
+            missing_scripts = sorted(
+                Path(p).name for p in manifest_info["by_component"]["scripts"]["missing"]
+            )
+            missing_other = sorted(
+                p
+                for comp in ("skills", "hooks", "adapters")
+                for p in manifest_info["by_component"][comp]["missing"]
+            )
+            checks["modules"] = {
+                "state": "missing" if missing_scripts else "ok",
+                "missing": missing_scripts,
+                "basis": "manifest",
+            }
+            checks["manifest"] = {
+                "state": "ok" if manifest_info["valid"] else "drifted",
+                "missing": manifest_info["missing"],
+                "modified": manifest_info["modified"],
+            }
+            missing.extend(missing_scripts)
+            missing.extend(missing_other)
+        else:
+            checks["modules"] = {"state": "unknown", "missing": []}
     else:
-        required = {p.name for p in source_scripts.glob("*.py") if p.is_file()}
+        required = {
+            p.name
+            for p in source_scripts.glob("*.py")
+            if p.is_file() and not is_attic_delivery_excluded(p.name)
+        }
         present = (
             {p.name for p in deployed_dir.glob("*.py") if p.is_file()}
             if deployed_dir.is_dir()
@@ -258,6 +293,7 @@ def _workability_assessment(
         checks["modules"] = {
             "state": "missing" if missing_modules else "ok",
             "missing": missing_modules,
+            "basis": "source_repo",
         }
         missing.extend(missing_modules)
 
@@ -293,6 +329,7 @@ def _workability_assessment(
     negatives = (
         checks["index"]["state"] == "missing"
         or checks["modules"]["state"] == "missing"
+        or bool(checks.get("manifest", {}).get("missing"))
         or checks["local_run"]["state"] in ("failed", "error")
     )
     affirmatives = (
@@ -492,12 +529,232 @@ def structural_drift_inventory(
     }
 
 
+def _hook_config_path_for(target_res: Path, harness: str) -> Path | None:
+    h = harness.strip().lower()
+    mapping = {
+        "claude-code": target_res / ".claude" / "settings.json",
+        "zcode": target_res / ".claude" / "settings.json",
+        "antigravity": target_res / ".attic" / "hooks.json",
+        "codex": target_res / ".codex" / "hooks.json",
+        "gemini": target_res / ".gemini" / "settings.json",
+        "cursor": target_res / ".cursor" / "hooks.json",
+        "copilot": target_res / ".github" / "hooks" / "meta-pc-corp.json",
+        "opencode": target_res / ".opencode" / "plugins" / "meta-pc-corp.js",
+    }
+    return mapping.get(h)
+
+
+def _diagnose_hooks_readonly(
+    target_res: Path,
+    harness: str | None,
+    hooks_mode: str,
+) -> dict[str, Any]:
+    """Parse-only hook configuration diagnosis — NEVER executes stored config text (W5 #5)."""
+    if hooks_mode == "disabled":
+        return {
+            "status": "disabled_by_user",
+            "basis": "files",
+            "harness": harness,
+            "live_session": "not_checked",
+        }
+    if not harness:
+        return {
+            "status": "not_checked",
+            "basis": "none",
+            "reason": "no --harness supplied",
+            "live_session": "not_checked",
+        }
+    cfg = _hook_config_path_for(target_res, harness)
+    if cfg is None:
+        return {
+            "status": "unsupported",
+            "basis": "files",
+            "harness": harness,
+            "reason": f"harness {harness!r} has no native hook config mapping",
+            "live_session": "not_checked",
+        }
+    if not cfg.is_file():
+        return {
+            "status": "not_checked",
+            "basis": "files",
+            "harness": harness,
+            "config": cfg.as_posix(),
+            "installed": False,
+            "reason": "hook configuration file absent (local CLI mode or not yet installed)",
+            "live_session": "not_checked",
+        }
+    try:
+        raw = cfg.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {
+            "status": "failed",
+            "basis": "files",
+            "harness": harness,
+            "config": cfg.as_posix(),
+            "reason": f"unreadable hook config: {exc}",
+            "live_session": "not_checked",
+        }
+    if "meta-pc-corp" not in raw:
+        return {
+            "status": "failed",
+            "basis": "files",
+            "harness": harness,
+            "config": cfg.as_posix(),
+            "reason": "meta-pc-corp marker absent in hook config",
+            "live_session": "not_checked",
+        }
+    # Parse-only liveness check on stored dispatch/bridge path
+    dangling: list[str] = []
+    if harness.strip().lower() == "opencode":
+        import re as _re
+
+        m_br = _re.search(r'FALLBACK_BRIDGE_PATH\s*=\s*"([^"]+)"', raw)
+        local_br = target_res / ".attic" / "adapters" / "opencode" / "bridge.py"
+        stored_br = m_br.group(1) if m_br else ""
+        if not local_br.is_file() and (not stored_br or not Path(stored_br).is_file()):
+            dangling.append(stored_br or local_br.as_posix())
+    else:
+        import shlex as _shlex
+
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            return {
+                "status": "failed",
+                "basis": "files",
+                "harness": harness,
+                "config": cfg.as_posix(),
+                "reason": f"invalid JSON in hook config: {exc}",
+                "live_session": "not_checked",
+            }
+        cmds: list[str] = []
+
+        def _walk(node: Any) -> None:
+            if isinstance(node, dict):
+                owned = node.get("_owner") == "meta-pc-corp" or (
+                    isinstance(node.get("name"), str) and node["name"].startswith("meta-pc-corp")
+                )
+                if owned:
+                    for key in ("command", "bash", "powershell"):
+                        v = node.get(key)
+                        if isinstance(v, str):
+                            cmds.append(v)
+                for child in node.values():
+                    _walk(child)
+            elif isinstance(node, list):
+                for child in node:
+                    _walk(child)
+
+        _walk(parsed)
+        for text in cmds:
+            try:
+                toks = _shlex.split(text, posix=False)
+                if len(toks) >= 2:
+                    p = toks[1].strip("\"'")
+                    if not Path(p).is_file():
+                        dangling.append(p)
+            except ValueError:
+                dangling.append("<unparseable>")
+
+    if dangling:
+        return {
+            "status": "failed",
+            "basis": "files",
+            "harness": harness,
+            "config": cfg.as_posix(),
+            "dangling_paths": sorted(set(dangling)),
+            "reason": "dangling stored runtime path — re-run hooks install to rebind",
+            "live_session": "not_checked",
+        }
+    return {
+        "status": "verified",
+        "basis": "files",
+        "harness": harness,
+        "config": cfg.as_posix(),
+        "installed": True,
+        "live_session": "not_checked",
+    }
+
+
+def inspect_legacy_setup(
+    target_res: Path, *, client_config_dir: Path | None = None
+) -> dict[str, Any]:
+    """Read-only diagnostic for pre-1.4.2 field setups (W6 #6).
+
+    Reports suspicious global instructions, external JS prototypes impersonating
+    claude-code, or manually relocated dispatchers WITHOUT assuming ownership
+    or deleting anything.
+    """
+    findings: list[dict[str, str]] = []
+    if client_config_dir is not None and Path(client_config_dir).is_dir():
+        cfg_dir = Path(client_config_dir).resolve()
+        oc_cfg = cfg_dir / "opencode.json"
+        if oc_cfg.is_file():
+            try:
+                data = json.loads(oc_cfg.read_text(encoding="utf-8"))
+                instr = data.get("instructions") if isinstance(data, dict) else None
+                if isinstance(instr, list):
+                    for item in instr:
+                        if isinstance(item, str) and (
+                            "corp-attic" in item.lower() or ".attic" in item.lower() or "AGENTS.md" in item
+                        ):
+                            findings.append(
+                                {
+                                    "kind": "global_instruction_attic_ref",
+                                    "ownership": "unverified_operator_review",
+                                    "recommendation": "remove attic-specific path from global instructions after migrating to per-attic plugin",
+                                }
+                            )
+                            break
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                pass
+        plugins_dir = cfg_dir / "plugins"
+        if plugins_dir.is_dir():
+            for js in sorted(plugins_dir.glob("*.js")):
+                try:
+                    txt = js.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+                if "_owner: meta-pc-corp" in txt:
+                    continue
+                if "dispatch.py" in txt and "claude-code" in txt:
+                    findings.append(
+                        {
+                            "kind": "external_js_impersonating_claude_code",
+                            "file": js.name,
+                            "ownership": "unverified_operator_review",
+                            "recommendation": "replace external prototype with native meta-pc-corp opencode adapter after reviewing",
+                        }
+                    )
+
+    # Check for manually placed dispatcher outside .attic/hooks/
+    stray_dispatch = target_res / "hooks" / "dispatch.py"
+    if stray_dispatch.is_file() and not (target_res / "plugin.json").is_file():
+        findings.append(
+            {
+                "kind": "manual_dispatcher_copy",
+                "path": "hooks/dispatch.py",
+                "ownership": "unverified_operator_review",
+                "recommendation": "verify whether hooks/dispatch.py was manually copied; v1.4.2 deploys local hooks under .attic/hooks/",
+            }
+        )
+
+    return {
+        "checked": True,
+        "findings": findings,
+        "legacy_detected": bool(findings),
+    }
+
+
 def inspect_workspace(
     target: Path,
     *,
     harness: str | None = None,
     source_repo: Path | None = None,
     local_run: bool = False,
+    model: str | None = None,
+    endpoint: str | None = None,
+    client_config_dir: Path | None = None,
 ) -> dict[str, object]:
     """Inspect ``target`` without performing any filesystem writes.
 
@@ -653,15 +910,170 @@ def inspect_workspace(
     # NEVER degrades; the degradation is symmetric across both healthy
     # states (design choice, disclosed). The issues lane above already names
     # the missing modules.
+    manifest_info = verify_manifest_integrity(target_res)
+    hooks_mode = "optional"
+    if attic_json_path.is_file():
+        try:
+            _aj = json.loads(attic_json_path.read_text(encoding="utf-8"))
+            if isinstance(_aj, dict) and str(_aj.get("hooks_mode", "")) in ("optional", "required", "disabled"):
+                hooks_mode = str(_aj["hooks_mode"])
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            pass
+
+    if (
+        state not in ("NONE", "FOREIGN_WORKSPACE")
+        and manifest_info["present"]
+        and manifest_info["error"] is not None
+    ):
+        issues.append(f"manifest: {manifest_info['error']}")
+
+    if (
+        state not in ("NONE", "FOREIGN_WORKSPACE")
+        and manifest_info["present"]
+        and manifest_info["missing"]
+    ):
+        issues.append(
+            "manifest: missing delivered file(s): " + ", ".join(manifest_info["missing"][:10])
+        )
+
     if (
         state in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS")
         and workability["checks"]["modules"]["state"] == "missing"
     ):
         issues.append(
             "state verdict degraded to PARTIAL_CORRUPTED — deployed modules "
-            "verifiably missing against source_repo (v1.4 Bug 5a design)"
+            "verifiably missing against source_repo or local manifest"
         )
         state = "PARTIAL_CORRUPTED"
+
+    # W5 #1/#2: honest multi-axis diagnostics separating verified / failed /
+    # not_checked / unsupported / disabled_by_user and naming evidence basis.
+    source_build_id: str | None = None
+    source_version: str | None = None
+    if source_repo is not None and is_product_package(Path(source_repo)):
+        try:
+            s_man = build_delivery_manifest(Path(source_repo))
+            source_build_id = str(s_man.get("build_id"))
+            source_version = str(s_man.get("package_version"))
+        except OSError:
+            pass
+
+    if manifest_info["present"]:
+        pkg_diag: dict[str, Any] = {
+            "status": "failed" if manifest_info["error"] else "verified",
+            "basis": "files",
+            "has_manifest": True,
+            "package_version": manifest_info["package_version"],
+            "build_id": manifest_info["build_id"],
+            "error": manifest_info["error"],
+        }
+        runtime_diag: dict[str, Any] = {
+            "status": "verified" if manifest_info["valid"] else "failed",
+            "basis": "files",
+            "missing": manifest_info["missing"],
+            "modified": manifest_info["modified"],
+            "by_component": manifest_info["by_component"],
+        }
+    else:
+        pkg_diag = {
+            "status": "not_checked" if state in ("NONE", "FOREIGN_WORKSPACE") else "not_checked",
+            "basis": "files",
+            "has_manifest": False,
+            "note": "legacy workspace without .attic/manifest.json — supply --source-repo for runtime verification",
+        }
+        runtime_diag = {
+            "status": (
+                "verified"
+                if workability["checks"]["modules"]["state"] == "ok"
+                else ("failed" if workability["checks"]["modules"]["state"] == "missing" else "not_checked")
+            ),
+            "basis": "files" if source_repo is not None else "none",
+            "missing": list(workability["checks"]["modules"]["missing"]),
+            "modified": [],
+        }
+
+    if model is not None:
+        m_eval = evaluate_session_access(
+            access_policy, harness=harness, model=model, endpoint=endpoint
+        )
+        model_diag: dict[str, Any] = {
+            "status": "verified" if m_eval.get("decision") == "allow" else "failed",
+            "basis": "files",
+            "model_evaluated": model,
+            "endpoint_checked": endpoint is not None,
+            "decision": m_eval.get("decision"),
+            "reason": m_eval.get("reason"),
+        }
+    else:
+        model_diag = {
+            "status": "not_checked",
+            "basis": "none",
+            "model_evaluated": None,
+            "endpoint_checked": False,
+            "note": "no actual --model supplied (probe identity is never substituted here)",
+        }
+
+    clean_h = harness.strip() if isinstance(harness, str) and harness.strip() else None
+    if not clean_h:
+        client_reg_diag: dict[str, Any] = {
+            "status": "not_checked",
+            "basis": "files",
+            "requested_harness": None,
+            "registered_harnesses": registered_harnesses,
+            "empty_harnesses": not registered_harnesses,
+        }
+    else:
+        client_reg_diag = {
+            "status": "verified" if clean_h in registered_harnesses else "failed",
+            "basis": "files",
+            "requested_harness": clean_h,
+            "registered_harnesses": registered_harnesses,
+            "empty_harnesses": not registered_harnesses,
+        }
+
+    if source_build_id is None:
+        update_diag: dict[str, Any] = {
+            "status": "not_checked",
+            "basis": "none",
+            "installed_build_id": manifest_info["build_id"],
+            "source_build_id": None,
+        }
+    elif manifest_info["build_id"] == source_build_id:
+        update_diag = {
+            "status": "verified",
+            "basis": "files",
+            "installed_build_id": manifest_info["build_id"],
+            "source_build_id": source_build_id,
+            "source_version": source_version,
+            "up_to_date": True,
+        }
+    else:
+        update_diag = {
+            "status": "not_checked",
+            "basis": "files",
+            "installed_build_id": manifest_info["build_id"],
+            "source_build_id": source_build_id,
+            "source_version": source_version,
+            "update_available": True,
+        }
+
+    diagnostics: dict[str, Any] = {
+        "package": pkg_diag,
+        "structure": {
+            "status": "verified" if state in ("HEALTHY_ACTIVE", "HEALTHY_NEW_HARNESS") else "failed",
+            "basis": "files",
+            "state": state,
+        },
+        "runtime": runtime_diag,
+        "client_registration": client_reg_diag,
+        "model_access": model_diag,
+        "hooks": _diagnose_hooks_readonly(target_res, clean_h, hooks_mode),
+        "index": {
+            "status": "verified" if index_ok else "failed",
+            "basis": "files",
+        },
+        "update_compatibility": update_diag,
+    }
 
     # D3/O1 (adjudicated F3): the read-only non-empty-target note — state
     # and rc stay unchanged (NONE for an unmarked target, markers or not).
@@ -677,7 +1089,7 @@ def inspect_workspace(
             "requires init consent (--confirm-nonempty)"
         )
 
-    return {
+    out_payload: dict[str, object] = {
         "state": state,
         "target": target_res.as_posix(),
         "harness": harness,
@@ -686,18 +1098,18 @@ def inspect_workspace(
         "readiness": readiness,
         "metrics": metrics,
         "issues": issues,
-        # D3/O1 (adjudicated F1-C): orthogonal workability dimension.
         "workability": workability,
-        # v1.3 U2 F6: read-only structural drift inventory (best-effort,
-        # lock-free, never raises — the drift dimension stays orthogonal to
-        # the state verdict; absence-degradation rides the workability
-        # modules check per Bug 5a). v1.4 Bug 5b (h-453151f67faf): the
-        # caller's source_repo is now THREADED — code_vs_source actually
-        # runs when --source-repo is given (it never did from inspect).
+        "manifest_integrity": manifest_info,
+        "diagnostics": diagnostics,
         "structural_drift": structural_drift_inventory(
             target_res, source_repo=source_repo
         ),
     }
+    if client_config_dir is not None:
+        out_payload["legacy_setup"] = inspect_legacy_setup(
+            target_res, client_config_dir=client_config_dir
+        )
+    return out_payload
 
 
 def _emit_error(message: str, *, as_json: bool, rc: int = 2) -> int:
@@ -715,6 +1127,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--target", default=".", help="Target workspace directory (default: .)")
     parser.add_argument("--harness", default=None, help="Active harness name")
+    parser.add_argument("--model", default=None, help="Actual model identifier to check against policies/access.md")
+    parser.add_argument("--endpoint", default=None, help="Observed provider endpoint URL to check")
+    parser.add_argument(
+        "--client-config-dir",
+        default=None,
+        help="Optional client config directory for read-only legacy field-setup inspection",
+    )
     parser.add_argument(
         "--source-repo",
         default=None,
@@ -750,6 +1169,9 @@ def main(argv: list[str] | None = None) -> int:
         harness=args.harness,
         source_repo=Path(args.source_repo) if args.source_repo else None,
         local_run=bool(args.check_local_run),
+        model=args.model,
+        endpoint=args.endpoint,
+        client_config_dir=Path(args.client_config_dir) if args.client_config_dir else None,
     )
     rc = _EXIT_CODES.get(str(result["state"]), 2)
 
