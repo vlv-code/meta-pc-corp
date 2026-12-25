@@ -1654,14 +1654,24 @@ class TestV142ReviewFixes(unittest.TestCase):
         self.assertEqual(res["status"], "OK", res)
         access_before = (book / "policies" / "access.md").read_bytes()
 
-        # Counting python wrapper to prove co-install dedup == 1 call AND outside-attic == 0 calls
+        # Counting mechanism to prove co-install dedup == 1 call AND outside-attic
+        # == 0 calls. Portable form: a sitecustomize.py on the CHILD env's
+        # PYTHONPATH appends one line per python startup (the bridge = one
+        # process per call). Shell wrappers are NOT viable on win32 under
+        # spawnSync without shell: #!/bin/sh -> EFTYPE, .cmd -> EINVAL
+        # (Node 24 probe, 2026-12-25); the product spawn shape stays shell-free.
         counter_file = self.base / "py_calls.log"
-        py_wrapper = self.base / "counting_python.sh"
-        py_wrapper.write_text(
-            f"#!/bin/sh\necho call >> {json.dumps(str(counter_file))}\nexec {json.dumps(sys.executable)} \"$@\"\n",
+        sc_dir = self.base / "countersite"
+        sc_dir.mkdir()
+        (sc_dir / "sitecustomize.py").write_text(
+            "import os\n"
+            "try:\n"
+            "    with open(os.environ[\"MPC_CALL_LOG\"], \"a\", encoding=\"utf-8\") as _f:\n"
+            "        _f.write(\"call\\n\")\n"
+            "except Exception:\n"
+            "    pass\n",
             encoding="utf-8",
         )
-        py_wrapper.chmod(0o755)
 
         plugin_uri = (book / ".opencode" / "plugins" / "meta-pc-corp.js").as_uri()
         node_script = f"""
@@ -1781,7 +1791,13 @@ console.log(JSON.stringify({{
   clientDenyEffect: clientDenyPerm.effect,
 }}));
 """
-        env_count = dict(self.env, META_PC_CORP_PYTHON=str(py_wrapper))
+        env_count = dict(
+            self.env,
+            META_PC_CORP_PYTHON=str(sys.executable),
+            PYTHONPATH=str(sc_dir)
+            + (os.pathsep + self.env["PYTHONPATH"] if self.env.get("PYTHONPATH") else ""),
+            MPC_CALL_LOG=str(counter_file),
+        )
         proc = subprocess.run([node_bin, "--input-type=module", "-e", node_script], env=env_count, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         data = json.loads(proc.stdout.strip())
