@@ -873,3 +873,9 @@
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:23] Step 160: A27 v1.4.2 patch wave - governance review + apply dev patch (64793f4, 43 files) + battery 11/13 triage (3 Windows defects)
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:23] Step 161: A27 fix-forward b7a5e14 - Windows trust-key form + X1-safe t17 fixture + EOL-normalized drift compare; modules GREEN, gates CLEAN, battery 13/13
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:24] Step 162: A27 push chain - main pair (5479f49+889afc8, MIRROR/DIGEST-EQUAL 82 files) + dev b7a5e14 + gh-pages 664e89e; CI no-op proof; live site sha verified
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 13:55] **Assignment 30:** A28 field-fixes wave: apply operator-supplied field-fixes patch pair (dev 17 + main 16 files) - W5 P1 manage_policy editor + TestFieldExperimentRegressions; gates + battery + main pair + CI + guardian H5 + closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 14:20] Step 163: A28 field-fixes wave - governance review + --3way apply (aa4941f dev 17 files / da4ceec main 16) + modules GREEN + gates 108/239 + battery 13/13 + two-sided digest 8cc84da9 + pushes landed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 14:21] Step 164: A28 CI no-op proof + guardian H5 + knowledge segment - run 51746367744 SUCCESS main UNCHANGED (bot-identity flag dormant); H5 h-3b8ed66e7e48 sent; weak_spots A28 + re-pin 108/239; architecture manage_policy row
