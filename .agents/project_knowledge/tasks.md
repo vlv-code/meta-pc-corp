@@ -67,6 +67,11 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 0 of 0 tasks closed
 
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 09:53] **Assignment 26:** Release v1.3.1: annotated tag + GitHub Release (no version bump - contract pin)
+  - plan: n/a
+  - mode: route
+  - status: closed — 0 of 0 tasks closed
+
 ---
 
 ## Delegated Subtasks and Blockers
