@@ -125,7 +125,7 @@ class TestInstallInitLifecycle(unittest.TestCase):
             self.assertEqual(p_chk.returncode, 0, p_chk.stdout + p_chk.stderr)
             d_chk = json.loads(p_chk.stdout)
             self.assertEqual(d_chk["status"], "OK")
-            self.assertEqual(d_chk["skills_count"], 11)
+            self.assertEqual(d_chk["skills_count"], 12)
             self.assertTrue(d_chk["init_attic_available"])
             self.assertTrue(d_chk["checks"]["cli_invocation"]["path_has_spaces"])
 

@@ -3,7 +3,7 @@
 
 Verifies that a package root is a valid, self-contained meta-pc-corp product
 package (not a Meta-Project wrapper root), checks Python 3.10+, manifests,
-all 11 skills, templates, hooks, adapters, and space-safe CLI invocation —
+all 12 skills, templates, hooks, adapters, and space-safe CLI invocation —
 without writing to the current working directory or initializing any attic.
 
 Zero external dependencies: Python 3.10+ stdlib only.
@@ -244,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         tag = result["status"]
         print(
             f"[PACKAGE-{tag}] name={result['package_name']} version={result['version']} "
-            f"build_id={result['build_id']} skills={result['skills_count']}/11"
+            f"build_id={result['build_id']} skills={result['skills_count']}/{len(EXPECTED_MANAGED_SKILLS)}"
         )
         for err in result["errors"]:
             sys.stderr.write(f"  - {err}\n")

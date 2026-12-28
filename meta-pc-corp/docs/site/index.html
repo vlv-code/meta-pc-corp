@@ -424,12 +424,13 @@ python .attic/scripts/recall.py --root . --query "&lt;problem keywords or SOL-00
 
 <section id="skills">
   <div class="wrap">
-    <h2 data-ru="11 навыков">11 canonical skills</h2>
+    <h2 data-ru="12 навыков">12 canonical skills</h2>
     <p class="sec-lead" data-ru="У каждой рутинной операции чердака — один канонический навык с явными границами: за что отвечает и чего делать нельзя.">Every recurring attic operation has one canonical skill with explicit Owns / Must-NOT-Do boundaries.</p>
     <div class="grid skills">
       <div class="skill"><code>init-attic</code><p data-ru="Обследовать цель, инициализировать недеструктивно, пробовать хост read-only.">Survey the target, non-destructive scaffolding, read-only host probe.</p></div>
       <div class="skill"><code>scan-attic</code><p data-ru="Проверять целостность, границы и приватность read-only; пересобирать индекс.">Read-only integrity, boundary, and privacy audit; index rebuild.</p></div>
-      <div class="skill"><code>curate-attic</code><p data-ru="Разбирать inbox и drafts, обновлять рецепты, компактифицировать, архивировать.">Inbox and drafts triage, recipe refresh, compaction, archiving.</p></div>
+      <div class="skill"><code>import-attic</code><p data-ru="Импортировать внешние заметки и наборы скриптов: классификация, исключение кэшей и бэкапов, пакетное обезличивание, единый apply и проверка recall.">Onboard external notes and script kits: classification, cache/backup exclusion, batch sanitization, unified apply, and recall verification.</p></div>
+      <div class="skill"><code>curate-attic</code><p data-ru="Разбирать inbox и drafts, пополнять knowledge через apply_changes, обновлять рецепты, компактифицировать, архивировать.">Inbox and drafts triage, authorized knowledge updates via apply_changes, recipe refresh, compaction, archiving.</p></div>
       <div class="skill"><code>tune-attic</code><p data-ru="Анализировать трение; применять пакетные планы Red Zone по хэшу.">Friction analysis and batched Red-Zone plans with confirm-hash apply.</p></div>
       <div class="skill"><code>harvest-artifact</code><p data-ru="Укреплять черновики, проверять, переносить подтверждённое в tools/scripts.">Harden drafts, verify, confirmed promotion into tools/scripts.</p></div>
       <div class="skill"><code>export-sanitized</code><p data-ru="Экспортировать артефакты и context-pack безопасно, с пост-проверкой.">Safe single-artifact and context-pack export with verification.</p></div>

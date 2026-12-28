@@ -35,7 +35,7 @@
 
 > Установи плагин https://github.com/vlv-code/meta-pc-corp. Проверь зависимости и доступность init-attic.
 
-The agent stops after installing the package and 11 skills; your current working directory remains untouched.
+The agent stops after installing the package and 12 skills; your current working directory remains untouched.
 
 **Step 2 — Initialize an attic later** (open the desired empty folder in the same or a new chat):
 
@@ -112,7 +112,8 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 |---|---|
 | `init-attic` | Survey target (`inspect_attic.py`), non-destructive scaffolding (`init_attic.py`), read-only host probe |
 | `scan-attic` | Read-only integrity audit, boundary coverage (`--audit-tree`), privacy check, `[STALE]` check, index rebuild |
-| `curate-attic` | Triage `inbox/` & `tools/drafts/`, fail-closed `read_only: true` recipe refresh, compaction, archive |
+| `import-attic` | Onboard external notes/kits with 6-way corporate/personal classification, saved import rules, cache/backup/binary exclusion, batch sanitization, unified `apply_changes.py` promotion, revocation, and recall verification |
+| `curate-attic` | Triage `inbox/` & `tools/drafts/`, authorized `knowledge/` batch promotion (`apply_changes.py`), fail-closed `read_only: true` recipe refresh, compaction, archive |
 | `tune-attic` | Analyze friction (`tune_attic.py analyze`) and apply/restore approved Red-Zone batch plans (`apply --plan --confirm-sha256 <plan_sha256>`) |
 | `harvest-artifact` | Harden drafts, verify syntax & privacy, confirm promotion to `tools/scripts/`, capture `workflows/` |
 | `export-sanitized` | Export redacted single artifacts or bounded `context-pack` briefs under `portable-export` |

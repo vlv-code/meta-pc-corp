@@ -66,6 +66,91 @@ _BINARY_SNIFF_BYTES = 8192
 _WAIVE_RE = re.compile(r"PRIVACY-WAIVE:\s*([A-Z][A-Z0-9_-]*)")
 _WALK_SKIP_DIRS = frozenset({".git", "workspace", ".superpowers", "__pycache__"})
 
+# Field-test hygiene (W1/W4): caches, backups, and unscanned binaries inside
+# content trees can embed personal paths, admin accounts, or private keys even
+# when text-only scans report BLOCK=0. Detected explicitly and surfaced via
+# ``unverified_artifacts`` + ``sanitization_complete`` (and gated under
+# ``--strict-artifacts``).
+_ARTIFACT_CACHE_DIRS = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+_ARTIFACT_CACHE_EXTS = frozenset({".pyc", ".pyo"})
+_ARTIFACT_BACKUP_RE = re.compile(r"(?:\.bak(?:[.-].*)?|\.orig|\.rej|\.swp|\.swo|\.tmp|~)$", re.IGNORECASE)
+_CONTENT_HYGIENE_ROOTS = (
+    "tools/drafts",
+    "tools/scripts",
+    "tools/utilities",
+    "inbox",
+    "knowledge",
+    "workflows",
+)
+
+
+def classify_unverified_artifact(rel: str) -> tuple[str, str] | None:
+    """Return ``(category, reason)`` if ``rel`` is a cache or backup artifact."""
+    norm = rel.replace("\\", "/")
+    parts = [p for p in norm.split("/") if p]
+    if not parts:
+        return None
+    name = parts[-1]
+    low = name.lower()
+    if any(p in _ARTIFACT_CACHE_DIRS for p in parts[:-1]) or any(low.endswith(ext) for ext in _ARTIFACT_CACHE_EXTS):
+        return (
+            "CACHE_ARTIFACT",
+            "compiled cache artifact (__pycache__/*.pyc) may embed personal paths or usernames",
+        )
+    if _ARTIFACT_BACKUP_RE.search(name):
+        return (
+            "BACKUP_ARTIFACT",
+            "backup/temp artifact (.bak-*/.orig/.swp/.tmp) may retain unsanitized originals",
+        )
+    return None
+
+
+def detect_unverified_artifacts(
+    root: Path,
+    *,
+    target_path: Path | None = None,
+    skipped: list[dict[str, str]] | None = None,
+) -> list[dict[str, str]]:
+    """Collect cache, backup, and unscanned binary artifacts for honest hygiene reporting."""
+    found: dict[str, dict[str, str]] = {}
+
+    def _scan_dir_for_artifacts(base_dir: Path) -> None:
+        if not base_dir.is_dir():
+            return
+        for dirpath, dirnames, filenames in os.walk(base_dir):
+            dirnames[:] = sorted(d for d in dirnames if d not in (".git", ".superpowers"))
+            for fname in sorted(filenames):
+                full = Path(dirpath) / fname
+                rel = _resolve_display_path(full, root)
+                art = classify_unverified_artifact(rel)
+                if art is not None:
+                    cat, reason = art
+                    found[rel] = {"file": rel, "category": cat, "reason": reason}
+
+    if target_path is not None:
+        if target_path.is_file():
+            rel = _resolve_display_path(target_path, root)
+            art = classify_unverified_artifact(rel)
+            if art is not None:
+                found[rel] = {"file": rel, "category": art[0], "reason": art[1]}
+        elif target_path.is_dir():
+            _scan_dir_for_artifacts(target_path)
+    else:
+        for sub in _CONTENT_HYGIENE_ROOTS:
+            _scan_dir_for_artifacts(root.joinpath(*sub.split("/")))
+
+    for entry in skipped or []:
+        if entry.get("reason") == "BINARY":
+            rel = str(entry.get("file", ""))
+            if rel and rel not in found:
+                found[rel] = {
+                    "file": rel,
+                    "category": "BINARY_UNSCANNED",
+                    "reason": "binary file skipped by text scanner — verify/exclude before claiming full sanitization",
+                }
+
+    return [found[k] for k in sorted(found)]
+
 #: v1.2 §D (s4): push-scope path exclusions — content under these prefixes
 #: NEVER leaves in a hive-push scan (task books, unpromoted drafts, inbox
 #: captures, personalization). Fail-closed bias: presence in the scanned set
@@ -1276,6 +1361,15 @@ def main(argv: list[str] | None = None) -> int:
         metavar="HASH",
         help="expected verdict hash — the push-step handoff (required with --recheck)",
     )
+    parser.add_argument(
+        "--strict-artifacts",
+        action="store_true",
+        help=(
+            "Fail closed (rc=1, BLOCK_UNVERIFIED_ARTIFACTS) when cache files "
+            "(__pycache__/*.pyc), backup files (.bak-*), or unscanned binaries "
+            "are present in the scanned scope."
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     args = parser.parse_args(argv)
 
@@ -1418,8 +1512,30 @@ def main(argv: list[str] | None = None) -> int:
     findings = report["findings"]
     blocks = sum(1 for f in findings if f["severity"] == "BLOCK")
     reviews = sum(1 for f in findings if f["severity"] == "REVIEW")
-    status = "BLOCK" if blocks else ("REVIEW" if reviews else "CLEAN")
-    rc = 1 if blocks else 0
+
+    artifact_target = None
+    if args.path:
+        raw_t = Path(args.path)
+        artifact_target = (raw_t if raw_t.is_absolute() else (root / raw_t)).resolve()
+    unverified_artifacts = (
+        []
+        if args.staged
+        else detect_unverified_artifacts(root, target_path=artifact_target, skipped=report["skipped"])
+    )
+    sanitization_complete = blocks == 0 and not unverified_artifacts
+
+    if blocks:
+        status = "BLOCK"
+        rc = 1
+    elif args.strict_artifacts and unverified_artifacts:
+        status = "BLOCK_UNVERIFIED_ARTIFACTS"
+        rc = 1
+    elif reviews:
+        status = "REVIEW"
+        rc = 0
+    else:
+        status = "CLEAN"
+        rc = 0
 
     if args.json:
         json_payload: dict[str, Any] = {
@@ -1428,6 +1544,9 @@ def main(argv: list[str] | None = None) -> int:
             "scanned_files": report["scanned_files"],
             "findings": findings,
             "skipped": report["skipped"],
+            "unverified_artifacts": unverified_artifacts,
+            "unverified_artifacts_count": len(unverified_artifacts),
+            "sanitization_complete": sanitization_complete,
             "counts": {"BLOCK": blocks, "REVIEW": reviews},
             "audit_mode": audit_mode,
             "export_verification": bool(args.export_verification),
@@ -1450,6 +1569,12 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"[PRIVACY_INFO] File: {entry['file']} | Category: {reason} "
             f"| Action: SKIPPED-{reason}"
+        )
+    for art in unverified_artifacts:
+        tag = "PRIVACY_BLOCK" if args.strict_artifacts else "PRIVACY_WARN"
+        print(
+            f"[{tag}] File: {art['file']} | Category: {art['category']} "
+            f"| Reason: {art['reason']}"
         )
     for f in findings:
         tag = (

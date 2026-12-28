@@ -52,6 +52,15 @@ except ImportError:
 _BINARY_SNIFF_BYTES = 8192
 _SKIP_WALK_DIRS = frozenset({".git", "__pycache__"})
 _IGNORED_FILENAMES = frozenset({"readme.md", ".gitkeep"})
+_STRUCTURAL_ROOT_READMES = frozenset({"inbox/readme.md", "tools/drafts/readme.md"})
+
+
+def _is_structural_ignored(rel: str) -> bool:
+    """Protect structural root READMEs and .gitkeep, while allowing nested README.md files."""
+    norm = rel.replace("\\", "/").lower()
+    if Path(norm).name == ".gitkeep":
+        return True
+    return norm in _STRUCTURAL_ROOT_READMES
 _NEWLINES_RE = re.compile(r"[\r\n]+")
 _COMMENT_META_RE = re.compile(r"^\s*#\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$")
 _STATUS_DRAFT_LINE_RE = re.compile(r"^(\s*#\s*status\s*:\s*)draft\b(.*)$", re.IGNORECASE)
@@ -97,10 +106,11 @@ def _walk_curate_files(directory: Path, root: Path) -> list[tuple[Path, str]]:
     for dirpath, dirnames, filenames in os.walk(directory):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_WALK_DIRS)
         for name in sorted(filenames):
-            if name.lower() in _IGNORED_FILENAMES:
-                continue
             full = Path(dirpath) / name
-            found.append((full, normalize_relpath(full, root)))
+            rel = normalize_relpath(full, root)
+            if _is_structural_ignored(rel):
+                continue
+            found.append((full, rel))
     found.sort(key=lambda pair: pair[1])
     return found
 
@@ -358,7 +368,7 @@ def promote_draft(
     except ValueError as exc:
         return {"status": "REFUSED_PATH", "reason": f"invalid draft path: {exc}"}
 
-    if not src_rel.startswith("tools/drafts/") or Path(src_rel).name.lower() in _IGNORED_FILENAMES:
+    if not src_rel.startswith("tools/drafts/") or _is_structural_ignored(src_rel):
         return {
             "status": "REFUSED_PATH",
             "source": src_rel,
@@ -543,7 +553,7 @@ def archive_item(root: Path, relpath: str, *, confirm: bool = False) -> dict[str
 
     in_inbox = src_rel.startswith("inbox/")
     in_drafts = src_rel.startswith("tools/drafts/")
-    if not (in_inbox or in_drafts) or Path(src_rel).name.lower() in _IGNORED_FILENAMES:
+    if not (in_inbox or in_drafts) or _is_structural_ignored(src_rel):
         return {
             "status": "REFUSED_PATH",
             "source": src_rel,

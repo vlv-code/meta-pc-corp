@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
 EXPECTED_SKILLS = {
     "init-attic",
     "scan-attic",
+    "import-attic",
     "curate-attic",
     "tune-attic",
     "harvest-artifact",

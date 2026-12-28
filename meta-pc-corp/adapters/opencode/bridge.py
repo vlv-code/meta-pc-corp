@@ -88,6 +88,20 @@ _PERMISSION_WRITE_ACTIONS = frozenset(
         "rename",
     }
 )
+_PERMISSION_NON_WRITE_PAYLOAD_ACTIONS = frozenset(
+    {
+        # A34 reconciliation: OpenCode payloads carry a `resources` key for
+        # non-write actions too (plugin.js attaches it universally), and an
+        # EMPTY resources list would otherwise fail-close an unknown action as
+        # an unreadable write target. These names never mutate attic files, so
+        # bare resources presence must not gate them. UNKNOWN names carrying
+        # resources stay fail-closed (A33 audit posture, H9-verified); extend
+        # this set + pin on field evidence, never by widening the write gate.
+        "todowrite",
+        "todoread",
+    }
+)
+
 _PERMISSION_READ_ACTIONS = frozenset(
     {
         *READ_TOOLS,
@@ -576,7 +590,10 @@ def evaluate_event(
             tool_name in _PERMISSION_WRITE_ACTIONS
             or "patch" in tool_input
             or "patchText" in tool_input
-            or "resources" in tool_input
+            or (
+                "resources" in tool_input
+                and tool_name not in _PERMISSION_NON_WRITE_PAYLOAD_ACTIONS
+            )
         ):
             paths = _extract_write_paths(payload, tool_name, tool_input)
             patch_text = tool_input.get("patchText")

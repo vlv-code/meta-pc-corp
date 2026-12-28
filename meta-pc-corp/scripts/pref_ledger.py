@@ -88,10 +88,11 @@ RESERVED_STEMS = frozenset({"README", "archive"})
 
 #: Active persona and service pages protected from automatic oldest-first
 #: compaction unless the operator explicitly opts in (--include-protected).
-#: Prevents an active ``avatar.md``, instance ``identity.md``, or recall
-#: ``synonyms.md`` from being silently archived just because its
-#: ``last_verified`` date is older than newer notes (personalization A29).
-PROTECTED_COMPACT_STEMS = frozenset({"avatar", "identity", "synonyms"})
+#: Prevents an active ``avatar.md``, instance ``identity.md``, recall
+#: ``synonyms.md``, or import classification rules ``import-rules.md`` from
+#: being silently archived just because their ``last_verified`` date is older
+#: than newer notes (personalization A29 + import-attic W6).
+PROTECTED_COMPACT_STEMS = frozenset({"avatar", "identity", "import-rules", "synonyms"})
 
 _LAST_VERIFIED_RE = re.compile(r"^last_verified:\s*(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 

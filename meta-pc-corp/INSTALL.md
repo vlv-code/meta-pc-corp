@@ -4,7 +4,7 @@
 
 | User intent | What happens | Where the action stops |
 |---|---|---|
-| **Install plugin** (`"Install plugin https://github.com/vlv-code/meta-pc-corp"`) | Detects harness, installs package + 11 skills into client storage, verifies dependencies & `init-attic` availability | **Stops here.** Current working directory is untouched. No `.attic/`, no local hooks, no target folder chosen |
+| **Install plugin** (`"Install plugin https://github.com/vlv-code/meta-pc-corp"`) | Detects harness, installs package + 12 skills into client storage, verifies dependencies & `init-attic` availability | **Stops here.** Current working directory is untouched. No `.attic/`, no local hooks, no target folder chosen |
 | **Initialize an attic** (`"Run init-attic here"`) | Pins current working folder (or explicit path), agrees profile/models/hooks, deploys autonomous book + local runtime, binds and verifies hooks for the chosen harness | Verified autonomous attic in that folder (or an honest incomplete report with exact next steps) |
 | **Update plugin** (`"Update plugin"`) | Updates the client package and verifies skill discovery | Existing attics and their policies are untouched |
 | **Update an attic** (`"Run update-attic"`) | Runs `check -> apply` (with journal & rollback) on managed files of one chosen attic | Only that attic's managed runtime changes |
@@ -27,14 +27,14 @@ When the user asks to **install the plugin**:
    ```bash
    python "<package-root>/scripts/check_package.py" --package "<package-root>" --json
    ```
-   Confirm Python 3.10+, package identity (`meta-pc-corp`), 11 skills, templates, hooks, and adapters. Do not alter system-wide settings, global models, permissions, or foreign hooks.
+   Confirm Python 3.10+, package identity (`meta-pc-corp`), 12 skills, templates, hooks, and adapters. Do not alter system-wide settings, global models, permissions, or foreign hooks.
 7. **Distinguish verification levels honestly:**
    - *Files available* (package present on disk and verified by `check_package.py`);
-   - *Client discovered skills* (client recognizes `init-attic` and the other 10 skills);
+   - *Client discovered skills* (client recognizes `init-attic` and the other 11 skills);
    - *Restart required* (if the client reloads plugins/skills only in a new session).
 8. **Stop with this concise confirmation once installation succeeds:**
-   - RU: `Плагин установлен. Доступны 11 навыков. Открой нужную папку и вызови init-attic.`
-   - EN: `Plugin installed. 11 skills are available. Open the target folder and invoke init-attic.`
+   - RU: `Плагин установлен. Доступны 12 навыков. Открой нужную папку и вызови init-attic.`
+   - EN: `Plugin installed. 12 skills are available. Open the target folder and invoke init-attic.`
    Add any factual client limitations (for example, if a restart is required or native hooks are unavailable).
 
 ---
@@ -59,12 +59,14 @@ These rules apply from the moment the plugin is installed — even before any at
    - Always preflight the active model during `init-attic` (`--current-model` + agreed `--allow-model`), and edit existing `policies/access.md` files strictly through `.attic/scripts/manage_policy.py` (`show` / `plan` / `apply --plan --confirm-hash --confirm-write` / `rollback`), which validates syntax, previews diffs, and backs up before writing.
 4. **Connect only your active harness by default:**
    - Check already-installed adapters first via `python "<package-root>/hooks/install.py" detect --target "<target>" --json`. Recommend connecting **only the current harness** (never `--harness all` by default, which creates unused `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.github/` directories). Additional harnesses can always be added later.
+5. **Zero Secrets in dialogue & honest sanitization verification:**
+   - Never repeat or quote discovered secrets (passwords, tokens, private keys) in chat — report only file path, line, category, and `digest8`, and recommend rotating any secret that was exposed. Never claim sanitization is complete unless `check_privacy.py --strict-artifacts` reports `sanitization_complete: true` (zero `.pyc`, `.bak-*`, or unscanned binary leftovers).
 
 ---
 
 ## Per-Harness Plugin Installation
 
-All 11 skills use attic-scoped names (`init-attic`, `scan-attic`, `curate-attic`, `tune-attic`, `harvest-artifact`, `export-sanitized`, `ground-attic`, `record-experience`, `triage-attic`, `update-attic`, `push-to-hive-attic`) with zero overlap against `meta-project`. Outside an initialized attic, skills that require a book return a brief message and suggest running `init-attic` — they never auto-initialize or scrape corporate data from ordinary folders.
+All 12 skills use attic-scoped names (`init-attic`, `scan-attic`, `import-attic`, `curate-attic`, `tune-attic`, `harvest-artifact`, `export-sanitized`, `ground-attic`, `record-experience`, `triage-attic`, `update-attic`, `push-to-hive-attic`) with zero overlap against `meta-project`. Outside an initialized attic, skills that require a book return a brief message and suggest running `init-attic` — they never auto-initialize or scrape corporate data from ordinary folders.
 
 | Harness | Native plugin / skill install | Global hook/adapter rule |
 |---|---|---|
