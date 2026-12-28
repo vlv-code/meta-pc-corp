@@ -109,9 +109,12 @@ class TestIntegrity(unittest.TestCase):
                 # operator version decision — sanction «2 - да» on the
                 # version-decision menu + dispatcher packet h-a65a26873515
                 # (scope C: contract pin edit sanctioned; A9 re-adjudication
-                # precedent). Pin semantics UNCHANGED: namespaced identity +
-                # valid manifest + license + exact version.
-                self.assertEqual(data.get("version"), "1.4.2")
+                # precedent). A36 release bump (2026-12-28): operator word
+                # «делай новый релиз» + explicit 1-line pin sanction for
+                # 1.4.2 -> 1.5.0 (Red-Zone disclosed in H12 + closeout).
+                # Pin semantics UNCHANGED: namespaced identity + valid
+                # manifest + license + exact version.
+                self.assertEqual(data.get("version"), "1.5.0")
                 self.assertEqual(data.get("license"), "MIT")
 
         ag_hooks_path = REPO_ROOT / "hooks.json"
