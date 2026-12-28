@@ -22,7 +22,9 @@ description: Atomically record verified solutions, failed dead-ends, or operatio
   - Writing atomic, pipe-escaped table rows exclusively via `scripts/record_exp.py` (which enforces `corp-attic` privacy refusal and refreshes `.attic/index.md`).
 - **Must NOT do:**
   - Bypass `corp-attic` privacy refusal or store passwords, API tokens, or private keys.
+  - Echo or reproduce raw secret values in chat messages (**Zero Secrets in dialogue**); if a live secret appeared in chat, advise the operator to rotate it.
   - Hand-edit generated markdown tables when `record_exp.py` is available (risk of malformed columns or stale `.attic/index.md`).
+  - Drop actionable technical specifics (exact CLI flags, failing command shapes, root causes, workarounds) when summarizing friction or fixes — preserve concrete details so future sessions can actually act on the record.
 
 ## Execution steps
 
@@ -30,7 +32,7 @@ description: Atomically record verified solutions, failed dead-ends, or operatio
    - `solution`: confirmed, repeatable fix (`experience/solutions.md`)
    - `failure`: attempted approach that failed (`experience/failures.md`)
    - `observation`: undocumented quirk or workaround (`experience/observations.md`)
-2. Verify that no secret values (`PRIVATE_KEY`, `CREDENTIAL`) are included in `--target`, `--summary`, or `--outcome`.
+2. Verify that no secret values (`PRIVATE_KEY`, `CREDENTIAL`) are included in `--target`, `--summary`, or `--outcome`, while preserving concrete technical specifics (affected script/command, exact flags like `--confirm-write`, observed failure mode, and verified workaround) so the entry stays actionable across future sessions.
 3. Record atomically (add `--pin` if the entry must survive compaction rotation):
    ```bash
    python .attic/scripts/record_exp.py --root . --kind <solution|failure|observation> --category "<category>" --target "<target>" --summary "<problem-or-quirk>" --outcome "<solution-or-lesson>" [--pin] --json

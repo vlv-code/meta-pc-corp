@@ -291,10 +291,324 @@ _GIT_MUTATION_SUBCMDS = frozenset(
     }
 )
 _WRAPPER_TOKENS = frozenset({"sudo", "env", "command", "nohup", "time"})
-_SEGMENT_SPLIT_RE = re.compile(r"[;&|\n]|\$\(|`")
-_REDIRECT_RE = re.compile(r">{1,2}\s*([^\s;&|<>()]+)")
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SED_EXPR_RE = re.compile(r"^[eswcdu][\\/]")
+_FD_REDIR_PREFIX_RE = re.compile(r"^(?:\d+|&)$")
+
+# Flags that consume the NEXT token as their value (so that value is not
+# mistaken for a file target when parsing cp/mv/sed/perl/chmod/etc.).
+_FLAGS_WITH_VALUE: dict[str, frozenset[str]] = {
+    "cp": frozenset({"-t", "--target-directory", "-S", "--suffix", "--backup"}),
+    "mv": frozenset({"-t", "--target-directory", "-S", "--suffix", "--backup"}),
+    "install": frozenset({"-t", "--target-directory", "-m", "-o", "-g", "-S", "--suffix"}),
+    "ln": frozenset({"-t", "--target-directory", "-S", "--suffix"}),
+    "mkdir": frozenset({"-m", "--mode"}),
+    "touch": frozenset({"-d", "--date", "-r", "--reference", "-t"}),
+    "truncate": frozenset({"-s", "--size", "-r", "--reference"}),
+    "chmod": frozenset({"--reference"}),
+    "chown": frozenset({"--reference", "--from"}),
+    "sed": frozenset({"-e", "--expression", "-f", "--file"}),
+    "perl": frozenset({"-e", "-E", "-I", "-M", "-m"}),
+}
+
+
+def _split_shell_segments_quote_aware(command: str) -> tuple[list[str], bool]:
+    """Split a shell command into top-level command segments AND embedded
+    command substitutions (``$(...)`` / backticks), strictly respecting single
+    quotes, double quotes, and backslash escapes.
+
+    Returns ``(segments, unbalanced_quotes)``. Quoted text like
+    ``record_exp.py --summary "sed -i 'a|b'; foo > bar"`` stays ONE single
+    segment so string payloads never masquerade as shell commands or redirects,
+    while ``echo "$(rm knowledge/x.md)"`` still extracts the inner substitution
+    so bypasses cannot hide inside double quotes.
+    """
+    segments: list[str] = []
+    cur: list[str] = []
+    n = len(command)
+    i = 0
+    in_single = False
+    in_double = False
+
+    def _flush() -> None:
+        text = "".join(cur).strip()
+        if text:
+            segments.append(text)
+        cur.clear()
+
+    while i < n:
+        ch = command[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            cur.append(ch)
+            i += 1
+            continue
+
+        if ch == "\\" and i + 1 < n:
+            cur.append(ch)
+            cur.append(command[i + 1])
+            i += 2
+            continue
+
+        if in_double:
+            if ch == '"':
+                in_double = False
+                cur.append(ch)
+                i += 1
+                continue
+            if ch == "$" and i + 1 < n and command[i + 1] == "(":
+                inner, next_i, ok = _extract_dollar_paren(command, i + 2)
+                if not ok:
+                    return segments, True
+                sub_segs, sub_bad = _split_shell_segments_quote_aware(inner)
+                if sub_bad:
+                    return segments, True
+                segments.extend(sub_segs)
+                cur.append("__SUBCMD__")
+                i = next_i
+                continue
+            if ch == "`":
+                inner, next_i, ok = _extract_backtick(command, i + 1)
+                if not ok:
+                    return segments, True
+                sub_segs, sub_bad = _split_shell_segments_quote_aware(inner)
+                if sub_bad:
+                    return segments, True
+                segments.extend(sub_segs)
+                cur.append("__SUBCMD__")
+                i = next_i
+                continue
+            cur.append(ch)
+            i += 1
+            continue
+
+        # Outside all quotes
+        if ch == "'":
+            in_single = True
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and command[i + 1] == "(":
+            inner, next_i, ok = _extract_dollar_paren(command, i + 2)
+            if not ok:
+                return segments, True
+            sub_segs, sub_bad = _split_shell_segments_quote_aware(inner)
+            if sub_bad:
+                return segments, True
+            segments.extend(sub_segs)
+            cur.append("__SUBCMD__")
+            i = next_i
+            continue
+        if ch == "`":
+            inner, next_i, ok = _extract_backtick(command, i + 1)
+            if not ok:
+                return segments, True
+            sub_segs, sub_bad = _split_shell_segments_quote_aware(inner)
+            if sub_bad:
+                return segments, True
+            segments.extend(sub_segs)
+            cur.append("__SUBCMD__")
+            i = next_i
+            continue
+        if ch in (";", "\n"):
+            _flush()
+            i += 1
+            continue
+        if ch == "|":
+            # Keep `>|` (noclobber redirect) inside the segment!
+            if cur and cur[-1] == ">":
+                cur.append(ch)
+                i += 1
+                continue
+            _flush()
+            i += 2 if (i + 1 < n and command[i + 1] == "|") else 1
+            continue
+        if ch == "&":
+            # Keep `2>&1`, `>&2`, `&>` inside the segment (redirections, not separators)
+            prev_ch = cur[-1] if cur else ""
+            next_ch = command[i + 1] if i + 1 < n else ""
+            if prev_ch == ">" or next_ch == ">":
+                cur.append(ch)
+                i += 1
+                continue
+            _flush()
+            i += 2 if next_ch == "&" else 1
+            continue
+        cur.append(ch)
+        i += 1
+
+    _flush()
+    return segments, (in_single or in_double)
+
+
+def _extract_dollar_paren(command: str, start: int) -> tuple[str, int, bool]:
+    """Extract balanced ``$( ... )`` body starting right after ``$(``."""
+    depth = 1
+    i = start
+    n = len(command)
+    in_s = False
+    in_d = False
+    while i < n:
+        ch = command[i]
+        if in_s:
+            if ch == "'":
+                in_s = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if in_d:
+            if ch == '"':
+                in_d = False
+            i += 1
+            continue
+        if ch == "'":
+            in_s = True
+        elif ch == '"':
+            in_d = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return command[start:i], i + 1, True
+        i += 1
+    return "", n, False
+
+
+def _extract_backtick(command: str, start: int) -> tuple[str, int, bool]:
+    """Extract backtick substitution body starting right after opening `` ` ``."""
+    i = start
+    n = len(command)
+    while i < n:
+        ch = command[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "`":
+            return command[start:i], i + 1, True
+        i += 1
+    return "", n, False
+
+
+def _tokenize_segment_and_redirects(segment: str) -> tuple[list[str], list[str], bool]:
+    """Tokenize ONE shell segment respecting quotes and extract unquoted ``>`` / ``>>`` targets.
+
+    Returns ``(tokens, redirect_targets, has_unquoted_redirect)``.
+    Quoted ``>`` characters (e.g. inside ``--summary "a > b"``) are treated as
+    ordinary text inside their token and NEVER trigger a false redirect target.
+    """
+    raw_items: list[tuple[str, bool]] = []  # (value, is_redirect_op)
+    buf: list[str] = []
+    has_token = False
+    n = len(segment)
+    i = 0
+    in_s = False
+    in_d = False
+
+    def _emit() -> None:
+        nonlocal has_token
+        if has_token or buf:
+            raw_items.append(("".join(buf), False))
+            buf.clear()
+            has_token = False
+
+    while i < n:
+        ch = segment[i]
+        if in_s:
+            if ch == "'":
+                in_s = False
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if in_d:
+            if ch == "\\" and i + 1 < n and segment[i + 1] in ('"', "\\", "$", "`"):
+                buf.append(segment[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_d = False
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+
+        # Outside quotes
+        if ch == "'":
+            in_s = True
+            has_token = True
+            i += 1
+            continue
+        if ch == '"':
+            in_d = True
+            has_token = True
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(segment[i + 1])
+            has_token = True
+            i += 2
+            continue
+        if ch.isspace():
+            _emit()
+            i += 1
+            continue
+        if ch == ">":
+            prefix = "".join(buf)
+            if prefix and _FD_REDIR_PREFIX_RE.match(prefix):
+                buf.clear()
+                has_token = False
+            else:
+                _emit()
+            op = ">"
+            if i + 1 < n and segment[i + 1] in (">", "|", "&"):
+                op += segment[i + 1]
+                i += 2
+            else:
+                i += 1
+            raw_items.append((op, True))
+            continue
+        buf.append(ch)
+        has_token = True
+        i += 1
+
+    _emit()
+
+    tokens: list[str] = []
+    redirect_targets: list[str] = []
+    has_redirect = False
+    idx = 0
+    while idx < len(raw_items):
+        val, is_redir = raw_items[idx]
+        if is_redir:
+            if idx + 1 < len(raw_items) and not raw_items[idx + 1][1]:
+                target = raw_items[idx + 1][0]
+                idx += 2
+                # `>&2`, `>&-`, `>/dev/null` are fd dups or null sinks, not file writes
+                if val == ">&" and (target.isdigit() or target == "-"):
+                    continue
+                if target.startswith("&") or target.startswith("/dev/"):
+                    continue
+                if target:
+                    redirect_targets.append(target)
+                    has_redirect = True
+            else:
+                # Dangling redirect operator -> fail closed
+                has_redirect = True
+                idx += 1
+            continue
+        tokens.append(val)
+        idx += 1
+
+    return tokens, redirect_targets, has_redirect
 
 
 def _segment_prog(tokens: list[str]) -> tuple[str, list[str]]:
@@ -311,57 +625,130 @@ def _segment_prog(tokens: list[str]) -> tuple[str, list[str]]:
     return "", []
 
 
+def _extract_verb_targets(prog: str, args: list[str]) -> list[str]:
+    """Extract ONLY the mutated target path(s) for a shell mutation verb.
+
+    Avoids misclassifying read sources (e.g. ``cp src dst`` only mutates ``dst``),
+    option values (``-m 755``, ``-s 0``, ``-e 's/a/b/'``), or sed/perl scripts
+    as write targets (field report §5 fix).
+    """
+    value_flags = _FLAGS_WITH_VALUE.get(prog, frozenset())
+    target_dir: str | None = None
+    positional: list[str] = []
+    has_expr_flag = False
+    i = 0
+    end_of_opts = False
+
+    while i < len(args):
+        arg = args[i]
+        if not end_of_opts and arg == "--":
+            end_of_opts = True
+            i += 1
+            continue
+        if not end_of_opts and arg.startswith("-"):
+            if prog in ("sed", "perl") and (
+                arg in ("-e", "-E", "-f", "--expression", "--file")
+                or arg.startswith(("--expression=", "--file="))
+            ):
+                has_expr_flag = True
+            if prog in ("cp", "mv", "install", "ln"):
+                if arg in ("-t", "--target-directory") and i + 1 < len(args):
+                    target_dir = args[i + 1]
+                    i += 2
+                    continue
+                if arg.startswith("--target-directory="):
+                    target_dir = arg.split("=", 1)[1]
+                    i += 1
+                    continue
+            # BSD sed `-i ''` or `-i ""` (empty backup extension argument)
+            if prog == "sed" and arg == "-i" and i + 1 < len(args) and args[i + 1] == "":
+                i += 2
+                continue
+            if arg in value_flags and i + 1 < len(args):
+                i += 2
+                continue
+            i += 1
+            continue
+        positional.append(arg)
+        i += 1
+
+    if prog == "dd":
+        dd_targets: list[str] = []
+        for p in positional:
+            if p.startswith("of=") and len(p) > 3:
+                dd_targets.append(p[3:])
+        return dd_targets
+
+    if prog in ("cp", "install", "ln"):
+        if target_dir is not None:
+            return [target_dir]
+        if len(positional) >= 2:
+            # Sources are read-only; ONLY the final destination is mutated.
+            return [positional[-1]]
+        return positional
+
+    if prog == "mv":
+        # mv mutates BOTH sources (unlink) and destination (write).
+        out = list(positional)
+        if target_dir is not None:
+            out.append(target_dir)
+        return out
+
+    if prog in ("chmod", "chown"):
+        # First positional is mode or owner:group unless --reference was passed.
+        used_ref = any(a == "--reference" or a.startswith("--reference=") for a in args)
+        return positional if used_ref else positional[1:]
+
+    if prog in ("sed", "perl"):
+        files = list(positional)
+        if not has_expr_flag and files:
+            # First positional is the inline sed/perl script expression, not a file.
+            files = files[1:]
+        return [f for f in files if f and not _SED_EXPR_RE.match(f)]
+
+    return [p for p in positional if p]
+
+
 def classify_bash_mutation(command: str) -> tuple[bool, list[str]]:
-    """Best-effort: is this a mutation-shaped shell command + file targets?
+    """Best-effort, quote-aware classifier for mutation-shaped shell commands + targets.
 
     Conservative by design (the hooks layer is best-effort; the CLI layer is
     the enforceable core): mutation verbs, in-place ``sed``/``perl``,
-    mutating ``git`` subcommands, and output redirections mark a command
-    mutation-shaped; extracted targets (redirect destinations + non-flag
-    verb arguments, best effort) feed the Green-Zone carve-out at the call
-    site. A mutation-shaped command with NO extractable targets is reported
-    as target-less — the caller fails it closed (unverifiable greenness).
+    mutating ``git`` subcommands, and unquoted output redirections mark a
+    command mutation-shaped; extracted write targets (redirect destinations +
+    mutated destination arguments, NOT read sources or quoted message strings)
+    feed the Green-Zone carve-out at the call site. A mutation-shaped command
+    with NO extractable targets (or unbalanced quotes) fails closed as
+    target-less (unverifiable greenness).
     """
+    segments, unbalanced = _split_shell_segments_quote_aware(command)
+    if unbalanced:
+        # Unbalanced quotes cannot be safely parsed -> fail closed as target-less mutation.
+        return True, []
+
     targets: list[str] = []
     is_mutation = False
-    for segment in _SEGMENT_SPLIT_RE.split(command):
-        segment = segment.strip()
-        if not segment:
-            continue
-        for match in _REDIRECT_RE.finditer(segment):
-            raw_target = match.group(1).strip("\"'")
-            if (
-                raw_target
-                and not raw_target.startswith("/dev/")
-                and not raw_target.startswith("&")
-            ):
-                targets.append(raw_target)
-                is_mutation = True
-        tokens = segment.split()
+    for segment in segments:
+        tokens, redir_targets, has_redir = _tokenize_segment_and_redirects(segment)
+        if has_redir:
+            is_mutation = True
+            targets.extend(redir_targets)
         if not tokens:
             continue
         prog, args = _segment_prog(tokens)
         if prog in _MUTATION_VERBS:
             is_mutation = True
-            for arg in args:
-                if arg.startswith("-"):
-                    continue
-                cleaned = arg.strip("\"'")
-                if cleaned:
-                    targets.append(cleaned)
+            targets.extend(_extract_verb_targets(prog, args))
         elif prog in ("sed", "perl"):
             in_place = any(
-                arg in ("-i", "--in-place") or (arg.startswith("-") and not arg.startswith("--") and "i" in arg)
+                arg in ("-i", "--in-place")
+                or arg.startswith("--in-place=")
+                or (arg.startswith("-") and not arg.startswith("--") and "i" in arg)
                 for arg in args
             )
             if in_place:
                 is_mutation = True
-                for arg in args:
-                    if arg.startswith("-") or _SED_EXPR_RE.match(arg):
-                        continue
-                    cleaned = arg.strip("\"'")
-                    if cleaned:
-                        targets.append(cleaned)
+                targets.extend(_extract_verb_targets(prog, args))
         elif prog == "git":
             subcmd = next((a for a in args if not a.startswith("-")), "")
             if subcmd.lower() in _GIT_MUTATION_SUBCMDS:

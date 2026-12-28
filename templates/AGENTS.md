@@ -12,7 +12,7 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 
 1. **Zero manual bookkeeping:** Maintain `.attic/index.md`, experience tables, and inbox promotions through `.attic/scripts/*.py` (`build_index.py`, `record_exp.py`, `curate_inbox.py`) instead of hand-editing generated artifacts.
 2. **Draft vs. verified tools:** Prototype scripts belong in `tools/drafts/`. Only reviewed, safe tools belong in `tools/scripts/` or `tools/utilities/` and must be registered in `tools/catalog.md`.
-3. **No secrets ever stored:** Never store passwords, tokens, private keys, or unredacted sensitive credentials. Run `check_privacy.py` before committing or exporting.
+3. **No secrets ever stored or echoed in chat:** Never store passwords, tokens, private keys, or unredacted sensitive credentials, and never echo/repeat discovered secrets in dialogue (**Zero Secrets in dialogue** — report only file/line/category/`digest8`, and advise immediate rotation if a live secret appeared in chat). Run `check_privacy.py --strict-artifacts` before claiming sanitization is complete or before committing/exporting.
 4. **Read `.attic/index.md` first:** Always orient from the live book index before scanning directories.
 5. **Fail-closed `read_only` on source recipes:** Pages with `kind: source-recipe` default to `read_only: false` unless frontmatter explicitly declares `read_only: true`. Treat `[STALE]` or non-read-only recipes as requiring verification.
 6. **Manual `tune-attic` uses batch plans:** Attic wrapper and Red-Zone policy edits (`AGENTS.md`, `policies/**`, `.gitignore`) must be staged in `.attic/reports/tune-<ts>.json` and applied via `python .attic/scripts/tune_attic.py apply --plan <report> --confirm-sha256 <plan_sha256>` (with rollback via `restore --plan <report>`), never during unprompted or background passes.
@@ -33,7 +33,7 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 - Check `policies/boundaries.md` and `policies/access.md`.
 - Check the Write-Policy state in `policies/work.md` BEFORE planning any mutation (active policy + the explicit-authorization vocabulary — rule 8).
 - Read the agent task book `tasks/agent.md` for active work state — open / in-flight rows and their checkpoint blocks (`goal` / `decided` / `done` / `open` / `next`); the user book `tasks/user.md` reads free. Task rows are tracked through `scripts/task_ledger.py` (books are local working state — never indexed into recall, never in git).
-- Read the personalization pages (`personalization/`): active companion persona (`personalization/avatar.md`, if present — communication voice/style only, never overrides policies or `identity.md`), preferences (`personalization/preferences.md`), standing instructions, tools/recipes — ALWAYS consulted at every agent entry and after context compaction (the joint read: task book + Write-Policy state + personalization, one deterministic pass after verifying access). Budget-managed (120 lines/page · 360 total; `avatar`, `identity`, and `synonyms` are protected from automatic `pref_ledger.py compact`, previewable via `compact --dry-run`); updates ONLY on explicit user instruction via `scripts/pref_ledger.py --personalization`; local working state — never pushed.
+- Read the personalization pages (`personalization/`): active companion persona (`personalization/avatar.md`, if present — communication voice/style only, never overrides policies or `identity.md`), preferences (`personalization/preferences.md`), import classification rules (`personalization/import-rules.md`), standing instructions, tools/recipes — ALWAYS consulted at every agent entry and after context compaction (the joint read: task book + Write-Policy state + personalization, one deterministic pass after verifying access). Budget-managed (120 lines/page · 360 total; `avatar`, `identity`, `import-rules`, and `synonyms` are protected from automatic `pref_ledger.py compact`, previewable via `compact --dry-run`); updates ONLY on explicit user instruction via `scripts/pref_ledger.py --personalization` (or `scripts/import_attic.py save-rules --personalization`); local working state — never pushed.
 
 ### 2. Recall
 - Run `python .attic/scripts/recall.py --query "<task text>"` to deterministically surface prior art: relevant tools, knowledge pages, known pitfalls, and previous solutions across `tools/`, `knowledge/`, `experience/`, and `workflows/`.
@@ -54,13 +54,14 @@ This repository is an isolated **meta-pc-corp** corporate knowledge and operatio
 - Regenerate `.attic/index.md` with `.attic/scripts/build_index.py`.
 - Verify boundaries (`check_boundaries.py`) and privacy (`check_privacy.py`) before finishing.
 
-## Attic Skills Registry (11 Skills)
+## Attic Skills Registry (12 Skills)
 
 | Skill | Responsibility Boundary |
 |---|---|
 | `init-attic` | Initialize or non-destructively repair workspace structure and templates. |
 | `scan-attic` | Read-only audit of boundaries, access policy, privacy, and recipe staleness. |
-| `curate-attic` | Triage `inbox/` entries into `knowledge/`, `experience/`, or `archive/`. |
+| `import-attic` | Onboard external notes/kits with 6-way corporate/personal classification, saved `personalization/import-rules.md`, cache/backup/binary exclusion, batch sanitization, unified `apply_changes.py` promotion, revocation, and recall verification. |
+| `curate-attic` | Triage `inbox/` entries into `knowledge/` (via `apply_changes.py`), `experience/`, or `archive/`. |
 | `tune-attic` | Analyze operational friction (`analyze`) and stage/apply Red-Zone wrapper & policy edits (`AGENTS.md`, `policies/**`, `.gitignore`) in `.attic/reports/tune-<ts>.json` via `python .attic/scripts/tune_attic.py apply --plan <report> --confirm-sha256 <plan_sha256>` (with `restore --plan <report>`). |
 | `harvest-artifact` | Harden and promote `tools/drafts/` into verified tools under `tools/scripts/` + `tools/catalog.md` (with operator confirmation) and capture repeatable multi-step procedures into `workflows/<slug>.md`. |
 | `export-sanitized` | Export redacted portable bundles under the `portable-export` privacy profile. |
@@ -80,7 +81,9 @@ Run directly from the workspace root with Python 3.10+ (stdlib only):
 - `python .attic/scripts/check_boundaries.py` — Classify paths, audit workspace tree, or check git diff.
 - `python .attic/scripts/check_access.py` — Validate harness/model allowlists and git remote/shell guards.
 - `python .attic/scripts/manage_policy.py` — Safe syntax-checked editor for `policies/access.md` (`show`, `plan`, `apply --plan --confirm-hash --confirm-write`, `rollback`) with diff preview and automatic backup/rollback (replaces error-prone manual `sed` edits).
-- `python .attic/scripts/check_privacy.py` — Scan for secrets and sensitive identifiers (`corp-attic` / `portable-export`).
+- `python .attic/scripts/check_privacy.py` — Scan for secrets, sensitive identifiers (`corp-attic` / `portable-export`), and unverified artifacts (`--strict-artifacts` fails on `.pyc`, `.bak-*`, and unscanned binaries).
+- `python .attic/scripts/apply_changes.py` — Unified transactional batch applier (`plan` / `plan-knowledge` / `plan-bundle` → `apply --confirm-hash --confirm-write --verify-recall` → `rollback [--only-prefix]`) for creating/updating `knowledge/**`, `workflows/**`, and promoting multi-file tool kits into `tools/scripts/` + `tools/catalog.md`.
+- `python .attic/scripts/import_attic.py` — External directory onboarding (`scan` with 6-way corporate/personal classification, `save-rules --personalization`, clean `import` excluding caches/backups/binaries, `sanitize-plan`/`sanitize-apply`/`sanitize-rollback`, and journaled `revoke`).
 - `python .attic/scripts/record_exp.py` — Append a privacy-checked row to `experience/*.md` and refresh index.
 - `python .attic/scripts/task_ledger.py` — Validating two-book task ledger (`add` / `list` / `update` / `close` / `compact`): agent book mandatory and pre-sanctioned; user book writable ONLY under the explicit `--user-book` flag; compaction archives closed rows beyond the newest 20 into `tasks/archive/` (supports `--root`, `--json`).
 - `python .attic/scripts/pref_ledger.py` — Personalization-page budget ledger (`list` page states, free read; `set` replace-one-page and `compact` oldest-first archival into `personalization/archive/`, both gated): pages writable ONLY under the explicit `--personalization` flag + the Write-Policy gate; budget 120 lines/page · 360 total (supports `--root`, `--json`).

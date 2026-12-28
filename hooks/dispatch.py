@@ -89,10 +89,17 @@ READ_TOOLS = frozenset(
         "grep_search",
         "glob",
         "list_dir",
+        "list_directory",
         "find_by_name",
         "ls",
         "ripgrep",
         "search",
+        "search_files",
+        "skill",
+        "load_skill",
+        "read_skill",
+        "use_skill",
+        "todoread",
     }
 )
 
