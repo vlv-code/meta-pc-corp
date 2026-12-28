@@ -894,3 +894,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 17:48] Step 167: A31 review-fixes wave - apply operator patch pair (dev 3928584 / main 4da6013) + win32 wrapper fix-forward (5ecb08b), gates 111/242, tally 760, digest 0cea02e2 two-sided, battery 12/13->13/13, pushes + gh-pages republish 1405dbf, CI no-op + Pages SUCCESS; H7 sent
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 09:55] **Assignment 34:** Assignment 34: A32 trust-migration wave - P0-1 trust diagnostics (inspect/verify/update), P0-2 skill conditional stop + governed consent registration, P0-3 migration compat preflight (model/provider/endpoint), P0-4 hooks-mode preservation, P0-5 e2e through real JS adapter, status split block; TDD RED first
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:20] Step 168: A32 trust-migration wave - field report 1.3.1->1.4.2 triage VERIFIED (trust init-only, verify/inspect blind, plugin noop untrusted, UP_TO_DATE blind stop, endpoint deny correct-but-unwarned) -> TDD P0-1..P0-5 + status split; dev 9c6b910 + main aed5183; battery 14/14; gates 112/243; tally 767; digest f24c0a1f; H8 sent

@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 09:55] **Assignment 34:** Assignment 34: A32 trust-migration wave - P0-1 trust diagnostics (inspect/verify/update), P0-2 skill conditional stop + governed consent registration, P0-3 migration compat preflight (model/provider/endpoint), P0-4 hooks-mode preservation, P0-5 e2e through real JS adapter, status split block; TDD RED first
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:20] Step 168: A32 trust-migration wave - field report 1.3.1->1.4.2 triage VERIFIED (trust init-only, verify/inspect blind, plugin noop untrusted, UP_TO_DATE blind stop, endpoint deny correct-but-unwarned) -> TDD P0-1..P0-5 + status split; dev 9c6b910 + main aed5183; battery 14/14; gates 112/243; tally 767; digest f24c0a1f; H8 sent
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:52] **Assignment 35:** Assignment 35: A33 bridge skill-load classification wave - P0-1 mutation intent off bare-resources (tool_name/action semantics or patch payload; skill-load/read/question = READ with model-access + endpoint checks preserved), P0-2 regression tests via permission.evaluate, P0-3 audit other non-file OpenCode tools, P0-4 native OpenCode constraints preserved, P0-5 docs; TDD RED first
   - plan: n/a
   - mode: route
@@ -53,6 +47,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 12:39] Step 170: A34 import-apply wave - operator patch pair (dev 0cb62ca / main aed5183 bases) + landing HELD as preview (operator choice); bridge hunk EXCLUDED -> NON_WRITE_PAYLOAD reconciliation (A33/H9 posture preserved, 28/28 pins); dev fb19c79 + main a1829a9; battery run1 flip = commit-ordering artifact (pinned inventory vs uncommitted HEAD) -> run2 16/16 clean; gates 117/248; tally 788; digest d6f7c8e2 two-sided; CI 52232803617 no-op; H10 sent
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 13:10] **Assignment 37:** Assignment 37: A35 landing wave - rebuild gh-pages landing from held preview redesign af24bf0 + re-add A34 12-skill/import-attic section + incorporate external review (positioning hero, scenario table, plain-language skill cards, quickstart honesty REFUSED_* notes, Write-Policy clarify, [ID] placeholder, philosophy section, 10-section structure, mobile-nav + hero-spacing + title-localization fixes, MP-vs-MPC differentiation); publish via A25 flow; gates + battery + guardian H11
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 13:24] Step 171: A35 landing wave - rebuild gh-pages landing from held preview af24bf0 + A34 12-skill content + external review incorporation (hero value prop, scenarios table, philosophy + MP/MPC, quickstart honesty REFUSED_* notes, write-policy note, [ID] placeholder, compat honesty, harvest spotlight, 12 plain-language cards); dev 4595c7a + gh-pages 6bdfcfa blob-identity EXACT; live served bytes == blob EXACT; battery 16/16 @388.55s (first launch misfire corrected, disclosed); gates 117/248 CLEAN; tally 788; digest unchanged d6f7c8e2; pixel leg desktop RU / mobile+menu / desktop EN; H11 sent
 
 ---
 
