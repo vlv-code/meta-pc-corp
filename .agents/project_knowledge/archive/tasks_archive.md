@@ -879,3 +879,8 @@
   - status: closed — 2 of 2 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 14:20] Step 163: A28 field-fixes wave - governance review + --3way apply (aa4941f dev 17 files / da4ceec main 16) + modules GREEN + gates 108/239 + battery 13/13 + two-sided digest 8cc84da9 + pushes landed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 14:21] Step 164: A28 CI no-op proof + guardian H5 + knowledge segment - run 51746367744 SUCCESS main UNCHANGED (bot-identity flag dormant); H5 h-3b8ed66e7e48 sent; weak_spots A28 + re-pin 108/239; architecture manage_policy row
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 15:18] **Assignment 31:** A29 personalization wave: apply operator-supplied personalization patch pair (dev 13 + main 7 files) - avatar.md persona + pref_ledger compaction planning + registry isolation + L23 env-leak fix; gates + battery + main pair + CI + guardian H6 + closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 15:46] Step 165: A29 personalization wave - direct apply (5596cb8 dev / 4ed4d7b main), modules GREEN tally 753, gates 111/242, battery run2 13/13 after W7/W11 transient discriminator, digest 07ba06c1, CI no-op, hygiene fixes ride
