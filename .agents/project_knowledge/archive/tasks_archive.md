@@ -916,3 +916,9 @@
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 13:24] Step 171: A35 landing wave - rebuild gh-pages landing from held preview af24bf0 + A34 12-skill content + external review incorporation (hero value prop, scenarios table, philosophy + MP/MPC, quickstart honesty REFUSED_* notes, write-policy note, [ID] placeholder, compat honesty, harvest spotlight, 12 plain-language cards); dev 4595c7a + gh-pages 6bdfcfa blob-identity EXACT; live served bytes == blob EXACT; battery 16/16 @388.55s (first launch misfire corrected, disclosed); gates 117/248 CLEAN; tally 788; digest unchanged d6f7c8e2; pixel leg desktop RU / mobile+menu / desktop EN; H11 sent
 
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:29] **Assignment 38:** Assignment 38: A36 release wave - v1.5.0 (operator word «делай новый релиз»): version bump 1.4.2->1.5.0 across manifests/pins (dev + main pair), gates + battery, conventional commit + annotated tag v1.5.0 + GitHub Release with notes (A31-A35 waves) + zip asset per A31 precedent, guardian H12, closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:52] Step 172: A36 release wave - v1.5.0: version bump across four manifests + integrity pin 1.4.2->1.5.0 (Red-Zone, 1-line sanction) + annotated tag v1.5.0 + GitHub Release + zip asset from main fceb9e0; dev cbd8d07; digest continuity d6f7c8e2 EXACT -> 49ed7f56 (86 files) two-sided; battery run1 pin flip -> isolated 6/6 -> run2 16/16 @450.20s clean; gates 117/248 CLEAN; tally 788; CI 52259943336 no-op; H12 sent
+

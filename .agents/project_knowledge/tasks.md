@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:29] **Assignment 38:** Assignment 38: A36 release wave - v1.5.0 (operator word «делай новый релиз»): version bump 1.4.2->1.5.0 across manifests/pins (dev + main pair), gates + battery, conventional commit + annotated tag v1.5.0 + GitHub Release with notes (A31-A35 waves) + zip asset per A31 precedent, guardian H12, closeout
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:52] Step 172: A36 release wave - v1.5.0: version bump across four manifests + integrity pin 1.4.2->1.5.0 (Red-Zone, 1-line sanction) + annotated tag v1.5.0 + GitHub Release + zip asset from main fceb9e0; dev cbd8d07; digest continuity d6f7c8e2 EXACT -> 49ed7f56 (86 files) two-sided; battery run1 pin flip -> isolated 6/6 -> run2 16/16 @450.20s clean; gates 117/248 CLEAN; tally 788; CI 52259943336 no-op; H12 sent
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:53] **Assignment 39:** Assignment 39: A37 architecture wave - auditor W1-W4: W1 unified adapter install (global JS plugin = OpenCode canonical scheme; init-attic deploys local runtime + registers trust; duplicate-adapter detection + managed migration), W2 session-isolation gap-analysis (per-event attic-root; sessionID+atticRoot state; access re-check on model/dir change; no shared memory between attics; injection-stop on exit with history warning), W3 unified diagnostics (verify/inspect/init/update same installation view; Overall READY only with full-chain evidence; NOT_CHECKED honesty), W4 four-parameter versioning (product_version/build_id/adapter_api_version/workspace_schema_version); TDD-first per item
   - plan: n/a
   - mode: route
@@ -61,6 +55,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:16] Step 177: A38 micro-wave closeout
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:55] **Assignment 41:** A39 CI privacy-gate wave - operator-sanctioned CI-port (menu pick): add privacy gates (product walk + repo tracked) to sync-dist.yml as a fail-closed step before the mirror push; battery already CI-automated (verified 21/21 @37.85s in run 52279702507); Red-Zone .github/workflows/** sanctioned by the menu pick; local CI-context simulation + non-vacuity probe first, then push + first-run monitoring + guardian H16
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:05] Step 178: A39 CI privacy-gate wave closeout
 
 ---
 
