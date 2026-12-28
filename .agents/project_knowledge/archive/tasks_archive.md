@@ -904,3 +904,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 11:41] Step 169: A33 bridge skill-load classification wave - field report 2 (skill loads denied by write-gate on bare resources) -> TDD P0-1..P0-5; dev b57eda9 + main 54b43df; battery flip-history 3x transient + clean run4 15/15; gates 113/244; tally 776; digest c4690511; CI 52225712702 no-op; H9 sent
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 12:06] **Assignment 36:** Assignment 36: A34 import-apply wave - apply operator patch pair (dev 0cb62ca / main aed5183 bases) reconciled with A33: bridge.py hunk EXCLUDED (patch variant would fail-open unknown+resources and drop 2 skill names); landing bundle HELD as preview (operator choice); TDD pins for A32/A33 surfaces re-verified
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 12:39] Step 170: A34 import-apply wave - operator patch pair (dev 0cb62ca / main aed5183 bases) + landing HELD as preview (operator choice); bridge hunk EXCLUDED -> NON_WRITE_PAYLOAD reconciliation (A33/H9 posture preserved, 28/28 pins); dev fb19c79 + main a1829a9; battery run1 flip = commit-ordering artifact (pinned inventory vs uncommitted HEAD) -> run2 16/16 clean; gates 117/248; tally 788; digest d6f7c8e2 two-sided; CI 52232803617 no-op; H10 sent
