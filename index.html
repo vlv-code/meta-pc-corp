@@ -1,664 +1,664 @@
 <!doctype html>
-<!--
-  meta-pc-corp — public one-page site (GitHub Pages).
-  URL: https://vlv-code.github.io/meta-pc-corp/
-  Source of truth: this file, tracked at meta-pc-corp/docs/site/ (privacy-gated;
-  docs/ is excluded from the published dist package).
-  Publish: copy this file to the root of the orphan `gh-pages` branch (plus an
-  empty `.nojekyll`) and push; Pages source = gh-pages branch, path "/".
-  Design language: dark slate tokens + muted amber accent, bilingual EN/RU via
-  data-ru + vanilla JS; structure adapted from the meta-project project site,
-  muted variant (no donations, no icon sprite bloat, minimal JS). Zero external
-  resources — everything inline, consistent with the product's zero-dependency
-  North Star.
--->
-<html lang="en">
+<!-- meta-pc-corp/docs/site/index.html is the source. Publish the same file at the
+     root of gh-pages, retaining .nojekyll. No runtime requests for assets. -->
+<html lang="en" id="top">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>meta-pc-corp — A corporate attic for AI agents</title>
-<meta name="description" content="Zero-dependency corporate workstation agent attic. A persistent, privacy-gated knowledge book for AI coding agents, shared across eight harnesses on Python 3.10+ stdlib.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M3 11.5 12 4l9 7.5' fill='none' stroke='%23c8a06a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/><path d='M5.5 10.5V20h13v-9.5' fill='none' stroke='%23c8a06a' stroke-width='2'/></svg>">
+<title>meta-pc-corp — Local memory for AI agents</title>
+<meta name="description" content="Give your AI agent a local record of infrastructure, tested scripts and incident history. Keep it across chats and share reviewed work with your team through Hive." data-translation="Локальная память ИИ-агентов для системных администраторов. Сохраняйте проверенные скрипты, решения и знания об инфраструктуре между чатами.">
+<meta name="theme-color" content="#0b0e14">
+<link rel="canonical" href="https://vlv-code.github.io/meta-pc-corp/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="meta-pc-corp — A knowledge book that outlives the chat">
+<meta property="og:url" content="https://vlv-code.github.io/meta-pc-corp/">
+<meta property="og:description" content="Local, portable memory for AI agents on a sysadmin’s workstation. Optional Git-based sharing with Hive.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2030%22%3E%3Cpath%20d%3D%22M16%2012%2030%2020%2016%2028%202%2020Z%22%20fill%3D%22%23243044%22%20stroke%3D%22%2371839a%22%20stroke-width%3D%221.7%22%20stroke-linejoin%3D%22round%22%2F%3E%0A%3Cpath%20d%3D%22M16%202%2031%2010.5%2016%2019%201%2010.5Z%22%20fill%3D%22%23edc184%22%2F%3E%0A%3Cpath%20d%3D%22m20%2015.1%205-2.8v10.1l-2.5-.6L20%2025Z%22%20fill%3D%22%23d78a42%22%2F%3E%3C%2Fsvg%3E">
 <style>
 :root{
-  color-scheme: dark;
-  --base:#0b0e14;
-  --tint:#0e121b;
-  --surface:#111621;
-  --raised:#161c2a;
-  --border:rgba(255,255,255,.105);
-  --line:rgba(255,255,255,.17);
-  --dim:#94a3b8;
-  --body:#b0bed0;
-  --white:#f1f5f9;
-  --accent:#c8a06a;
-  --accent-hi:#dcb87f;
-  --accent-ink:#14100a;
-  --green:#8fbf9f;
-  --yellow:#d6c085;
-  --red:#cf8f8f;
-  --deny:#7b8494;
-  --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
-  --top:64px;
+ color-scheme:dark;--base:#0b0e14;--bg:#0e121b;--panel:#121823;--raised:#192130;
+ --text:#b5c2d3;--dim:#9caabe;--title:#f2f5f9;--gold:#e5b678;--gold-hi:#f5ce94;
+ --line:#28313f;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;--top:72px;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{
-  font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Liberation Sans",Arial,sans-serif;
-  margin:0;
-  background:var(--base);
-  color:var(--body);
-  -webkit-font-smoothing:antialiased;
+html{scroll-padding-top:calc(var(--top) + 22px);background:var(--base);color:var(--text)}
+body,h1,h2,h3,p,pre,ul,figure{margin:0}
+body{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Liberation Sans",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+::selection{background:var(--gold-hi);color:var(--base)}
+button,a,summary{cursor:pointer;-webkit-tap-highlight-color:transparent;color:inherit}
+button{border:0;background:none;font:inherit;padding:0}
+a{text-decoration:none}
+button,a,summary{transition:background .16s,color .16s,border-color .16s}
+:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+a:hover,summary:hover,button:hover{color:var(--title)}
+[hidden]{display:none!important}
+.wrap{width:min(1192px,88%);margin-inline:auto}
+.skip{position:absolute;top:-150px;left:8px;background:var(--panel);padding:10px 24px;z-index:30}
+.skip:focus{top:8px}
+.defs{position:absolute;overflow:hidden}
+.i{height:1.15em;width:1.15em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex-shrink:0}
+.bar,.brand,.controls,nav,.lang,.git,.actions,.btn,.platforms,.link,.copy,.step-title,.foot,.meta{display:flex;align-items:center}
+header{position:sticky;top:0;background:var(--base);z-index:15;border-bottom:1px solid var(--line)}
+.bar{min-height:var(--top);gap:22px;justify-content:space-between}
+.brand{font:600 17px/1 var(--mono);letter-spacing:-.025em;color:var(--title);white-space:nowrap;gap:10px}
+.brand .i{width:30px;height:29px;stroke:none}
+.dot{color:var(--gold)}
+nav{gap:clamp(16px,1.9vw,30px);font-size:14px}
+.controls{gap:20px}
+.lang{background:var(--bg);padding:3px;border:1px solid var(--line);border-radius:8px}
+.lang button{border-radius:5px;font:600 12px/1 var(--mono);padding:8px 9px}
+.lang [aria-pressed=true]{color:var(--title);background:#27303e}
+.git{gap:8px;color:var(--title);font-size:14px}
+.git .i{width:19px;height:19px}
+#menu,#menu .close,#menu[aria-expanded=true] .open{display:none}
+#menu[aria-expanded=true] .close{display:block}
+.hero{background:radial-gradient(ellipse at 74% 44%,#161d29 0%,transparent 49%),linear-gradient(180deg,var(--bg),var(--base))}
+.hero-main{display:grid;grid-template-columns:54% 46%;align-items:center;padding:56px 0 52px}
+.intro{position:relative;z-index:1}
+.kicker,.label{display:flex;align-items:center;gap:11px;font:500 12px/1.55 var(--mono);text-transform:uppercase;letter-spacing:.085em;color:var(--gold)}
+.kicker:before{content:"";width:26px;height:1px;background:var(--gold)}
+h1,h2,h3,strong{color:var(--title);text-wrap:balance}
+h1{font-size:clamp(40px,4.14vw,60px);line-height:1.09;letter-spacing:-.042em;margin:19px 0 21px}
+h1 span{display:block}
+h1 .accent{color:var(--gold)}
+.lead{max-width:555px;font-size:clamp(17px,1.35vw,19px);line-height:1.57;text-wrap:pretty}
+.actions{gap:13px;margin:29px 0 18px;flex-wrap:wrap}
+.btn{justify-content:center;gap:12px;padding:12px 19px;border-radius:8px;border:1px solid #394250;color:var(--title);font-weight:600;font-size:15px}
+.btn:hover,.copy:hover,.link:hover{background:var(--raised);border-color:#546177}
+.primary{color:#1a1107;background:var(--gold);border-color:var(--gold)}
+.primary:hover{background:var(--gold-hi);border-color:var(--gold-hi);color:#14100a}
+.primary .i{width:19px;height:19px}
+.meta{gap:9px;color:var(--dim);font:12px/1.6 var(--mono);flex-wrap:wrap}
+.meta span+span:before{content:"·";margin-right:9px}
+.art{width:100%;height:auto;display:block}
+.platforms{gap:15px 24px;flex-wrap:wrap;padding:23px 0 25px;border-top:1px solid var(--line);justify-content:space-between}
+.platforms span{color:#bac5d4;font-weight:550;font-size:14px;white-space:nowrap}
+.platforms .label{font-size:12px;color:var(--dim);font-weight:400}
+.link-text,.platforms a{color:var(--gold);font-size:14px;display:inline-flex;align-items:center;gap:7px}
+.link-text:hover,.platforms a:hover{color:var(--gold-hi);text-decoration:underline;text-underline-offset:4px}
+.block{padding:76px 0;border-top:1px solid var(--line)}
+.tint{background:var(--bg)}
+h2{font-size:clamp(29px,2.4vw,36px);line-height:1.22;letter-spacing:-.028em}
+h3{font-size:19px;line-height:1.33;letter-spacing:-.01em}
+h2+p,.note{margin-top:12px;max-width:760px}
+.trio,.pair,.skills,.links,.zones{display:grid;gap:22px}
+.trio{grid-template-columns:repeat(3,minmax(0,1fr));gap:4.7%;margin:36px 0}
+.trio .i,.feature>.i{font-size:24px;color:var(--gold);margin-bottom:16px;stroke-width:1.65}
+.trio p,.feature p{font-size:16px;margin-top:10px}
+.pair{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+.feature{padding:31px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#141b28,var(--bg))}
+.feature h2{font-size:26px}
+.feature .label{display:inline-flex;vertical-align:middle;margin:0 0 16px 10px}
+.feature p{max-width:55ch}
+.feature .link-text{margin-top:20px}
+details{border-block:1px solid var(--line);min-width:0}
+details+details{border-top:none}
+summary{display:flex;align-items:center;justify-content:space-between;gap:24px;list-style:none;padding:17px 0;font-weight:550;color:#d4deed}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"";height:8px;width:8px;border:solid var(--dim);border-width:0 1.6px 1.6px 0;transform:rotate(45deg);margin-right:8px;flex:none}
+details[open] summary:after{transform:rotate(225deg)}
+.detail{padding:0 0 24px;font-size:15px}
+.detail p+p{margin-top:12px}
+.rules{margin-top:22px}
+.detail a,.inline{color:var(--gold);text-decoration:underline;text-underline-offset:4px;text-decoration-color:#8e6e44}
+.detail a:hover,.inline:hover{color:var(--gold-hi)}
+code{font: .91em/1.55 var(--mono);color:#e2e8f0;overflow-wrap:anywhere}
+.tree{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 30px}
+.tree code{display:block;color:var(--gold)}
+#agent-path{margin:36px 0}
+.step+.step,.example+.example{margin-top:27px}
+.step-title{gap:13px}
+.num{font:500 15px/1.4 var(--mono);color:var(--gold)}
+.step p{font-size:15px;margin-top:7px}
+.cmd{display:flex;align-items:center;gap:20px;justify-content:space-between;min-width:0;border:1px solid #303a4b;border-radius:10px;background:#111722;padding:16px 18px 16px 21px;margin-top:14px}
+.cmd pre{min-width:0;font:14px/1.64 var(--mono);color:#e3eaf3;white-space:pre-wrap;overflow-wrap:anywhere}
+.copy{max-width:100%;gap:8px;color:var(--title);font-size:13px;font-weight:500;line-height:1.35;border:1px solid #394558;border-radius:7px;background:#1a2331;padding:9px 13px;flex-shrink:0;justify-content:center}
+.copy .i{width:16px;height:16px}
+.copy.done,.copy.done:hover{color:#b3dfcf;border-color:#45796b}
+.cmd+p,.cmd+a,.cmd+ul{margin-top:15px}
+.detail ul{padding-left:22px}
+.detail li{margin:6px 0}
+.zones{grid-template-columns:repeat(4,minmax(0,1fr));gap:25px;margin:30px 0}
+.zone{border-top:2px solid var(--zone);padding-top:16px}
+.zone h3{font:600 14px/1.5 var(--mono);text-transform:uppercase;color:var(--zone)}
+.zone p{margin:7px 0;font-size:15px}
+.note{font-size:15px;color:var(--dim)}
+.skills{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 4%;margin-top:24px}
+.skill{display:grid;grid-template-columns:172px 1fr;gap:15px;font-size:15px;align-items:start;padding:17px 0;border-top:1px solid var(--line)}
+.skill code{color:var(--gold);font-size:14px;display:flex;align-items:center;gap:4px}
+.skill .i{width:14px;height:14px;opacity:.65}
+.skill:hover code{text-decoration:underline;text-underline-offset:3px}
+.skill:hover{color:var(--title)}
+.links{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:26px;gap:12px}
+.link{padding:16px 19px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:#d7e0ed;justify-content:space-between;font-size:15px}
+.link .i{margin-left:9px;color:var(--dim)}
+.foot{padding:26px 0 36px;gap:24px;font-size:14px;color:var(--dim)}
+.foot .brand{margin-right:auto}
+footer{border-top:1px solid var(--line)}
+.scen{margin-top:28px;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.scen>div{display:grid;grid-template-columns:1fr 1.35fr;gap:2px 4%;padding:14px 18px;border-top:1px solid var(--line);font-size:15px}
+.scen>div:first-child{border-top:none;background:var(--raised);font:600 12px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--gold)}
+.scen>div>span:first-child{color:var(--title);font-weight:550}
+.trio .link-text{margin-top:12px}
+@media(max-width:700px){.scen>div{grid-template-columns:1fr;gap:4px;padding:12px 14px}}
+@media(max-width:1180px){
+ .wrap{width:92%}nav{gap:16px}.bar{gap:18px}.controls{gap:14px}
+ .platforms{gap:10px 17px}.platforms span{font-size:13px}
+ .skill{grid-template-columns:1fr;gap:5px}
 }
-::selection{background:rgba(200,160,106,.28)}
-a{color:var(--accent-hi);text-decoration:none}
-code{font:12.5px/1.5 var(--mono);color:var(--white);background:var(--raised);padding:2px 6px;border-radius:5px}
-.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
-.icon{width:18px;height:18px;flex:none}
-.skip{position:absolute;left:-9999px}
-.skip:focus{left:12px;top:12px;background:var(--raised);border:1px solid var(--line);color:var(--white);padding:8px 14px;border-radius:8px;z-index:99}
-
-/* header */
-header{position:sticky;top:0;z-index:10;background:var(--base);border-bottom:1px solid var(--border)}
-.header-in{display:flex;align-items:center;gap:22px;height:var(--top)}
-.brand{display:flex;align-items:center;gap:9px;color:var(--white);font-weight:650;letter-spacing:.01em;white-space:nowrap}
-.brand .icon{width:20px;height:20px;color:var(--accent)}
-.brand-sep{color:var(--dim);font-weight:400;margin:0 1px}
-nav{display:flex;gap:18px;margin-left:auto}
-nav a{color:var(--body);font-size:14px;white-space:nowrap}
-nav a:hover{color:var(--white)}
-.lang{background:var(--raised);border:1px solid var(--line);color:var(--white);border-radius:7px;padding:4px 10px;font:600 12px/1.5 var(--mono);letter-spacing:.04em;cursor:pointer}
-.lang:hover{border-color:var(--accent)}
-.gh{color:var(--body);font-size:14px;display:flex;align-items:center;gap:6px}
-.gh:hover{color:var(--white)}
-
-/* hero */
-.hero{padding:84px 0 64px;background:linear-gradient(180deg,var(--tint) 0%,var(--base) 100%);border-bottom:1px solid var(--border)}
-.eyebrow{color:var(--dim);font:500 13px/1.4 var(--mono);letter-spacing:.02em;margin:0 0 18px}
-h1{font-size:clamp(32px,4.6vw,50px);line-height:1.12;color:var(--white);margin:0 0 18px;letter-spacing:-.015em;font-weight:700}
-.lead{font-size:18px;color:var(--body);max-width:780px;margin:0 0 26px}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 30px;padding:0;list-style:none}
-.chip{background:var(--raised);border:1px solid var(--border);color:var(--body);border-radius:999px;padding:5px 13px;font:500 13px/1.5 var(--mono)}
-.actions{display:flex;gap:12px;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;gap:8px;border-radius:9px;padding:11px 20px;font-weight:600;font-size:15px;border:1px solid transparent}
-.btn.primary{background:var(--accent);color:var(--accent-ink)}
-.btn.primary:hover{background:var(--accent-hi)}
-.btn.ghost{border-color:var(--line);color:var(--white)}
-.btn.ghost:hover{background:var(--raised)}
-
-/* sections */
-section{padding:66px 0;border-bottom:1px solid var(--border)}
-section:last-of-type{border-bottom:none}
-section[id]{scroll-margin-top:calc(var(--top) + 14px)}
-h2{font-size:27px;line-height:1.25;color:var(--white);margin:0 0 10px;letter-spacing:-.01em}
-.sec-lead{color:var(--dim);max-width:740px;margin:0 0 34px;font-size:15.5px}
-h3{color:var(--white)}
-
-/* generic grids + cards */
-.grid{display:grid;gap:16px}
-.loop{grid-template-columns:repeat(5,1fr)}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:11px;padding:20px}
-.card .num{font:600 12px/1 var(--mono);color:var(--accent);margin:0 0 10px}
-.card h3{font-size:15.5px;margin:0 0 7px}
-.card p{font-size:13.5px;color:var(--dim);margin:0;line-height:1.55}
-
-/* attic split + tree */
-.split{display:grid;grid-template-columns:1fr 1.15fr;gap:36px;align-items:start}
-.split p{font-size:15px;margin:0 0 14px}
-.split p strong{color:var(--white)}
-pre{background:var(--tint);border:1px solid var(--border);border-radius:10px;padding:18px 20px;overflow-x:auto;font:13px/1.65 var(--mono);color:var(--body);margin:0}
-pre .cmt{color:var(--dim)}
-.note{background:var(--tint);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:9px;padding:15px 20px;margin-top:28px;font-size:14px;color:var(--body)}
-
-/* install steps */
-.step{margin:0 0 40px}
-.step:last-child{margin-bottom:0}
-.step h3{font-size:18px;margin:0 0 14px;display:flex;align-items:baseline;gap:10px}
-.step-num{font:600 12px/1 var(--mono);color:var(--accent);letter-spacing:.06em}
-.table-wrap{border:1px solid var(--border);border-radius:11px;overflow-x:auto;background:var(--surface);margin:0 0 14px}
-table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:var(--dim);font:600 12px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:11px 14px;border-bottom:1px solid var(--line)}
-td{padding:11px 14px;border-bottom:1px solid var(--border);color:var(--body);vertical-align:top}
-tr:last-child td{border-bottom:none}
-td .cfg{color:var(--dim);font:12px/1.5 var(--mono)}
-
-/* skills */
-.skills{grid-template-columns:repeat(2,1fr);gap:0 34px}
-.skill{display:flex;gap:14px;align-items:baseline;padding:12px 0;border-bottom:1px solid var(--border);margin:0}
-.skill code{white-space:nowrap;color:var(--accent-hi);font-weight:600}
-.skill p{margin:0;font-size:13.5px;color:var(--dim);line-height:1.5}
-
-/* zones */
-.zones{grid-template-columns:repeat(4,1fr)}
-.zone{background:var(--surface);border:1px solid var(--border);border-top:3px solid var(--zc);border-radius:11px;padding:18px}
-.zone.green{--zc:var(--green)}
-.zone.yellow{--zc:var(--yellow)}
-.zone.red{--zc:var(--red)}
-.zone.black{--zc:var(--deny)}
-.zone h3{font:600 13px/1.4 var(--mono);color:var(--zc);text-transform:uppercase;letter-spacing:.08em;margin:0 0 5px}
-.zone .zd{font-size:13px;color:var(--white);margin:0 0 11px}
-.zone ul{list-style:none;margin:0;padding:0}
-.zone li{font:12px/1.8 var(--mono);color:var(--dim)}
-
-/* safety */
-.cols-2{grid-template-columns:repeat(2,1fr)}
-.cmd-block{margin-top:26px;position:relative}
-.cmd-block .cap{font-size:13px;color:var(--dim);margin:0 0 10px}
-
-/* agent-first path + copy buttons (A26 H2 — reviewer first-run fix) */
-#agent-path{scroll-margin-top:calc(var(--top) + 14px)}
-.prompt{position:relative;margin:0 0 30px}
-.prompt h3{font-size:17px;margin:0 0 12px;display:flex;align-items:baseline;gap:10px}
-.cmd{position:relative;margin:0 0 14px}
-.cmd:last-child{margin-bottom:0}
-.cmd pre{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:104px}
-.copy-btn{position:absolute;top:12px;right:12px;background:var(--raised);border:1px solid var(--line);color:var(--dim);border-radius:7px;padding:4px 11px;font:600 11.5px/1.6 var(--mono);letter-spacing:.04em;cursor:pointer;z-index:2}
-.copy-btn:hover{border-color:var(--accent);color:var(--white)}
-.copy-btn.ok{border-color:var(--green);color:var(--green)}
-.copy-btn.ok::after{content:" ✓"}
-/* collapsible manual setup (A26 H2 — hooks table leaves the main path) */
-details.manual{margin-top:10px;border:1px solid var(--border);border-radius:11px;background:var(--surface)}
-details.manual summary{cursor:pointer;padding:16px 20px;color:var(--white);font-weight:600;font-size:15px;list-style:none}
-details.manual summary::-webkit-details-marker{display:none}
-details.manual summary::before{content:"▸ ";color:var(--accent)}
-details.manual[open] summary::before{content:"▾ "}
-details.manual .manual-in{padding:2px 20px 20px}
-details.manual .manual-in .cap{font-size:13px;color:var(--dim);margin:0 0 12px}
-
-/* resources */
-.links{grid-template-columns:repeat(3,1fr);gap:12px}
-.link-card{display:block;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:15px 17px}
-.link-card:hover{border-color:var(--line)}
-.link-card .t{display:block;color:var(--body);font-size:14.5px;font-weight:600}
-.link-card:hover .t{color:var(--white)}
-.link-card small{display:block;color:var(--dim);font-size:12.5px;margin-top:4px;line-height:1.5}
-
-/* footer */
-footer{padding:34px 0;border-top:1px solid var(--border)}
-.foot-in{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
-.foot-brand{display:flex;align-items:center;gap:8px;color:var(--white);font-weight:650}
-.foot-brand .icon{width:18px;height:18px;color:var(--accent)}
-.foot-in a{color:var(--dim);font-size:13.5px}
-.foot-in a:hover{color:var(--white)}
-.foot-in .spacer{margin-left:auto}
-
-/* responsive (muted: three breakpoints) */
-@media (max-width:1130px){
-  .wrap{width:91%}
-  nav{gap:14px}
-  .loop{grid-template-columns:repeat(2,1fr)}
-  .zones{grid-template-columns:repeat(2,1fr)}
-  .links{grid-template-columns:repeat(2,1fr)}
+@media(max-width:1060px){
+ #menu{display:grid;place-items:center;width:39px;height:40px;font-size:20px}
+ .bar{position:relative}
+ nav{display:none;position:absolute;top:100%;left:0;right:0;border:1px solid var(--line);border-radius:0 0 12px 12px;background:var(--panel);padding:10px;box-shadow:0 16px 30px #0006;max-height:calc(100dvh - var(--top));overflow:auto}
+ nav.visible{display:grid;gap:0}
+ nav a{padding:11px;border-radius:7px;color:var(--title);font-size:16px}
+ nav a:hover{background:var(--raised)}
+ .hero-main{grid-template-columns:55% 45%}
+ .platforms{justify-content:center}
 }
-@media (max-width:980px){
-  /* Collapse nav before RU labels overflow around 861-960px across locales */
-  nav{display:none}
+@media(max-width:860px){
+ :root{--top:64px}
+ .wrap{width:min(90%,710px)}
+ .hero-main{grid-template-columns:1fr;padding:48px 0 20px;gap:14px}
+ .intro{max-width:650px}
+ .art{width:min(76%,390px);margin:auto}
+ h1{font-size:clamp(37px,7vw,53px)}.lead{max-width:610px}
+ .trio{grid-template-columns:1fr;gap:25px;margin:25px 0}
+ .trio article{padding-left:44px;position:relative}
+ .trio .i{position:absolute;top:0;left:0}
+ .trio p{margin-top:6px}
+ .block{padding:52px 0}
+ .pair{grid-template-columns:1fr;gap:16px}
+ .links,.zones{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .foot{flex-wrap:wrap;gap:15px}
+ .meta{gap:4px 8px}
+ .meta span+span:before{margin-right:8px}
+ .controls{gap:11px}
 }
-@media (max-width:860px){
-  .split{grid-template-columns:1fr}
-  .skills{grid-template-columns:1fr}
-  .cols-2{grid-template-columns:1fr}
-  .hero{padding:60px 0 48px}
-  section{padding:52px 0}
+@media(max-width:600px){
+ .git span,.platforms .label{display:none}.git{width:29px;height:38px;justify-content:center}
+ .brand{gap:7px;font-size:15px}
+ .brand .i{width:26px}
+ .controls{gap:7px}.lang button{padding:8px}
+ .hero-main{padding:38px 0 14px;gap:8px}
+ .kicker{font-size:10.5px;letter-spacing:.05em}
+ .kicker:before{width:18px}
+ h1{margin:15px 0 16px;font-size:clamp(29px,8.35vw,43px);line-height:1.13}
+ .lead{font-size:16px}
+ .actions{gap:10px;margin:23px 0 14px}
+ .btn{font-size:14px;padding:12px 14px;gap:8px}
+ .meta{font-size:11px;letter-spacing:-.04em}
+ .platforms{padding:16px 0 19px;gap:5px 16px}
+ .platforms span,.platforms a{font-size:12px}
+ .art{width:min(88%,320px)}
+ .block{padding:42px 0}
+ h2{font-size:26px}
+ .step-title{align-items:flex-start;gap:10px}
+ .num{line-height:1.7}
+ .cmd{flex-direction:column;align-items:stretch;gap:11px;padding:14px}
+ .cmd pre{font-size:13px}
+ .copy{align-self:flex-end;padding:10px 12px}
+ .feature{padding:22px}
+ .feature h2{font-size:23px}
+ .tree,.links,.skills{grid-template-columns:1fr}
+ .zones{gap:17px}
+ .zone p{font-size:14px}
+ .foot .brand{width:100%}
 }
-@media (max-width:560px){
-  .loop{grid-template-columns:1fr}
-  .zones{grid-template-columns:1fr}
-  .links{grid-template-columns:1fr}
-  .lead{font-size:16.5px}
-  /* A26 H2 mobile: skill descriptions wrap UNDER the skill name */
-  .skill{flex-direction:column;align-items:flex-start;gap:3px}
-  /* A26 H2 mobile: the manual harness table stacks into labeled cards
-     (the review measured 430px of table inside a 305px viewport) */
-  .manual-in .table-wrap{overflow-x:visible}
-  .manual-in table,.manual-in tbody,.manual-in tr,.manual-in td{display:block}
-  .manual-in thead{display:none}
-  .manual-in tr{border:1px solid var(--border);border-radius:9px;margin:0 0 10px;background:var(--raised);padding:4px 0}
-  .manual-in tr:last-child{margin-bottom:0}
-  .manual-in td{border-bottom:none;padding:6px 12px}
-  .manual-in td code{overflow-wrap:anywhere;word-break:break-word;display:inline-block;max-width:100%}
-  .manual-in td::before{content:attr(data-label);display:block;font:600 10.5px/1.4 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin-bottom:2px}
-  /* A26 H2 mobile: copy buttons flow inline above their block */
-  .cmd pre{padding-right:16px;font-size:12px}
-  .copy-btn{position:static;display:inline-block;margin:0 0 8px}
+@media(max-width:380px){
+ .bar{gap:4px}.controls{gap:4px}
+ .brand{font-size:14px;gap:4px}
+ h1{font-size:8.25vw}
+ .actions{gap:7px}
+ .btn .i{display:none}
+ .kicker{font-size:10px;letter-spacing:.026em}
+ .lang button{padding:8px 6px}
+ .btn{font-size:13px;padding:11px 9px;gap:5px}
+ .meta{font-size:10.5px}
+ .meta span+span:before{margin-right:5px}
 }
 </style>
 </head>
 <body>
-<svg class="symbols" aria-hidden="true" width="0" height="0">
-  <defs>
-    <symbol id="i-logo" viewBox="0 0 24 24">
-      <path d="M3 11.5 12 4l9 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M5.5 10.5V20h13v-9.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-      <rect x="10" y="13" width="4" height="3.4" rx="0.6" fill="currentColor"/>
-    </symbol>
-    <symbol id="i-out" viewBox="0 0 24 24">
-      <path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    </symbol>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="defs" aria-hidden="true">
+ <symbol id="logo" viewBox="0 0 32 30" stroke="none"><path d="M16 12 30 20 16 28 2 20Z" fill="#243044" stroke="#71839a" stroke-width="1.7" stroke-linejoin="round"/>
+<path d="M16 2 31 10.5 16 19 1 10.5Z" fill="#edc184"/>
+<path d="m20 15.1 5-2.8v10.1l-2.5-.6L20 25Z" fill="#d78a42"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+ <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+ <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+ <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+ <symbol id="menu-icon" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+ <symbol id="x" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+ <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7A11.55 11.55 0 0 0 8.35 23.2c.58.1.8-.25.8-.57v-2.2c-3.23.7-3.91-1.37-3.91-1.37-.52-1.35-1.29-1.71-1.29-1.71-1.05-.72.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.77 2.73 1.26 3.4.96.1-.75.4-1.26.74-1.55-2.58-.3-5.28-1.28-5.28-5.72 0-1.27.45-2.3 1.19-3.11-.12-.29-.52-1.48.11-3.07 0 0 .99-.32 3.17 1.19A11.1 11.1 0 0 1 12 6.15c.98 0 1.96.13 2.89.39 2.19-1.5 3.18-1.19 3.18-1.19.63 1.59.23 2.78.11 3.07.74.81 1.19 1.84 1.19 3.11 0 4.45-2.72 5.42-5.29 5.71.42.36.79 1.06.79 2.15v3.24c0 .32.22.68.8.57A11.55 11.55 0 0 0 12 .7Z"/></symbol>
+ <symbol id="tools" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></symbol>
+ <symbol id="network" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/></symbol>
+ <symbol id="history" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .8 6M12 7v5l3 2"/></symbol>
+ <symbol id="person" viewBox="0 0 24 24"><path d="M3 21a9 7 0 0 1 18 0"/><circle cx="12" cy="7" r="4.5"/></symbol>
+ <symbol id="honey" viewBox="0 0 24 24"><path d="m12 1 4.5 2.5v5L12 11 7.5 8.5v-5ZM7.5 8.5 3 11v5l4.5 2.5L12 16v-5m4.5-2.5L21 11v5l-4.5 2.5L12 16m0 0v5"/></symbol>
+ <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5Zm-4 9 3 3 5-5"/></symbol>
 </svg>
-
-<a class="skip" href="#main" data-ru="Перейти к содержимому">Skip to content</a>
-
+<a class="skip" href="#main" data-ru="К содержимому">Skip to content</a>
 <header>
-  <div class="wrap header-in">
-    <a class="brand" href="#top"><svg class="icon" aria-hidden="true"><use href="#i-logo"/></svg><span>meta<span class="brand-sep">·</span>pc<span class="brand-sep">·</span>corp</span></a>
-    <nav aria-label="Main">
-      <a href="#stays" data-ru="Что останется">What stays</a>
-      <a href="#attic" data-ru="Чердак">The attic</a>
-      <a href="#install" data-ru="Установка">Install</a>
-      <a href="#skills" data-ru="Навыки">Skills</a>
-      <a href="#zones" data-ru="Зоны">Zones</a>
-      <a href="#safety" data-ru="Безопасность">Safety</a>
-      <a href="#docs" data-ru="Документация">Docs</a>
-    </nav>
-    <button class="lang" id="lang-toggle" type="button" aria-label="Switch language">RU</button>
-    <a class="gh" href="https://github.com/vlv-code/meta-pc-corp">GitHub</a>
+ <div class="wrap bar">
+  <a class="brand" href="#top"><svg class="i" aria-hidden="true"><use href="#logo"/></svg><span>meta<span class="dot">·</span>pc<span class="dot">·</span>corp</span></a>
+  <nav id="nav" aria-label="Main navigation" data-label="Навигация">
+   <a href="#stays" data-ru="Возможности">How it works</a>
+   <a href="#install" data-ru="Установка">Quick start</a>
+   <a href="#hive" data-ru="Hive">Hive</a>
+   <a href="#zones" data-ru="Защита">Controls</a>
+   <a href="#skills" data-ru="Скиллы">Skills</a>
+   <a href="#docs" data-ru="Документация">Docs</a>
+  </nav>
+  <div class="controls">
+   <div class="lang" role="group" aria-label="Language" data-label="Язык"><button type="button" lang="en" data-lang="en" aria-pressed="true">EN</button><button type="button" lang="ru" data-lang="ru" aria-pressed="false">RU</button></div>
+   <a class="git" href="https://github.com/vlv-code/meta-pc-corp" aria-label="GitHub"><svg class="i" aria-hidden="true"><use href="#git"/></svg><span>GitHub</span></a>
+   <button id="menu" type="button" aria-controls="nav" aria-expanded="false" aria-label="Menu" data-label="Меню"><svg class="i open" aria-hidden="true"><use href="#menu-icon"/></svg><svg class="i close" aria-hidden="true"><use href="#x"/></svg></button>
   </div>
+ </div>
 </header>
-
 <main id="main">
-<div id="top"></div>
-
-<div class="hero">
-  <div class="wrap">
-    <p class="eyebrow">zero-dependency &middot; Python 3.10+ stdlib &middot; MIT</p>
-    <h1 data-ru="Книга знаний, которая переживает чат">A knowledge book that outlives the chat</h1>
-    <p class="lead" data-ru="Сохраняйте проверенные скрипты, решения и особенности вашей инфраструктуры в одной папке. В следующем чате агент найдёт, что уже сработало, даже если вы сменили CLI.">Save your verified scripts, solutions, and infrastructure quirks in one folder. In the next chat the agent finds what already worked — even if you switched CLIs.</p>
-    <p class="lead" data-ru="Чердак работает локально. Обмен выбранными материалами с отделом через Hive подключается отдельно.">The attic works locally. Sharing selected material with your department through Hive is connected separately.</p>
+ <div class="hero">
+  <div class="wrap hero-main">
+   <div class="intro">
+    <p class="kicker" data-ru="Чердак для системных администраторов">Local AI memory for sysadmins</p>
+    <h1><span data-ru="Книга знаний, которая">A knowledge book</span><span class="accent" data-ru="переживает чат">that outlives the chat</span></h1>
+    <p class="lead" data-ru="Чердак — долговременная память ИИ-агента для системного администратора. Агент запоминает особенности вашей инфраструктуры, накапливает проверенные решения и создаёт библиотеку рабочих инструментов. Сегодня вы вместе разбираетесь с проблемой — через полгода другой агент воспользуется накопленным опытом. Все материалы хранятся в вашей рабочей папке; обмен знаниями с коллегами подключается отдельно.">The attic is long-term memory for an AI agent on a sysadmin's workstation. It remembers your infrastructure, keeps verified solutions and builds a library of working tools. Today you debug a problem together; in six months another agent reuses everything you accumulated. All material lives in your own folder — sharing with colleagues is a separate, optional step.</p>
     <div class="actions">
-      <a class="btn primary" href="#agent-path" data-ru="Начать с агентом">Start with your agent</a>
-      <a class="btn ghost" href="https://github.com/vlv-code/meta-pc-corp"><span data-ru="Открыть на GitHub">Open on GitHub</span> <svg class="icon" aria-hidden="true"><use href="#i-out"/></svg></a>
+     <a class="btn primary" href="#install"><span data-ru="Начать с агентом">Start with an agent</span><svg class="i" aria-hidden="true"><use href="#arrow"/></svg></a>
+     <a class="btn" href="#stays"><svg class="i" aria-hidden="true"><use href="#book"/></svg><span data-ru="Как устроено">How it works</span></a>
     </div>
-    <ul class="chips">
-      <li class="chip">Claude Code</li>
-      <li class="chip">ZCode</li>
-      <li class="chip">Antigravity</li>
-      <li class="chip">Codex</li>
-      <li class="chip">Gemini CLI</li>
-      <li class="chip">Cursor</li>
-      <li class="chip">GitHub Copilot</li>
-      <li class="chip">OpenCode</li>
-      <li class="chip">Any CLI &middot; Base Fallback</li>
-    </ul>
+    <p class="meta"><span>Python 3.10+</span><span data-ru="Без внешних зависимостей">No external dependencies</span><span>MIT</span></p>
+   </div>
+   <svg class="art" viewBox="0 0 560 432" fill="none" aria-hidden="true">
+ <defs>
+  <pattern id="grid" width="56" height="32" patternUnits="userSpaceOnUse"><path d="M0 0 56 32M0 32 56 0" stroke="#71839a" stroke-width=".8" opacity=".38"/></pattern>
+  <radialGradient id="fade"><stop stop-color="white"/><stop offset=".7" stop-color="white" stop-opacity=".73"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+  <mask id="fade-mask"><rect width="560" height="432" fill="url(#fade)"/></mask>
+  <linearGradient id="cover" x2=".92" y2=".75"><stop stop-color="#ffe2ad"/><stop offset=".6" stop-color="#e7b77a"/><stop offset="1" stop-color="#c88a50"/></linearGradient>
+  <linearGradient id="leather"><stop stop-color="#855632"/><stop offset=".08" stop-color="#bd8046"/><stop offset=".45" stop-color="#cc975b"/><stop offset=".98" stop-color="#8f5a2a"/><stop offset="1" stop-color="#d89c57"/></linearGradient>
+  <linearGradient id="paper"><stop stop-color="#af9e87"/><stop offset=".51" stop-color="#eddebf"/><stop offset=".52" stop-color="#fff5df"/><stop offset="1" stop-color="#c8b697"/></linearGradient>
+  <linearGradient id="slate" x2=".3" y2="1"><stop stop-color="#425169"/><stop offset="1" stop-color="#1a2434"/></linearGradient>
+  <linearGradient id="ribbon" x2="0" y2="1"><stop stop-color="#7c4023"/><stop offset=".19" stop-color="#df8539"/><stop offset="1" stop-color="#ffbf64"/></linearGradient>
+  <path id="layer" d="M69 256 274 139q6-3 12 0l205 117q7 4 0 8L286 381q-6 3-12 0L69 264q-7-4 0-8Z"/>
+  <path id="edge" d="M65.5 260v10q0 2 3.5 4l205 117q6 3 12 0l205-117q3.5-2 3.5-4v-10L280 381Z"/>
+  <path id="cover-shape" d="m88 136 172-99q6-3.5 12 0l197 113q8 5 0 10L297 259q-6 4-13 0L87 146q-9-5 1-10Z"/>
+  <path id="cross" d="M-5 0H5M0-5V5"/>
+ </defs>
+ <g mask="url(#fade-mask)"><rect width="560" height="432" fill="url(#grid)"/></g>
+ <g stroke="#d7a873" stroke-width="1.25"><use href="#cross" x="85" y="80"/><use href="#cross" x="477" y="80"/><use href="#cross" x="113" y="336"/><use href="#cross" x="449" y="336"/></g>
+ <g stroke="#9baac0" stroke-dasharray="3 6" opacity=".64"><path d="M66 144v120m428-120v120M280 256v132"/></g>
+ <g stroke-linejoin="round" stroke-width="1.35">
+  <use href="#edge" fill="#121a27" stroke="#405066"/>
+  <use href="#layer" fill="#18202e" stroke="#68778e"/>
+  <path d="m91 260 189 108 189-108" stroke="#40526a" stroke-dasharray="4 5"/>
+  <g transform="translate(0 -46)">
+   <use href="#edge" fill="#131c2a" stroke="#596981"/>
+   <use href="#layer" fill="url(#slate)" stroke="#8594ac"/>
+   <path d="m100 258 180 104 180-104" stroke="#51617a"/>
+   <path d="m91 280 51 29m9 5 10 5" stroke="#b48a57" stroke-width="2.8" stroke-linecap="round"/>
+   <path d="m392 343 16-9m6-4 16-9m6-4 16-9" stroke="#94a7bd" stroke-width="3"/>
+  </g>
+ </g>
+ <path d="M82 142v37q1 7 9 11l193 111q6 4 13 0l172-99q4-3 4-6v-8L271 72Z" fill="url(#leather)" stroke="#c38f54"/>
+ <use href="#cover-shape" y="36" fill="#906139" stroke="#e1ae6d"/>
+ <path d="m95 152 195 107 175-103v33l-173 101q-2 1-5-1L96 180Z" fill="url(#paper)" stroke="#f4dbae"/>
+ <path d="m101 163 186 107q3 2 6 0l171-99M101 170l186 107q3 2 6 0l171-99M101 176l186 107q3 2 6 0l171-99" stroke="#9e8a70" opacity=".68"/>
+ <path d="m374 223 39-22v72l-20 1-19 21Z" fill="#101620" opacity=".45"/>
+ <path d="m368 224 39-22v67l-20 1-19 21Z" fill="url(#ribbon)" stroke="#ffc277" stroke-width="1.1"/>
+ <path d="m372 228 31-18v55l-18 1-13 15Z" stroke="#965124" stroke-dasharray="2 3" opacity=".75"/>
+ <path d="M82 142v6q0 3 5 6l197 113q7 4 13 0l172-99q6-3 6-7v-7L271 45Z" fill="url(#leather)" stroke="#ca965e"/>
+ <use href="#cover-shape" fill="url(#cover)" stroke="#ffdda2" stroke-width="1.6"/>
+ <path d="M113 159 293 55m-176 107L297 58" stroke="#8d552b" stroke-width="1.4" opacity=".76"/>
+ <path d="M116 160 296 56" stroke="#ffe0a6" stroke-width="1.4"/>
+ <path d="m137 161 159-92 157 86-162 94Z" stroke="#965b2c" opacity=".72"/>
+ <path d="m143 161 153-88 151 82-156 90Z" stroke="#ffe9bc" opacity=".72"/>
+ <path d="m183 88 23 13m-13-19 23 13M124 122l23 13m-13-19 23 13" stroke="#996333" stroke-width="3"/>
+ <g transform="translate(295 154)">
+   <path d="m-60 17 60-34 60 34L0 51Z" fill="none" stroke="#85542b" stroke-width="3" stroke-linejoin="round"/>
+   <path d="m-67-11 67-38 67 38L0 27Z" fill="#503520" stroke="#ebbe80" stroke-width="4" stroke-linejoin="round"/>
+   <path d="M15 18 37 6v32l-11-3-11 15Z" fill="#73451f" stroke="#edbc7c" stroke-width="2"/>
+ </g>
+</svg>
   </div>
-</div>
+  <div class="wrap platforms">
+   <span class="label" data-ru="Среды">Clients</span>
+   <span>Claude Code</span>
+   <span>ZCode</span>
+   <span>Antigravity</span>
+   <span>Codex</span>
+   <span>Gemini CLI</span>
+   <span>Cursor</span>
+   <span>GitHub Copilot</span>
+   <span>OpenCode</span>
+   <a class="link-text" href="#manual"><span data-ru="Другие CLI">Other CLIs</span><svg class="i" aria-hidden="true"><use href="#arrow"/></svg></a>
+  </div>
+ </div>
 
-<section id="stays">
+ <section id="scenarios" class="block">
   <div class="wrap">
-    <h2 data-ru="Что остаётся, когда чат закончился">What stays after the chat ends</h2>
-    <p class="sec-lead" data-ru="Чат закончился. Знание осталось. Каждая сессия пишет в одну книгу, из которой следующая начинает.">The chat ends. The knowledge doesn&rsquo;t. Every session writes into one book that the next session starts from.</p>
-    <div class="grid loop">
-      <div class="card">
-        <p class="num">01</p>
-        <h3 data-ru="Ориентация">Orient</h3>
-        <p data-ru="Читает AGENTS.md и .attic/index.md, прежде чем что-то трогать.">Reads AGENTS.md and .attic/index.md before touching anything.</p>
-      </div>
-      <div class="card">
-        <p class="num">02</p>
-        <h3 data-ru="Поиск опыта">Recall</h3>
-        <p data-ru="Ищет прошлый опыт по ключевым словам или постоянному ID книги.">Finds prior art by keywords or a permanent book ID.</p>
-      </div>
-      <div class="card">
-        <p class="num">03</p>
-        <h3 data-ru="Переиспользование">Reuse</h3>
-        <p data-ru="Переиспользует проверенные инструменты, рецепты и сценарии.">Reuses verified tools, recipes, and workflows.</p>
-      </div>
-      <div class="card">
-        <p class="num">04</p>
-        <h3 data-ru="Работа в зонах">Work</h3>
-        <p data-ru="Работает внутри зон путей, под развёрнутой Write Policy.">Acts inside path zones, under the deployed Write Policy.</p>
-      </div>
-      <div class="card">
-        <p class="num">05</p>
-        <h3 data-ru="Фиксация">Capture</h3>
-        <p data-ru="Фиксирует результат атомарно — для следующего агента.">Records the outcome atomically, for the next agent.</p>
-      </div>
-    </div>
+   <h2 data-ru="Жизненные сценарии">Real situations, real answers</h2>
+   <p data-ru="Шесть типичных ситуаций администратора и то, что Чердак делает в каждой. Всё это уже входит в комплект — ничего доустанавливать не нужно.">Six typical admin situations and what the attic does in each. All of it ships with the product — nothing extra to install.</p>
+   <div class="scen">
+    <div><span data-ru="Ситуация">Situation</span><span data-ru="Что даёт Чердак">What the attic gives you</span></div>
+    <div><span data-ru="Снова возникла проблема с RDP">The RDP problem returns</span><span data-ru="Агент находит прошлую диагностику и проверенное решение.">The agent finds the earlier diagnosis and the verified fix.</span></div>
+    <div><span data-ru="Нужно обследовать очередной сервер">Another server needs surveying</span><span data-ru="Использует ранее подготовленные скрипты.">It reuses the survey scripts you prepared earlier.</span></div>
+    <div><span data-ru="Перешли с Codex на OpenCode">You switch from Codex to OpenCode</span><span data-ru="Знания об инфраструктуре и накопленный опыт сохраняются.">Infrastructure knowledge and accumulated experience carry over.</span></div>
+    <div><span data-ru="Прошлое решение перестало работать">An old fix stopped working</span><span data-ru="Агент учитывает устаревшие сведения и перепроверяет условия.">The agent accounts for stale entries and re-checks the conditions.</span></div>
+    <div><span data-ru="Нужно поделиться решением с коллегой">A colleague needs your fix</span><span data-ru="Подготавливает очищенный экспорт для передачи.">It prepares a sanitized export for sharing.</span></div>
+    <div><span data-ru="Скрипт на скорую руку оказался полезным">A quick script turned out useful</span><span data-ru="Превращает его в параметризованный инструмент и добавляет в каталог (harvest-artifact).">It turns it into a parameterized tool and adds it to the catalog (harvest-artifact).</span></div>
+   </div>
   </div>
-</section>
+ </section>
 
-<section id="attic">
+ <section id="stays" class="block tint">
   <div class="wrap">
-    <h2 data-ru="Как устроен чердак">How the attic is organized</h2>
-    <p class="sec-lead" data-ru="Три слоя, одна книга — мануал с политиками, накопленные страницы и скрытый слой состояния с оглавлением и развёрнутым runtime.">Three layers, one book — a manual with policies, accumulated pages, and a hidden state layer holding the table of contents and the deployed runtime.</p>
-    <div class="split">
-      <div>
-        <p><strong data-ru="Инструкция.">Instructions.</strong> <span data-ru="Мануал книги (North Stars и рабочий протокол) и развёрнутые политики: зоны доступа, уровни приватности, Write Policy.">The book manual (North Stars and the working protocol) plus the deployed policies: path zones, privacy tiers, Write Policy.</span></p>
-        <p><strong data-ru="Страницы.">Pages.</strong> <span data-ru="Накопленное корпоративное знание: факты, рецепты, прошлые решения, проверенные сценарии и заметки, которые ещё предстоит разобрать.">Accumulated corporate knowledge: facts, recipes, previous solutions, verified workflows, and raw intake awaiting triage.</span></p>
-        <p><strong data-ru="Состояние и оглавление.">State &amp; TOC.</strong> <span data-ru="Скрытая папка .attic/: живое оглавление, реестр, доставленные скрипты и навыки, отчёты — всё, что агентам нужно, но что не является страницей знания.">The hidden .attic/ folder: the living index, the registry, delivered scripts and skills, and reports — everything agents need that is not a knowledge page.</span></p>
-      </div>
-      <pre>
-&lt;attic-root&gt;/
-├── AGENTS.md                 <span class="cmt"># book manual — North Stars, protocol</span>
-├── knowledge/  tools/  experience/  workflows/  inbox/
-├── policies/                 <span class="cmt"># access · privacy · work</span>
-├── tasks/  personalization/  <span class="cmt"># gitignored, never pushed</span>
-└── .attic/                   <span class="cmt"># attic.json, manifest.json, index.md, scripts/, skills/, hooks/, adapters/, reports/</span></pre>
-    </div>
-    <p class="note" data-ru="tasks/ и personalization/ остаются в gitignore — локальная идентичность агентов никогда не покидает рабочую станцию.">tasks/ and personalization/ stay gitignored — the local agent identity never leaves the workstation.</p>
+   <h2 data-ru="Что найдёт агент в новом чате">What your next chat can use</h2>
+   <div class="trio">
+    <article><svg class="i" aria-hidden="true"><use href="#history"/></svg><h3 data-ru="Опыт решения задач">Incident history</h3><p data-ru="Запишите симптомы, неудачные попытки и результат проверки. При повторном сбое агент сможет свериться с фактами и отделить их от догадок.">Record the symptoms, failed attempts and the check that confirmed the fix. Next time, the agent can look up the evidence before proposing a change.</p></article>
+    <article><svg class="i" aria-hidden="true"><use href="#network"/></svg><h3 data-ru="Знания об инфраструктуре">Infrastructure knowledge</h3><p data-ru="Укажите, как связаны сервисы и где проверить их состояние. Задайте срок актуальности — в оглавлении будет видно, какие сведения пора обновить.">Document how services depend on each other and where to check their state. The index flags entries that have passed their review date.</p></article>
+    <article><svg class="i" aria-hidden="true"><use href="#tools"/></svg><h3 data-ru="Проверенные инструменты">Tools you can reuse</h3><p data-ru="Разовый скрипт можно проверить, снабдить описанием параметров и добавить в каталог. В следующий раз агент найдёт готовый инструмент по задаче.">Turn a one-off script into a reusable tool. Review the draft, describe its inputs and add it to the catalog so the next agent can find it.</p>
+   <a class="link-text" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/harvest-artifact/SKILL.md"><span data-ru="Соберите библиотеку инструментов">Build your tool library</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a></article>
+   </div>
+ <p class="note" data-ru="По умолчанию агент не записывает в книгу автоматически: каждая запись опыта идёт через record-experience — с показом текста и вашим подтверждением (запись в жёлтую зону требует разрешения по политике записи).">By default the agent never writes to the book on its own: every experience entry goes through record-experience, showing its text and waiting for your confirmation (writing to the yellow zone needs permission under the write policy).</p>
+    <details id="attic">
+  <summary><span data-ru="Как устроена папка Чердака">Inside the folder</span></summary>
+  <div class="detail"><div class="tree">
+    <div><code>AGENTS.md · policies/</code><span data-ru="Правила работы, доступ моделей и разрешения на запись.">Working rules, model access and write permissions.</span></div>
+    <div><code>knowledge/ · experience/</code><span data-ru="Знания об инфраструктуре, решения, ошибки и наблюдения.">Infrastructure notes, solutions, failures and observations.</span></div>
+    <div><code>tools/ · workflows/</code><span data-ru="Скрипты и проверенные процедуры.">Scripts and tested procedures.</span></div>
+    <div><code>workspace/ · inbox/ · archive/</code><span data-ru="Рабочие файлы, входящие заметки и архив.">Working files, incoming notes and archived material.</span></div>
+    <div><code>tasks/ · personalization/</code><span data-ru="Личные задачи и предпочтения. По умолчанию исключены из Git.">Local tasks and preferences, excluded from Git by default.</span></div>
+    <div><code>.attic/</code><span data-ru="Оглавление, манифест, скрипты, скиллы, хуки, адаптеры и отчёты.">Index, manifest, scripts, skills, hooks, adapters and reports.</span></div>
+   </div></div>
+</details>
   </div>
-</section>
+ </section>
 
-<section id="install">
+ <section id="install" class="block">
   <div class="wrap">
-    <h2 data-ru="Два независимых шага — и чердак готов">Two independent steps — and your attic is ready</h2>
-    <p class="sec-lead" data-ru="Установка плагина и создание Чердака — два разных действия. Один установленный плагин обслуживает ноль, один или несколько независимых Чердаков. Рабочая папка при установке не меняется.">Installing the plugin and creating an attic are two separate actions. One installed plugin serves zero, one, or many independent attics. Your working folder stays untouched during plugin installation.</p>
-
-    <div class="agent-path" id="agent-path">
-      <div class="prompt">
-        <h3><span class="step-num">01</span> <span data-ru="Установить плагин (без создания Чердака)">Install the plugin only (no attic created)</span></h3>
-        <div class="cmd">
-          <button class="copy-btn" type="button" data-for="p1" data-ru="Копировать" aria-label="Copy prompt 1">Copy</button>
-          <pre id="p1" data-ru="Установи плагин https://github.com/vlv-code/meta-pc-corp. Проверь зависимости и доступность init-attic.">Install plugin https://github.com/vlv-code/meta-pc-corp. Check dependencies and availability of init-attic.</pre>
-        </div>
-      </div>
-      <div class="prompt">
-        <h3><span class="step-num">02</span> <span data-ru="Позже, в выбранной папке — развернуть Чердак">Later, inside your chosen folder — initialize the attic</span></h3>
-        <div class="cmd">
-          <button class="copy-btn" type="button" data-for="p2" data-ru="Копировать" aria-label="Copy prompt 2">Copy</button>
-          <pre id="p2" data-ru="Запусти init-attic в текущей папке. Согласуй настройки, разверни Чердак и проверь интеграцию с этой средой.">Run init-attic in the current folder. Agree settings, deploy the attic, and verify integration with this harness.</pre>
-        </div>
-      </div>
-      <div class="prompt">
-        <h3><span class="step-num">03</span> <span data-ru="После решения первой задачи">After solving the first task</span></h3>
-        <div class="cmd">
-          <button class="copy-btn" type="button" data-for="p3" data-ru="Копировать" aria-label="Copy prompt 3">Copy</button>
-          <pre id="p3" data-ru="Через record-experience сохрани проверенное решение этой задачи. Разрешаю добавить эту запись. Верни её ID.">Use record-experience to save the verified solution for this task. I authorize adding this entry. Return its ID.</pre>
-        </div>
-      </div>
-      <div class="prompt">
-        <h3><span class="step-num">04</span> <span data-ru="В новом чате в той же папке">In a new chat, same folder</span></h3>
-        <div class="cmd">
-          <button class="copy-btn" type="button" data-for="p4" data-ru="Копировать" aria-label="Copy prompt 4">Copy</button>
-          <pre id="p4" data-ru="Выполни ground-attic и найди решение по выданному ID. Покажи, что проверено, где лежит источник и какие условия нужно перепроверить.">Run ground-attic and find the solution by the issued ID. Show what is verified, where the source lives, and which conditions need re-checking.</pre>
-        </div>
-      </div>
+   <h2 data-ru="Как начать за два шага">Get started in two steps</h2>
+   <p data-ru="Отправьте эти запросы агенту. Плагин устанавливается один раз. С ним можно создать несколько независимых Чердаков в разных папках.">Send these prompts to your agent. Install the plugin once, then set up a separate attic in each folder you choose.</p>
+   <div id="agent-path">
+    <article class="step">
+     <div class="step-title"><span class="num">01</span><h3 data-ru="Установите плагин в своей среде">Install the plugin in your client</h3></div>
+     <p data-ru="Начните в любом чате. Агент проверит Python и доступность 12 скиллов. Файлы текущей папки останутся без изменений.">Start in any chat. The agent checks Python and all 12 skills, leaving your working folder untouched.</p>
+     <div class="cmd"><pre id="p1" data-ru="Установи плагин из ветки main https://github.com/vlv-code/meta-pc-corp по инструкции INSTALL.md. Проверь зависимости и доступность init-attic. Чердак пока не создавай.">Install the plugin from the main branch of https://github.com/vlv-code/meta-pc-corp following INSTALL.md. Check dependencies and confirm that init-attic is available. Stop before creating an attic.</pre><button type="button" class="copy" data-for="p1"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    </article>
+    <article class="step">
+     <div class="step-title"><span class="num">02</span><h3 data-ru="Откройте папку будущего Чердака">Open the folder for your attic</h3></div>
+     <p data-ru="Выберите пустую папку в текущем или новом чате. Согласуйте с агентом путь, модель и автоматические проверки. Стиль общения можно настроить позже.">Choose an empty folder in the same chat or a new one. The agent will confirm the location, model, hooks and preferences with you.</p>
+     <div class="cmd"><pre id="p2" data-ru="Запусти init-attic здесь. Сначала согласуй со мной папку, текущую модель и подключение хуков. Разверни Чердак и покажи, какие проверки сработали в этой среде.">Run init-attic here. Confirm the folder, current model and hooks with me first. Set up the attic and report which checks actually ran in this client.</pre><button type="button" class="copy" data-for="p2"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+     <p class="note" data-ru="Инициализация создаёт Чердак только в пустой папке (иначе REFUSED_NONEMPTY_TARGET) и только если модель проходит политику доступа (иначе REFUSED_MODEL_INCOMPATIBLE). Профиль corp-strict по умолчанию ориентирован на локальные модели: для облачной модели согласуйте профиль с агентом заранее.">Init creates the attic only in an EMPTY folder (otherwise REFUSED_NONEMPTY_TARGET) and only when the model passes the access policy (otherwise REFUSED_MODEL_INCOMPATIBLE). The corp-strict profile targets local models by default — agree the profile with the agent in advance if you use a cloud model.</p>
+     <a class="link-text" href="https://github.com/vlv-code/meta-pc-corp/blob/main/scripts/check_access.py"><span data-ru="Политика доступа к моделям">Model access policy</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+    </article>
+   </div>
+   <details id="try">
+  <summary><span data-ru="Как проверить память в новом чате">Test memory in a new chat</span></summary>
+  <div class="detail">
+    <div class="example">
+     <p data-ru="После первой решённой задачи попросите агента показать запись перед сохранением.">After solving your first task, review the entry before saving it.</p>
+     <div class="cmd"><pre id="p3" data-ru="Подготовь запись о проверенном решении для record-experience. Покажи текст и дождись моего подтверждения. После сохранения верни ID записи.">Use record-experience to draft an entry for the solution we verified. Show me the text, wait for my confirmation, then save it and return its ID.</pre><button type="button" class="copy" data-for="p3"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
     </div>
-
-    <details class="manual">
-      <summary data-ru="Ручная настройка и CLI для всех сред (необязательно)">Manual setup and CLI for all harnesses (optional)</summary>
-      <div class="manual-in">
-        <p class="cap" data-ru="Когда запускаются команды хуков: ПОСЛЕ инициализации чердака, только для одной выбранной среды. До инициализации хуки ставить не нужно: init_attic штатно откажет с REFUSED_NONEMPTY_TARGET. После init каждый Чердак хранит автономный .attic/hooks/install.py.">When hook commands run: AFTER attic initialization, for ONE chosen harness. Never install hooks before init (init_attic refuses with REFUSED_NONEMPTY_TARGET). After init, every attic carries its own autonomous .attic/hooks/install.py.</p>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th data-ru="Среда">Harness</th><th data-ru="Команда хуков (после init)">Hook command (after init)</th><th data-ru="Файл конфигурации">Config file</th></tr>
-            </thead>
-            <tbody>
-              <tr><td data-label="Harness" data-label-ru="Среда">Antigravity</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness antigravity --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.attic/hooks.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">Claude Code</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness claude-code --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.claude/settings.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">ZCode</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness zcode --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.claude/settings.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">Codex</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness codex --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.codex/hooks.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">Gemini CLI</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness gemini --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.gemini/settings.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">Cursor</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness cursor --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.cursor/hooks.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">GitHub Copilot</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness copilot --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.github/hooks/meta-pc-corp.json</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда">OpenCode</td><td data-label="Hook command" data-label-ru="Команда хуков"><code>python &lt;attic-dir&gt;/.attic/hooks/install.py install --harness opencode --target &lt;attic-dir&gt;</code></td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.opencode/plugins/meta-pc-corp.js</span></td></tr>
-              <tr><td data-label="Harness" data-label-ru="Среда" data-ru="Любой CLI / локальная LLM">Any CLI / local LLM</td><td data-label="Hook command" data-label-ru="Команда хуков" data-ru="Хуки не требуются — запуск напрямую">No hooks required — direct invocation</td><td data-label="Config file" data-label-ru="Файл конфигурации"><span class="cfg">.attic/scripts/*.py</span></td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="cap" data-ru="Хуки опциональны — CLI-набор работает автономно везде, включая обычный шелл и локальные LLM (Base Fallback Mode).">Hooks are optional — the CLI suite runs autonomously everywhere, including plain shells and local LLMs (Base Fallback Mode).</p>
-        <p class="cap" data-ru="Ручной CLI — отдельно проверка пакета и инициализация выбранного каталога:">Manual CLI — package verification separate from initializing your chosen directory:</p>
-        <div class="cmd">
-          <button class="copy-btn" type="button" data-for="cli-init" data-ru="Копировать" aria-label="Copy init commands">Copy</button>
-          <pre id="cli-init"><span class="cmt"># 1) verify unpacked/installed package (zero workspace changes)</span>
-python "&lt;package-dir&gt;/scripts/check_package.py" --package "&lt;package-dir&gt;" --json
-
-<span class="cmt"># 2) initialize an autonomous attic in a chosen empty folder (single harness + active model preflight)</span>
-python "&lt;package-dir&gt;/scripts/init_attic.py" --target "&lt;attic-dir&gt;" --harness &lt;harness&gt; --current-model "&lt;active-model&gt;" --access-profile corp-strict --install-hooks --hooks-mode required --json</pre>
-        </div>
-        <div class="cmd">
-          <button class="copy-btn" type="button" data-for="cli-short" data-ru="Копировать" aria-label="Copy short-path commands">Copy</button>
-          <pre id="cli-short"><span class="cmt"># capture a verified solution IN THIS SESSION (explicit Write-Policy authorization)</span>
-cd "&lt;attic-dir&gt;"
-python .attic/scripts/record_exp.py --root . --kind solution --category "&lt;cat&gt;" --target "&lt;target&gt;" --summary "&lt;problem&gt;" --outcome "&lt;verified fix&gt;" --confirm-write --json
-
-<span class="cmt"># in the NEXT chat, same attic — recall by keywords or permanent ID</span>
-python .attic/scripts/recall.py --root . --query "&lt;problem keywords or SOL-0001&gt;"</pre>
-        </div>
-      </div>
-    </details>
+    <div class="example">
+     <p data-ru="Откройте новый чат в той же папке. Сравните результат и ID с ответом первого агента.">Start a fresh chat in the same folder. Compare the result and ID with the first chat.</p>
+     <div class="cmd"><pre id="p4" data-ru="Найди последнее сохранённое решение в этом Чердаке. Какую проблему оно решило, чем подтвердили результат и что нужно перепроверить сегодня? Покажи ID и источник.">Find the most recently saved solution in this attic. What problem did it solve, how was it verified and what would need checking today? Show the entry ID and source.</pre><button type="button" class="copy" data-for="p4"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    </div>
+    <div class="example">
+     <p data-ru="Если новый чат не помнит ID, вставьте его вручную: ID выдаётся при первом сохранении записи.">If the new chat does not remember the ID, paste it manually — the ID is issued when the entry is first saved.</p>
+     <div class="cmd"><pre id="p5" data-ru="Открой запись [ID решения] в этом Чердаке. Покажи, какую проблему она решает, чем подтверждён результат и что нужно перепроверить сегодня.">Open the entry [solution ID] in this attic. Show which problem it solved, how the result was verified and what needs re-checking today.</pre><button type="button" class="copy" data-for="p5"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    </div>
+    </div>
+</details>
+   <details id="avatar">
+  <summary><span data-ru="Как изменить только стиль общения">Change only the agent’s voice</span></summary>
+  <div class="detail">
+    <p data-ru="Отправьте этот запрос в существующем Чердаке. Пожелание можно оставить в рамках текущего чата или сохранить для следующих сессий.">Send this in the existing attic. You can keep a preference for this chat only or save it for future sessions.</p>
+    <div class="cmd"><pre id="avatar-prompt" data-ru="Вызови init-attic и настрой только аватар. Спроси, как со мной работать, и предложи два варианта ответа. Перед сохранением покажи профиль и дождись подтверждения. Права и инструменты не меняй.">Run init-attic in avatar-only mode. Ask how I want to work together and offer two sample replies. Show the profile before saving it and wait for confirmation. Leave access and tools unchanged.</pre><button type="button" class="copy" data-for="avatar-prompt"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+   </div>
+</details>
+   <details id="update">
+  <summary><span data-ru="Как обновить плагин и отдельный Чердак">Update the plugin and one attic</span></summary>
+  <div class="detail">
+    <p data-ru="Сначала обновите пакет в клиенте. Уже созданные Чердаки сохранят свои версии.">First update the client package. Your attics keep their own copies until you update each one.</p>
+    <div class="cmd"><pre id="update-plugin" data-ru="Обнови плагин meta-pc-corp из его репозитория на GitHub. Проверь пакет и скиллы. Существующие Чердаки не меняй.">Update the meta-pc-corp plugin from its GitHub repository. Verify the package and skills. Leave all attics unchanged.</pre><button type="button" class="copy" data-for="update-plugin"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    <p data-ru="Затем откройте нужный Чердак. При обновлении сохраняются страницы, политики и журнал для отката.">Then open the attic you want to update. The updater keeps a rollback journal and preserves your pages and policies.</p>
+    <div class="cmd"><pre id="update-book" data-ru="Запусти update-attic здесь из нового пакета. Покажи изменения и дождись подтверждения. После обновления проверь компоненты Чердака и интеграцию с клиентом. Покажи, как откатить изменения.">Run update-attic here using the new package. Show the planned changes and wait for confirmation. After updating, check the runtime and client integration and tell me how to roll back.</pre><button type="button" class="copy" data-for="update-book"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+   </div>
+</details>
+   <details id="manual">
+  <summary><span data-ru="Ручная настройка и другие CLI">Manual setup and other CLIs</span></summary>
+  <div class="detail">
+    <p data-ru="Подставьте свои значения вместо параметров в угловых скобках. В папке пакета лежит plugin.json. Для Чердака выберите отдельную папку.">Replace the values in angle brackets. The package folder contains plugin.json. Choose a separate folder for the attic.</p>
+    <div class="cmd"><pre id="package-check">python &quot;&lt;package-dir&gt;/scripts/check_package.py&quot; --package &quot;&lt;package-dir&gt;&quot; --json</pre><button type="button" class="copy" data-for="package-check"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    <p data-ru="Для клиента с обязательными хуками укажите название среды и точный ID активной модели. Проверьте допуск модели до включения защиты.">For a client with mandatory hooks, supply its name and your active model ID. Confirm model access before enabling protection.</p>
+    <div class="cmd"><pre id="cli-init">python &quot;&lt;package-dir&gt;/scripts/init_attic.py&quot; --target &quot;&lt;attic-dir&gt;&quot; --harness &quot;&lt;harness&gt;&quot; --current-model &quot;&lt;active-model&gt;&quot; --access-profile corp-strict --install-hooks --hooks-mode required --json</pre><button type="button" class="copy" data-for="cli-init"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    <p data-ru="В средах без хуков можно работать с готовым Чердаком через CLI. Агент читает AGENTS.md и запускает команды из .attic/scripts/. Проверьте допуск клиента и модели в политике доступа.">For clients without hooks, use an existing attic in CLI mode. The agent follows AGENTS.md and runs the local tools in .attic/scripts/. Check the access policy for each client and model.</p>
+    <a class="link-text" href="https://github.com/vlv-code/meta-pc-corp/blob/main/INSTALL.md"><span data-ru="Установка и названия сред">Client setup and supported names</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+   </div>
+</details>
   </div>
-</section>
+ </section>
+ <section class="block tint">
+  <div class="wrap pair">
+   <article id="personalization" class="feature">
+    <svg class="i" aria-hidden="true"><use href="#person"/></svg><span class="label" data-ru="Персонализация">Personalization</span>
+    <h2 data-ru="Напарник в вашем стиле">An agent that fits your workflow</h2>
+    <p data-ru="При аварии нужен короткий статус, а при разборе причин — подробное объяснение? Задайте имя напарника, тон и желаемую глубину ответа.">Prefer a short status report during an outage and a detailed explanation when learning? Choose a name, tone and level of detail for your agent.</p>
+    <p data-ru="Пройдите короткое интервью при создании Чердака или вернитесь к нему позже. Вы увидите текст профиля до сохранения. Настройки общения не расширяют права агента.">Choose the guided setup or adjust the voice later. Review the text before saving it in this attic. Your preferences never grant additional permissions.</p>
+    <a class="link-text" href="#avatar"><span data-ru="Как настроить напарника позже">Set up a profile later</span><svg class="i" aria-hidden="true"><use href="#arrow"/></svg></a>
+   </article>
+   <article id="hive" class="feature">
+    <svg class="i" aria-hidden="true"><use href="#honey"/></svg><span class="label" data-ru="Hive · по желанию">Hive · optional</span>
+    <h2 data-ru="Опыт всей команды">Shared knowledge for the team</h2>
+    <p data-ru="То, что один администратор проверил днём, пригодится коллеге на ночной смене. Через общий Git отдела можно передать скрипты, регламенты и решения инцидентов.">A fix one admin verified can save another a night of troubleshooting. Use your team’s Git repository to share reviewed scripts, procedures and incident reports.</p>
+    <p data-ru="Обмен по умолчанию выключен. Вы выбираете репозиторий и разрешаете каждую отправку отдельно. Личные задачи и профиль по умолчанию исключены из Git.">Sharing is off by default. You choose the repository and approve each push. Local tasks and personal preferences stay out of Git by default.</p>
+    <a class="link-text" href="#sharing"><span data-ru="Что проверяется перед отправкой">What gets checked</span><svg class="i" aria-hidden="true"><use href="#arrow"/></svg></a>
+   </article>
+  </div>
+ </section>
 
-<section id="skills">
+ <section id="philosophy" class="block">
+  <div class="wrap pair">
+   <article class="feature">
+    <svg class="i" aria-hidden="true"><use href="#book"/></svg><span class="label" data-ru="Философия">Philosophy</span>
+    <h2 data-ru="Ваш Чердак — ваши правила">Your attic, your rules</h2>
+    <p data-ru="Meta-PC-Corp отражает личный опыт автора в системном администрировании и продолжает развиваться. Подход субъективен и не претендует на универсальность.">Meta-PC-Corp reflects the author's personal experience in system administration and keeps evolving. The approach is subjective and does not claim universality.</p>
+    <p data-ru="Используйте проект как основу: настройте правила работы, структуру знаний и требования к проверкам под свою инфраструктуру с помощью tune-attic.">Use the project as a foundation: tune the working rules, knowledge structure and check requirements to your own infrastructure with tune-attic.</p>
+   </article>
+   <article class="feature">
+    <svg class="i" aria-hidden="true"><use href="#network"/></svg><span class="label" data-ru="Два проекта — две памяти">Two projects, two memories</span>
+    <h2 data-ru="Проектная память и память администратора">Project memory vs. admin memory</h2>
+    <p data-ru="Meta-Project — память конкретного проекта разработки: роли, границы и решения команды вокруг кодовой базы. Meta-PC-Corp — профессиональная память системного администратора: инфраструктура, инциденты и инструменты на его рабочем месте.">Meta-Project remembers one development project: roles, boundaries and team decisions around a codebase. Meta-PC-Corp accumulates a sysadmin's professional memory: infrastructure, incidents and tools on the admin's workstation.</p>
+    <p data-ru="С каждой решённой задачей у администратора постепенно формируется собственная рабочая среда для ИИ-агентов — она переживает любые чаты и модели.">With every solved task, an admin gradually grows a personal working environment for AI agents — one that outlives any chat or model.</p>
+    <a class="link-text" href="https://vlv-code.github.io/meta-project/"><span data-ru="Сайт Meta-Project">Meta-Project site</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+   </article>
+  </div>
+ </section>
+
+ <section id="zones" class="block">
   <div class="wrap">
-    <h2 data-ru="11 навыков">11 canonical skills</h2>
-    <p class="sec-lead" data-ru="У каждой рутинной операции чердака — один канонический навык с явными границами: за что отвечает и чего делать нельзя.">Every recurring attic operation has one canonical skill with explicit Owns / Must-NOT-Do boundaries.</p>
-    <div class="grid skills">
-      <div class="skill"><code>init-attic</code><p data-ru="Обследовать цель, инициализировать недеструктивно, пробовать хост read-only.">Survey the target, non-destructive scaffolding, read-only host probe.</p></div>
-      <div class="skill"><code>scan-attic</code><p data-ru="Проверять целостность, границы и приватность read-only; пересобирать индекс.">Read-only integrity, boundary, and privacy audit; index rebuild.</p></div>
-      <div class="skill"><code>curate-attic</code><p data-ru="Разбирать inbox и drafts, обновлять рецепты, компактифицировать, архивировать.">Inbox and drafts triage, recipe refresh, compaction, archiving.</p></div>
-      <div class="skill"><code>tune-attic</code><p data-ru="Анализировать трение; применять пакетные планы Red Zone по хэшу.">Friction analysis and batched Red-Zone plans with confirm-hash apply.</p></div>
-      <div class="skill"><code>harvest-artifact</code><p data-ru="Укреплять черновики, проверять, переносить подтверждённое в tools/scripts.">Harden drafts, verify, confirmed promotion into tools/scripts.</p></div>
-      <div class="skill"><code>export-sanitized</code><p data-ru="Экспортировать артефакты и context-pack безопасно, с пост-проверкой.">Safe single-artifact and context-pack export with verification.</p></div>
-      <div class="skill"><code>ground-attic</code><p data-ru="Восстанавливать контекст после сжатия или смены среды.">Context recovery after compaction or harness switch.</p></div>
-      <div class="skill"><code>record-experience</code><p data-ru="Записывать решения, неудачи и наблюдения атомарно — с гейтом приватности.">Atomic capture of solutions, failures, and observations.</p></div>
-      <div class="skill"><code>triage-attic</code><p data-ru="Диагностировать по доказательствам: probe, evidence, promote, close.">Evidence-first diagnosis: probe, record, promote, close.</p></div>
-      <div class="skill"><code>update-attic</code><p data-ru="Обновлять управляемый runtime (scripts, skills, hooks, adapters и manifest) с журналом отката.">Safe journaled updates of managed runtime (scripts, skills, hooks, adapters, manifest) with rollback.</p></div>
-      <div class="skill"><code>push-to-hive-attic</code><p data-ru="Пушить в корпоративный hive ОПЦИОНАЛЬНО — с предпуш-гейтами и честными отчётами.">OPTIONAL hive pushes with pre-push gates and honest reports.</p></div>
-    </div>
+   <h2 data-ru="Вы решаете, что агент может изменить">You decide what the agent can change</h2>
+   <p data-ru="У каждого Чердака свои правила доступа к моделям, инструментам и файлам. Если политика запрещает действие, агент останавливается, объясняет причину и обращается к вам.">Each attic has its own rules for models, tools and files. A policy refusal stops the action. The agent can explain the reason and ask you how to proceed.</p>
+   <div class="zones">
+    <div class="zone" style="--zone:#89c7a6"><h3>Green</h3><p data-ru="Входящие заметки и черновики можно создавать напрямую.">Working files and drafts can be written directly.</p></div>
+    <div class="zone" style="--zone:#e5b678"><h3>Yellow</h3><p data-ru="Для знаний и инструментов действуют правила записи через команды Чердака.">Knowledge and tools follow the write policy.</p></div>
+    <div class="zone" style="--zone:#e08f8c"><h3>Red</h3><p data-ru="Изменения настроек и политик нужно согласовать.">Settings and policies require authorization.</p></div>
+    <div class="zone" style="--zone:#9caabe"><h3>Black</h3><p data-ru="Все остальные пути по умолчанию закрыты для записи.">Unclassified paths are blocked by default.</p></div>
+   </div>
+   <details id="safety">
+  <summary><span data-ru="Где хранятся данные и что видит модель">Where your data goes</span></summary>
+  <div class="detail">
+    <p data-ru="Файлы Чердака хранятся на вашей машине. Модель может работать на другом сервере. Перед работой с корпоративными данными проверьте, куда клиент отправляет контекст.">The files live on your machine. The model may run elsewhere. Before sharing work data, check which provider and server your client uses.</p>
+    <p data-ru="Встроенные проверки ищут секреты при записи и экспорте через инструменты Чердака. Проверяйте результат и сами. Хуки командной оболочки не изолируют процессы на уровне операционной системы.">Built-in checks look for secrets during supported writes and exports. Review the result yourself. Shell hooks cannot isolate processes at the operating system level.</p>
+    <a class="link-text" href="https://github.com/vlv-code/meta-pc-corp/blob/main/hooks/README.md"><span data-ru="Ограничения хуков по средам">Hook coverage by client</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+   </div>
+</details>
+   <details id="sharing">
+  <summary><span data-ru="Обмен через Hive и экспорт файла">Sharing with Hive and exporting a file</span></summary>
+  <div class="detail">
+    <p data-ru="Hive использует разрешённый внутренний Git. Перед отправкой просмотрите коммиты и файлы. Агент сверяет адрес и права доступа, проверяет содержимое на секреты и личные данные. Если проверка не пройдена, отправка останавливается.">Hive uses your approved internal Git repository. Before authorizing a push, review the outgoing commits and files. The agent checks the destination, permissions and content for secrets and private identifiers. A failed check stops the push.</p>
+    <p data-ru="Чтобы подготовить файл для передачи за пределы команды, используйте export-sanitized. Он заменит распознанные внутренние идентификаторы, остановит экспорт при обнаружении секретов и повторно проверит результат. Перед передачей просмотрите файл.">To share a file outside the team, use export-sanitized. It replaces recognized internal identifiers, blocks detected secrets and checks the result again. Review the file before sending it.</p>
+    <a class="link-text" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/push-to-hive-attic/SKILL.md"><span data-ru="Настройка и проверки Hive">Hive setup and checks</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+   </div>
+</details>
+   <details id="client-check">
+  <summary><span data-ru="Как проверить интеграцию с клиентом">Check your client integration</span></summary>
+  <div class="detail">
+    <p data-ru="В папке Чердака выполните команду, подставив название среды. Она проверит файлы и тестовые события. В новом чате убедитесь, что клиент загрузил адаптер. Проверьте на тестовых данных разрешённое и запрещённое действия.">From the attic folder, substitute the name of the current client. The command checks files and test events. Confirm the adapter loads in a fresh session and test a permitted operation and a refused one on sample data.</p>
+    <div class="cmd"><pre id="safety-cmd">python .attic/hooks/install.py verify --harness &quot;&lt;harness&gt;&quot; --target . --json</pre><button type="button" class="copy" data-for="safety-cmd"><svg class="i" aria-hidden="true"><use href="#copy"/></svg><span aria-live="polite">Copy</span></button></div>
+    <p data-ru="Для OpenCode 2.5.1 используйте текущую ветку main с адаптером V2. В первоначальном архиве релиза 1.4.2 осталась предыдущая версия адаптера.">For OpenCode 2.5.1 use the current main branch with the V2 adapter. The original 1.4.2 release archive contains the previous adapter.</p>
+    <p class="note" data-ru="Честная матрица совместимости: полный прогон в реальных клиентах завершён не для всех сред — в hooks/README.md отмечено, где проверка выполнялась командой и конфигом, а где живым запуском клиента. Для критичной среды проверьте интеграцию командой выше.">Honest compatibility matrix: full runs inside real clients are not yet complete for every environment — hooks/README.md marks what was verified by CLI and config versus by a live client run. For a critical environment, verify the integration with the command above.</p>
+    <a class="link-text" href="https://github.com/vlv-code/meta-pc-corp/blob/main/adapters/opencode/README.md"><span data-ru="Проверка адаптера OpenCode">OpenCode adapter guide</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+   </div>
+</details>
+   <a class="link-text rules" href="https://github.com/vlv-code/meta-pc-corp/blob/main/templates/policies/boundaries.md"><span data-ru="Все правила для файлов и папок">Full directory rules</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
   </div>
-</section>
-
-<section id="zones">
+ </section>
+ <section class="block tint" id="skills">
   <div class="wrap">
-    <h2 data-ru="Что может агент редактировать">What an agent can edit</h2>
-    <p class="sec-lead" data-ru="Зоны путей и Write Policy решают, что агент трогает без вопросов. Всё, что не сопоставлено явно, — запрещено по умолчанию.">Path zones and the Write Policy decide what an agent touches without asking. Anything not explicitly mapped is denied by default.</p>
-    <div class="grid zones">
-      <div class="zone green">
-        <h3>Green</h3>
-        <p class="zd" data-ru="Свободная запись">Free writes</p>
-        <ul>
-          <li>inbox/**</li>
-          <li>workspace/**</li>
-          <li>tools/drafts/**</li>
-          <li>.attic/index.md</li>
-          <li>.attic/runtime/**</li>
-        </ul>
-      </div>
-      <div class="zone yellow">
-        <h3>Yellow</h3>
-        <p class="zd" data-ru="Запись по протоколу, через CLI">By protocol, via CLI</p>
-        <ul>
-          <li>knowledge/**</li>
-          <li>experience/**</li>
-          <li>tools/scripts/**</li>
-          <li>tools/utilities/**</li>
-          <li>tools/catalog.md</li>
-          <li>workflows/**</li>
-          <li>archive/**</li>
-          <li>tasks/**</li>
-          <li>personalization/**</li>
-          <li>.attic/attic.json</li>
-          <li>.attic/reports/**</li>
-        </ul>
-      </div>
-      <div class="zone red">
-        <h3>Red</h3>
-        <p class="zd" data-ru="Подтверждение оператора">Explicit confirmation</p>
-        <ul>
-          <li>AGENTS.md</li>
-          <li>policies/**</li>
-          <li>.gitignore</li>
-          <li>.attic/scripts/**</li>
-          <li>.attic/skills/**</li>
-          <li>.attic/hooks/**</li>
-          <li>.attic/adapters/**</li>
-          <li>.attic/manifest.json</li>
-          <li>.attic/hooks.json</li>
-          <li>.claude/settings.json</li>
-          <li>.codex/hooks.json</li>
-          <li>.cursor/hooks.json</li>
-          <li>.gemini/settings.json</li>
-          <li>.github/hooks/meta-pc-corp.json</li>
-          <li>.opencode/plugins/meta-pc-corp.js</li>
-        </ul>
-      </div>
-      <div class="zone black">
-        <h3>Black</h3>
-        <p class="zd" data-ru="Запрет по умолчанию">Default deny</p>
-        <ul>
-          <li data-ru="всё, что не сопоставлено явно">anything not explicitly mapped</li>
-        </ul>
-      </div>
-    </div>
-    <p class="note" data-ru="Три профиля приватности: corp-attic (внутри чердака), portable-export (экспорт и CI) и hive-push — ОПЦИОНАЛЬНО, отключён по умолчанию. Гейты фильтруют секреты при записи и экспорте — это защита потока, а не абсолютная гарантия отсутствия секретов где угодно; приватные личные формы недопустимы.">Three privacy profiles: corp-attic (inside the attic), portable-export (exports and CI), and hive-push — OPTIONAL, disabled by default. The gates FILTER secrets at write and export time — a flow protection, never an absolute guarantee that no secret exists anywhere; private personal forms are inadmissible.</p>
+   <h2 data-ru="12 скиллов для повседневной работы">12 skills for everyday work</h2>
+   <p data-ru="Опишите задачу своими словами или назовите скилл напрямую. По ссылкам откроются инструкции на GitHub.">Ask in your own words or name a skill directly. Each link opens its instructions on GitHub.</p>
+   <div class="skills">
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/init-attic/SKILL.md"><code>init-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Создать Чердак или настроить стиль общения.">Create an attic or adjust your agent’s voice.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/ground-attic/SKILL.md"><code>ground-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Продолжить работу после смены чата или модели.">Resume work after switching chats or models.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/record-experience/SKILL.md"><code>record-experience<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Сохранить решение, неудачную попытку или наблюдение.">Record a fix, failed attempt or observation.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/triage-attic/SKILL.md"><code>triage-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Проверить гипотезу о причине сбоя по фактам.">Test an incident hypothesis against the evidence.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/harvest-artifact/SKILL.md"><code>harvest-artifact<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Проверить рабочий скрипт и добавить его в каталог.">Turn a working draft into a cataloged tool.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/import-attic/SKILL.md"><code>import-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Принести внешние заметки и наборы скриптов в Чердак: разобрать, обезличить и применить одной командой.">Bring external notes and script kits into the attic: sort, sanitize and apply them in one governed step.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/curate-attic/SKILL.md"><code>curate-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Разобрать накопленное: входящие заметки, устаревшие сведения и внешние правки — привести знания в порядок.">Sort what accumulated: incoming notes, outdated entries and external changes — keep the knowledge in order.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/scan-attic/SKILL.md"><code>scan-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Проверить целостность файлов, права и приватность.">Check file integrity, permissions and privacy.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/tune-attic/SKILL.md"><code>tune-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Найти неудобные правила и согласовать их изменение.">Review and adjust the rules of this attic.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/export-sanitized/SKILL.md"><code>export-sanitized<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Подготовить файл или подборку заметок к передаче.">Prepare a reviewed file or context pack for sharing.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/push-to-hive-attic/SKILL.md"><code>push-to-hive-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Проверить и отправить согласованные материалы в общий Git.">Check and send approved work to the team repository.</span></a>
+    <a class="skill" href="https://github.com/vlv-code/meta-pc-corp/blob/main/skills/update-attic/SKILL.md"><code>update-attic<svg class="i" aria-hidden="true"><use href="#out"/></svg></code><span data-ru="Обновить этот Чердак или откатить изменения.">Update this attic or restore the previous version.</span></a>
+   </div>
   </div>
-</section>
-
-<section id="safety">
+ </section>
+ <section id="docs" class="block">
   <div class="wrap">
-    <h2 data-ru="Безопасность и проверка">Safety and verification</h2>
-    <p class="sec-lead" data-ru="Fail-closed гейты, строгий приватный профиль и честная документация того, что хуки могут и чего не могут.">Fail-closed gates, a strict privacy profile, and honest documentation of what hooks can and cannot enforce.</p>
-    <div class="grid cols-2">
-      <div class="card">
-        <h3 data-ru="Fail-closed гейты">Fail-closed gates</h3>
-        <p data-ru="Write Policy проверяется перед изменением данных; конфликт политик — отказ; экспорт проходит обязательную пост-проверку после редактирования.">The Write Policy is checked before any mutation; policy conflicts deny; exports carry a mandatory post-redaction verification pass.</p>
-      </div>
-      <div class="card">
-        <h3 data-ru="Детерминированный recall, сериализованная запись">Deterministic recall, serialized writes</h3>
-        <p data-ru="Постоянные ID книги (SOL-, FAIL-, OBS-) и кросс-процессная блокировка каждой мутации — параллельные агенты не теряют обновления.">Permanent per-book IDs (SOL-, FAIL-, OBS-) and a cross-process lock on every mutating entry point — parallel agents never lose updates.</p>
-      </div>
-      <div class="card">
-        <h3 data-ru="Аудит файлов самого плагина">The plugin&rsquo;s own files audit</h3>
-        <p data-ru="Каждый отслеживаемый файл САМОГО ПЛАГИНА проходит аудит portable-export CLEAN до коммита — это проверка файлов пакета, а не правил для ваших данных (они — зоны и Write Policy выше); тестовая батарея перепроверяет это в CI.">Every tracked file OF THE PLUGIN ITSELF passes the portable-export audit CLEAN before it is committed — a check of the package&rsquo;s own files, not the rules for your data (those are the zones and the Write Policy above); the test battery re-checks it in CI.</p>
-      </div>
-      <div class="card">
-        <h3 data-ru="Честные границы">Honest boundaries</h3>
-        <p data-ru="Что shell-хуки могут и чего не могут во всех средах — описано явно; исполняемое ядро — CLI-слой. Локальная папка не доказывает, где находится модель или её сервер: приватность здесь — фильтрация при записи и экспорте, а не обещание абсолютной тишины.">What shell hooks can and cannot enforce across harnesses is documented explicitly — the CLI layer is the enforceable core. A local folder does not prove where the model or its server lives: privacy here is filtering at write and export time, not a promise of absolute silence.</p>
-      </div>
-    </div>
-    <div class="cmd-block">
-      <p class="cap" data-ru="Проверка пакета — из корня пакета; проверка локальных хуков — из автономного каталога Чердака:">Package verification runs from the package root; hook verification runs from the autonomous attic directory:</p>
-      <div class="cmd">
-        <button class="copy-btn" type="button" data-for="safety-cmd" data-ru="Копировать" aria-label="Copy verification commands">Copy</button>
-        <pre id="safety-cmd"><span class="cmt"># package &amp; privacy verification — from &lt;package-dir&gt;</span>
-python scripts/check_package.py --package . --json
-python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json
-
-<span class="cmt"># autonomous hook verification — inside &lt;attic-dir&gt;</span>
-python .attic/hooks/install.py verify --harness &lt;harness&gt; --target . --json</pre>
-      </div>
-    </div>
+   <h2 data-ru="Документация и материалы">Documentation and resources</h2>
+   <div class="links">
+    <a class="link" href="https://github.com/vlv-code/meta-pc-corp/blob/main/INSTALL.md"><span data-ru="Установка по средам">Installation by client</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+    <a class="link" href="https://github.com/vlv-code/meta-pc-corp/blob/main/README.ru.md"><span data-ru="Руководство на русском">Guide in Russian</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+    <a class="link" href="https://github.com/vlv-code/meta-pc-corp/blob/main/README.md"><span data-ru="Руководство на английском">Guide in English</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+    <a class="link" href="https://github.com/vlv-code/meta-pc-corp/blob/main/templates/AGENTS.md"><span data-ru="Правила работы в Чердаке">Attic instructions</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+    <a class="link" href="https://github.com/vlv-code/meta-pc-corp/releases"><span data-ru="Архивы релизов">Release archives</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+    <a class="link" href="https://github.com/vlv-code/meta-pc-corp/issues"><span data-ru="Сообщить о проблеме">Report an issue</span><svg class="i" aria-hidden="true"><use href="#out"/></svg></a>
+   </div>
   </div>
-</section>
-
-<section id="docs">
-  <div class="wrap">
-    <h2 data-ru="Документация и ресурсы">Project resources</h2>
-    <p class="sec-lead" data-ru="Всё вышесказанное задокументировано в репозитории — начинайте с мануала.">Everything above is documented in the repository — start from the manual.</p>
-    <div class="grid links">
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/INSTALL.md">
-        <span class="t" data-ru="Установка (INSTALL.md)">Installation guide (INSTALL.md)</span>
-        <small data-ru="Раздельная установка плагина и init-attic, OpenCode, обновления">Separate plugin install vs init-attic, OpenCode, updates</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/README.md">
-        <span class="t" data-ru="Документация (English)">Product documentation (English)</span>
-        <small data-ru="Быстрый старт, таблицы сред, навыки">Quickstart, harness tables, skills</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/README.ru.md">
-        <span class="t" data-ru="Документация (Русский)">Product documentation (Русский)</span>
-        <small data-ru="То же руководство на русском">The same guide in Russian</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/AGENTS.md">
-        <span class="t" data-ru="Мануал продукта (AGENTS.md)">Product manual (AGENTS.md)</span>
-        <small data-ru="Паспорт фреймворка: North Stars, команды верификации">Framework passport: North Stars, verification commands</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/blob/main/hooks/README.md">
-        <span class="t" data-ru="Гайд по хукам">Hooks guide</span>
-        <small data-ru="Схемы, приоритеты, честные границы">Schemas, precedence, honest boundaries</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/releases">
-        <span class="t" data-ru="Релизы и дистрибутивы">Releases &amp; distribution archives</span>
-        <small data-ru="Готовый архив продукта (meta-pc-corp-&lt;ver&gt;.zip + SHA-256), отдельно от GitHub Source code">Ready product archive (meta-pc-corp-&lt;ver&gt;.zip + SHA-256), distinct from GitHub Source code</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp">
-        <span class="t">GitHub</span>
-        <small data-ru="Исходный код и опубликованный пакет">Source code and the published package</small>
-      </a>
-      <a class="link-card" href="https://github.com/vlv-code/meta-pc-corp/issues">
-        <span class="t" data-ru="Сообщить о проблеме">Report an issue</span>
-        <small data-ru="Нашли что-то странное? Напишите.">Found something odd? Tell us.</small>
-      </a>
-    </div>
-  </div>
-</section>
+ </section>
 </main>
-
-<footer>
-  <div class="wrap foot-in">
-    <span class="foot-brand"><svg class="icon" aria-hidden="true"><use href="#i-logo"/></svg>meta<span class="brand-sep">·</span>pc<span class="brand-sep">·</span>corp</span>
-    <a href="https://github.com/vlv-code/meta-pc-corp/blob/main/LICENSE" data-ru="Лицензия MIT">MIT License</a>
-    <a href="https://github.com/vlv-code/meta-pc-corp/releases" data-ru="Релизы">Releases</a>
-    <a href="https://github.com/vlv-code/meta-pc-corp/issues" data-ru="Проблемы">Issues</a>
-    <a class="spacer" href="https://github.com/vlv-code/meta-pc-corp">GitHub</a>
-  </div>
-</footer>
-
+<footer><div class="wrap foot">
+ <a class="brand" href="#top"><svg class="i" aria-hidden="true"><use href="#logo"/></svg><span>meta<span class="dot">·</span>pc<span class="dot">·</span>corp</span></a>
+ <a href="https://vlv-code.github.io/meta-project/">Meta-Project</a>
+ <a href="https://github.com/vlv-code/meta-pc-corp/blob/main/LICENSE">MIT</a>
+ <a href="https://github.com/vlv-code/meta-pc-corp">GitHub</a>
+</div></footer>
 <script>
 (() => {
   "use strict";
-  const KEY = "mpc-lang";
-  const btn = document.getElementById("lang-toggle");
-  const nodes = [...document.querySelectorAll("[data-ru]")];
-  const labeled = [...document.querySelectorAll("[data-label-ru]")];
-  function apply(lang) {
+  const $ = selector => document.querySelector(selector);
+  const all = selector => Array.from(document.querySelectorAll(selector));
+  const root = document.documentElement;
+  const key = "mpc-lang";
+  const strings = all("[data-ru]").map(node => [node,node.textContent,node.dataset.ru]);
+  const labels = all("[data-label]").map(node => [node,node.getAttribute("aria-label"),node.dataset.label]);
+  const buttons = all(".copy");
+  const description = $('meta[name="description"]');
+  const enDescription = description.content;
+  const enTitle = document.title;
+  let saved = "";
+  try { saved = localStorage.getItem(key); } catch {}
+  const chosen = new URLSearchParams(location.search).get("lang");
+  function translate(lang) {
     const ru = lang === "ru";
-    for (const n of nodes) {
-      if (!n.dataset.en) n.dataset.en = n.textContent;
-      n.textContent = ru ? n.dataset.ru : n.dataset.en;
-    }
-    for (const td of labeled) {
-      if (!td.dataset.labelEn) td.dataset.labelEn = td.getAttribute("data-label") || "";
-      td.setAttribute("data-label", ru ? td.dataset.labelRu : td.dataset.labelEn);
-    }
-    document.documentElement.lang = ru ? "ru" : "en";
-    btn.textContent = ru ? "EN" : "RU";
-    try { localStorage.setItem(KEY, ru ? "ru" : "en"); } catch (e) { /* file:// — ignore */ }
+    root.lang = lang;
+    document.title = ru ? "meta-pc-corp — Чердак для ИИ-агентов" : enTitle;
+    description.content = ru ? description.dataset.translation : enDescription;
+    strings.forEach(([node,en,local]) => node.textContent = ru ? local : en);
+    labels.forEach(([node,en,local]) => node.setAttribute("aria-label",ru ? local : en));
+    all("[data-lang]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.lang === lang)));
+    buttons.forEach(b => reset(b));
   }
-  let saved = "en";
-  try { saved = localStorage.getItem(KEY) || "en"; } catch (e) { /* ignore */ }
-  btn.addEventListener("click", () => apply(document.documentElement.lang === "ru" ? "en" : "ru"));
-  apply(saved);
-})();
+  function reset(btn) {
+    clearTimeout(btn.timer);
+    btn.classList.remove("done");
+    btn.querySelector("span").textContent = root.lang === "ru" ? "Копировать" : "Copy";
+    btn.querySelector("use").setAttribute("href","#copy");
+  }
+  translate([chosen,saved].find(v => v === "ru" || v === "en") ||
+    (/^ru(-|$)/i.test(navigator.language) ? "ru" : "en"));
+  all("[data-lang]").forEach(b => b.addEventListener("click", () => {
+    translate(b.dataset.lang);
+    try { localStorage.setItem(key,root.lang); } catch {}
+    if (chosen) {
+      const url = new URL(location.href);
+      url.searchParams.set("lang",root.lang);
+      try { history.replaceState(null,"",url); } catch {}
+    }
+  }));
 
-(() => {
-  "use strict";
-  // A26 H2: copy buttons — the CURRENT-language text is copied (the toggle
-  // swaps textContent live, so reading textContent at click time is correct);
-  // clipboard API with a textarea fallback; zero external resources.
-  for (const b of document.querySelectorAll(".copy-btn")) {
-    b.addEventListener("click", async () => {
-      const target = document.getElementById(b.dataset.for || "");
-      if (!target) return;
-      const text = target.textContent;
-      let copied = false;
-      try {
-        if (navigator.clipboard && window.isSecureContext) {
-          await navigator.clipboard.writeText(text);
-          copied = true;
-        }
-      } catch (e) { /* denied or unavailable — fall through to the textarea path */ }
-      if (!copied) {
-        try {
-          const ta = document.createElement("textarea");
-          ta.value = text;
-          ta.style.position = "fixed";
-          ta.style.opacity = "0";
-          document.body.appendChild(ta);
-          ta.select();
-          copied = document.execCommand("copy");
-          ta.remove();
-        } catch (e) { /* both paths failed — the text stays visible */ }
-      }
-      if (copied) {
-        b.classList.add("ok");
-        setTimeout(() => b.classList.remove("ok"), 1400);
-      }
-    });
+  const menu = $("#menu");
+  const nav = $("#nav");
+  function expand(on) {
+    menu.setAttribute("aria-expanded",String(on));
+    nav.classList.toggle("visible",on);
   }
+  menu.addEventListener("click",() => {
+    const show = !nav.classList.contains("visible");
+    expand(show);
+    if (show) nav.querySelector("a").focus({preventScroll:true});
+  });
+  document.addEventListener("click",e => {
+    if (!menu.contains(e.target)) expand(false);
+  });
+  document.addEventListener("focusin",e => {
+    if (!menu.contains(e.target) && !nav.contains(e.target)) expand(false);
+  });
+  document.addEventListener("keydown",e => {
+    if (e.key === "Escape" && nav.classList.contains("visible")) {
+      expand(false);
+      menu.focus({preventScroll:true});
+    }
+  });
+  matchMedia("(max-width:1060px)").addEventListener("change",()=>expand(false));
+  function reveal(hash) {
+    const target = document.getElementById(hash.slice(1));
+    if (!target) return;
+    const details = target.closest("details");
+    if (details) details.open = true;
+  }
+  all('a[href^="#"]').forEach(a => a.addEventListener("click",()=>reveal(a.hash)));
+  reveal(location.hash);
+  window.addEventListener("hashchange",()=>reveal(location.hash));
+
+  for (const b of buttons) b.addEventListener("click",async () => {
+    const source = document.getElementById(b.dataset.for);
+    const ru = root.lang === "ru";
+    let success = false;
+    try {
+      await navigator.clipboard.writeText(source.textContent.trim());
+      success = true;
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(source);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      try { success = document.execCommand("copy"); } catch {}
+      if (success) selection.removeAllRanges();
+    }
+    reset(b);
+    if (success) {
+      b.classList.add("done");
+      b.querySelector("use").setAttribute("href","#check");
+    }
+    b.querySelector("span").textContent = success ? (ru ? "Скопировано" : "Copied") :
+      (ru ? "Скопируйте выделенное" : "Copy selected text");
+    b.timer = setTimeout(()=>reset(b),success ? 1700 : 4000);
+  });
 })();
 </script>
 </body>
