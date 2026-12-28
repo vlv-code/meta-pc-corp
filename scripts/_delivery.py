@@ -52,13 +52,13 @@ EXPECTED_MANAGED_SCRIPTS = frozenset(
         "__init__.py",
         "_common.py",
         "_delivery.py",
-        # A37 W3 note: _diag.py (unified installation-view helper) is
-        # deliberately NOT floored — it is auto-delivered via the scripts/*.py
-        # glob, and a NEW floored file flips the HEAD-pinned dist-sync
-        # acceptance fixtures until the wave is committed (A34 commit-ordering
-        # precedent; operator no-commit words forbid that resolution here).
-        # The floor pin can be re-added by the wave's commit if the guardian
-        # sanctions it.
+        # A38 floor re-pin (H14/I2 + operator word «делай»): _diag.py is
+        # floored now; auto-delivery via the scripts/*.py glob still applies,
+        # the floor ENFORCES its presence for foreign/older packages. A34
+        # commit-ordering precedent honored: the re-pin is committed BEFORE
+        # the verification battery (a floored-but-uncommitted file flips the
+        # HEAD-pinned dist-sync acceptance fixtures).
+        "_diag.py",
         "_privacy.py",
         "_realstate.py",
         "_toolcards.py",
