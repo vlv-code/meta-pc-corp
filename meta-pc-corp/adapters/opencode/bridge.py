@@ -93,6 +93,16 @@ _PERMISSION_READ_ACTIONS = frozenset(
         *READ_TOOLS,
         "list",
         "view",
+        # A33: OpenCode presents `resources` on SKILL LOAD events too; a skill
+        # load is a READ operation (the model-access and endpoint gates at
+        # section 1 still apply). Without these names a skill load fell into
+        # the write gate on bare `resources` presence and was denied.
+        "skill",
+        "load_skill",
+        "skill_load",
+        "use_skill",
+        "invoke_skill",
+        "read_skill",
     }
 )
 _CB_WINDOW_SECONDS = 300
@@ -556,7 +566,12 @@ def evaluate_event(
                 component="shell_gate",
             )
 
-        # 4. File Write / Edit / Patch tools (supports multi-resource payloads + cwd resolution)
+        # 4. File Write / Edit / Patch tools (supports multi-resource payloads + cwd resolution).
+        # A33: mutation intent = write-set membership or a patch payload; classified
+        # non-mutating tools (read/skill/dialog/shell) return BEFORE this section,
+        # so bare `resources` presence no longer implies mutation for them. An
+        # UNCLASSIFIED tool carrying resources still lands here fail-closed (audit
+        # posture: classify explicitly in the vocabularies above; do not widen).
         if (
             tool_name in _PERMISSION_WRITE_ACTIONS
             or "patch" in tool_input
