@@ -713,6 +713,41 @@ def _trust_migration_surface(
     }
 
 
+SUPPORTED_ADAPTER_API_VERSIONS = frozenset({2})
+SUPPORTED_WORKSPACE_SCHEMA_VERSIONS = frozenset({1})
+
+
+def _package_versioning_refusal(pkg: Path) -> dict[str, object] | None:
+    """A37 W4 (auditor report 2026-12-28): fail-closed versioning gate.
+
+    A source package declaring an adapter API generation or workspace schema
+    generation outside the supported contract is refused BEFORE any diff or
+    write; packages that predate the four-parameter schema (fields absent)
+    pass this gate and remain governed by the identity/composition gates.
+    """
+    try:
+        meta = json.loads((pkg / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    problems: list[str] = []
+    adapter = meta.get("adapter_api_version")
+    if adapter is not None and adapter not in SUPPORTED_ADAPTER_API_VERSIONS:
+        problems.append(
+            f"adapter_api_version={adapter!r} (supported: {sorted(SUPPORTED_ADAPTER_API_VERSIONS)})"
+        )
+    schema = meta.get("workspace_schema_version")
+    if schema is not None and schema not in SUPPORTED_WORKSPACE_SCHEMA_VERSIONS:
+        problems.append(
+            f"workspace_schema_version={schema!r} (supported: {sorted(SUPPORTED_WORKSPACE_SCHEMA_VERSIONS)})"
+        )
+    if not problems:
+        return None
+    return {
+        "status": "REFUSED_INCOMPATIBLE_PACKAGE",
+        "reason": "package versioning outside the supported contract: " + "; ".join(problems),
+    }
+
+
 def check_update(
     target: Path,
     source_repo: Path,
@@ -732,6 +767,9 @@ def check_update(
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
     try:
         pkg = _resolve_source_package(Path(source_repo))
+        versioning_refusal = _package_versioning_refusal(pkg)
+        if versioning_refusal is not None:
+            return versioning_refusal
         _verify_source_composition(pkg)
         sources = _collect_managed_sources(pkg)
         plan, changed_files, added_files, unchanged_count = _plan_managed_diff(target_res, pkg)
@@ -864,6 +902,9 @@ def apply_update(
 
     try:
         pkg = _resolve_source_package(Path(source_repo))
+        versioning_refusal = _package_versioning_refusal(pkg)
+        if versioning_refusal is not None:
+            return versioning_refusal
         _verify_source_composition(pkg)
         sources = _collect_managed_sources(pkg)
         plan, changed_files, added_files, _ = _plan_managed_diff(target_res, pkg)
@@ -1621,6 +1662,9 @@ def migrate_plan(
         return {"status": "ERROR", "reason": f"target is not an attic workspace: {target_res}"}
     try:
         pkg = _resolve_source_package(Path(source_repo))
+        versioning_refusal = _package_versioning_refusal(pkg)
+        if versioning_refusal is not None:
+            return versioning_refusal
         _verify_source_composition(pkg)
         missing = [rel for rel in STRUCTURAL_COMPONENTS if not (target_res / rel).is_file()]
         declared, intent_issues = _migration_declared_intents(target_res)
@@ -1770,6 +1814,9 @@ def migrate_apply(
         }
     try:
         pkg = _resolve_source_package(Path(source_repo))
+        versioning_refusal = _package_versioning_refusal(pkg)
+        if versioning_refusal is not None:
+            return versioning_refusal
         _verify_source_composition(pkg)
         missing = [rel for rel in STRUCTURAL_COMPONENTS if not (target_res / rel).is_file()]
         declared, _ = _migration_declared_intents(target_res)

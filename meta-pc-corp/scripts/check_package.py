@@ -186,12 +186,45 @@ def verify_package(
     skills_present = sum(
         1 for s in EXPECTED_MANAGED_SKILLS if (pkg / "skills" / s / "SKILL.md").is_file()
     )
+    product_version = str(meta.get("product_version") or "") or version
+    adapter_api = meta.get("adapter_api_version")
+    workspace_schema = meta.get("workspace_schema_version")
+    build_ok = bool(build_id) and len(build_id) == 12 and all(
+        c in "0123456789abcdef" for c in build_id
+    )
+    versioning = {
+        "product_version": product_version,
+        "version": version,
+        "build_id": build_id,
+        "adapter_api_version": adapter_api,
+        "workspace_schema_version": workspace_schema,
+        "consistent": bool(
+            product_version
+            and product_version == version
+            and build_ok
+            and adapter_api in (2,)
+            and workspace_schema in (1,)
+        ),
+    }
+    if (
+        meta.get("product_version") is not None
+        or adapter_api is not None
+        or workspace_schema is not None
+    ) and not versioning["consistent"]:
+        errors.append(
+            "[PACKAGE-VERSIONING] four-parameter versioning inconsistent or "
+            "unsupported: product_version=%r build_id=%r adapter_api_version=%r "
+            "workspace_schema_version=%r"
+            % (product_version, build_id, adapter_api, workspace_schema)
+        )
+
     ok = not errors
     out: dict[str, Any] = {
         "status": "OK" if ok else "FAIL",
         "package_name": PRODUCT_PACKAGE_NAME if is_pkg else meta.get("name"),
         "package_root": pkg.as_posix(),
         "version": version,
+        "versioning": versioning,
         "build_id": build_id,
         "skills_count": skills_present,
         "supported_harnesses": list(SUPPORTED_ADAPTER_HARNESSES),
