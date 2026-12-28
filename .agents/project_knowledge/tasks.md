@@ -54,6 +54,17 @@ Before starting work, every agent MUST review the active task list and, if neces
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:52] Step 172: A36 release wave - v1.5.0: version bump across four manifests + integrity pin 1.4.2->1.5.0 (Red-Zone, 1-line sanction) + annotated tag v1.5.0 + GitHub Release + zip asset from main fceb9e0; dev cbd8d07; digest continuity d6f7c8e2 EXACT -> 49ed7f56 (86 files) two-sided; battery run1 pin flip -> isolated 6/6 -> run2 16/16 @450.20s clean; gates 117/248 CLEAN; tally 788; CI 52259943336 no-op; H12 sent
 
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:53] **Assignment 39:** Assignment 39: A37 architecture wave - auditor W1-W4: W1 unified adapter install (global JS plugin = OpenCode canonical scheme; init-attic deploys local runtime + registers trust; duplicate-adapter detection + managed migration), W2 session-isolation gap-analysis (per-event attic-root; sessionID+atticRoot state; access re-check on model/dir change; no shared memory between attics; injection-stop on exit with history warning), W3 unified diagnostics (verify/inspect/init/update same installation view; Overall READY only with full-chain evidence; NOT_CHECKED honesty), W4 four-parameter versioning (product_version/build_id/adapter_api_version/workspace_schema_version); TDD-first per item
+  - plan: n/a
+  - mode: route
+  - status: open — 0 of 1 tasks closed
+- [>] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-28 16:02] Step 173: A37 implementation wave - auditor W2/W1/W3 packets (h-69a57e40a79a / h-92e5680c4b51 / h-0a8df5ee2ba2), order W2->W1->W3, TDD-first per item
+  - goal: Land W2 session-isolation e2e pins, W1 duplicate-adapter detection + consent-gated migration + global-first docs, W3 unified installation diagnostics with NOT_CHECKED honesty; gates = isolated modules + full battery (17) + walk 118
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: W2: read plugin.js session maps + test_trust_migration.py e2e harness, write RED pins (a)-(g), fix fail-closed only on genuine gap; executor: dev-lead
+
 ---
 
 ## Delegated Subtasks and Blockers
