@@ -39,6 +39,11 @@
 # reference — topology now aligned; product-specific legs kept: the DIST set
 # is the meta-pc-corp subtree minus docs/+tests/ (F2-b), the battery composes
 # from the FULL pinned-rev tree (F2), X1 LF binding).
+#
+# A39 addition (2026-12-28): privacy gates leg (product walk + repo tracked,
+# fail-closed before publish) — completes the weak_spots §3 A18 follow-up
+# ("root workflow running the product battery + audits"); sanction: operator
+# menu pick «CI-порт» on the A38-closeout direction menu. See the step comment.
 # =============================================================================
 name: Sync dist branch
 
@@ -144,6 +149,44 @@ jobs:
           git worktree add --detach /tmp/dev-wt "${PINNED_SHA}"
           cd /tmp/dev-wt/meta-pc-corp
           python -B tests/run_parallel.py
+      - name: Privacy gates (product walk + repo tracked) on the pinned revision
+        # A39 CI-port (2026-12-28; operator menu pick «CI-порт» on the A38-closeout
+        # direction menu = the fresh Red-Zone .github/workflows/** sanction): the
+        # last manually-run leg of the repo-class pre-push checklist (weak_spots §3,
+        # A18 ruling battery+audits; the battery leg has been automated here since
+        # A24/F2). Both product portable-export gates run on the SAME pinned-rev
+        # worktree the battery used: the walk gate from meta-pc-corp/ (product
+        # subtree) and the tracked sweep from the repo root (whole repo). Fail-closed:
+        # set -e stops the job on any rc != 0 and the status asserts catch any
+        # rc/status anomaly BEFORE the pre-publish compare and the mirror push —
+        # a privacy BLOCK can never ride into main.
+        # CI-context simulation (a39-ci-sim-wt, detached at HEAD 1767476, Linux-
+        # irrelevant stdlib-only commands): walk CLEAN scanned=123 EXACT + tracked
+        # CLEAN scanned=254 EXACT — both match the local wave baselines exactly (a
+        # fresh worktree carries no gitignored engine transients; the product
+        # subtree never contained them anyway). Non-vacuity probe (mutation-check
+        # discipline): a synthetic PRIVATE_KEY header in an untracked scratch file
+        # -> status BLOCK, counts {BLOCK:1}, rc=1; probe file removed afterwards.
+        # Standing waived-INFO identities unchanged: af19fb81 + c87cb749 (inline).
+        shell: bash
+        run: |
+          set -eu
+          cd /tmp/dev-wt/meta-pc-corp
+          python scripts/check_privacy.py --profile portable-export --audit-tree --root . --json > /tmp/privacy-walk.json
+          python - <<'PY'
+          import json
+          d = json.load(open("/tmp/privacy-walk.json"))
+          print("privacy walk: status=" + d["status"] + " scanned=" + str(d["scanned_files"]) + " counts=" + str(d["counts"]))
+          assert d["rc"] == 0 and d["status"] == "CLEAN", "WALK GATE FAILED - fail-closed before publish"
+          PY
+          cd /tmp/dev-wt
+          python meta-pc-corp/scripts/check_privacy.py --profile portable-export --audit-tree --root . --json > /tmp/privacy-tracked.json
+          python - <<'PY'
+          import json
+          d = json.load(open("/tmp/privacy-tracked.json"))
+          print("privacy tracked: status=" + d["status"] + " scanned=" + str(d["scanned_files"]) + " counts=" + str(d["counts"]))
+          assert d["rc"] == 0 and d["status"] == "CLEAN", "TRACKED GATE FAILED - fail-closed before publish"
+          PY
       - name: Compare the prepared main tree against the pinned revision
         # A24 #5 checkbox 2 (report §5): BEFORE publishing, the prepared main
         # tree (the mirror step's committed result in this checkout) must
