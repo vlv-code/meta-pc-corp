@@ -148,6 +148,8 @@ VALID_HOOKS_MODES = ("optional", "required", "disabled")
 
 def probe_host_environment() -> dict[str, object]:
     """Read-only workstation probe returning non-sensitive platform & tool metadata."""
+    from scripts._credential_io import capabilities
+
     raw_shell = os.environ.get("SHELL") or os.environ.get("COMSPEC") or ""
     shell_name = Path(raw_shell.replace("\\", "/")).name if raw_shell.strip() else "unknown"
     found_tools = sorted(tool for tool in _PROBE_TOOLS if shutil.which(tool) is not None)
@@ -158,12 +160,14 @@ def probe_host_environment() -> dict[str, object]:
         "python_version": platform.python_version(),
         "shell": shell_name or "unknown",
         "available_tools": found_tools,
+        "credential_io": capabilities(),
     }
 
 
 def _render_host_profile(host_info: dict[str, object], existing_text: str | None) -> str:
     """Managed-block rendering preserving any user text outside the markers verbatim."""
     today = today_iso()
+    io = host_info.get("credential_io") or {}
     tools = host_info.get("available_tools", [])
     tools_str = ", ".join(f"`{t}`" for t in tools) if isinstance(tools, list) and tools else "(none detected)"
 
@@ -190,6 +194,8 @@ def _render_host_profile(host_info: dict[str, object], existing_text: str | None
         f"| Python | `{host_info.get('python_version', '')}` |",
         f"| Shell | `{host_info.get('shell', 'unknown')}` |",
         f"| Available tools | {tools_str} |",
+        f"| Optional input helper (unprobed) | {io.get('dialog_candidate') or 'not detected'} |",
+        f"| Optional OS store (unprobed) | {io.get('storage_candidate') or 'not detected'} |",
         _HOST_MANAGED_END,
     ]
 

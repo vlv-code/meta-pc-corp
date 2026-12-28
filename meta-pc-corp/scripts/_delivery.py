@@ -51,6 +51,8 @@ EXPECTED_MANAGED_SCRIPTS = frozenset(
     {
         "__init__.py",
         "_common.py",
+        "_credential_io.py",
+        "_credential_windows.py",
         "_delivery.py",
         # A38 floor re-pin (H14/I2 + operator word «делай»): _diag.py is
         # floored now; auto-delivery via the scripts/*.py glob still applies,
@@ -71,6 +73,7 @@ EXPECTED_MANAGED_SCRIPTS = frozenset(
         "check_package.py",
         "check_privacy.py",
         "compact_memory.py",
+        "credentials.py",
         "curate_inbox.py",
         "export_sanitized.py",
         "import_attic.py",
