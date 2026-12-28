@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 13:10] **Assignment 37:** Assignment 37: A35 landing wave - rebuild gh-pages landing from held preview redesign af24bf0 + re-add A34 12-skill/import-attic section + incorporate external review (positioning hero, scenario table, plain-language skill cards, quickstart honesty REFUSED_* notes, Write-Policy clarify, [ID] placeholder, philosophy section, 10-section structure, mobile-nav + hero-spacing + title-localization fixes, MP-vs-MPC differentiation); publish via A25 flow; gates + battery + guardian H11
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 13:24] Step 171: A35 landing wave - rebuild gh-pages landing from held preview af24bf0 + A34 12-skill content + external review incorporation (hero value prop, scenarios table, philosophy + MP/MPC, quickstart honesty REFUSED_* notes, write-policy note, [ID] placeholder, compat honesty, harvest spotlight, 12 plain-language cards); dev 4595c7a + gh-pages 6bdfcfa blob-identity EXACT; live served bytes == blob EXACT; battery 16/16 @388.55s (first launch misfire corrected, disclosed); gates 117/248 CLEAN; tally 788; digest unchanged d6f7c8e2; pixel leg desktop RU / mobile+menu / desktop EN; H11 sent
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:29] **Assignment 38:** Assignment 38: A36 release wave - v1.5.0 (operator word «делай новый релиз»): version bump 1.4.2->1.5.0 across manifests/pins (dev + main pair), gates + battery, conventional commit + annotated tag v1.5.0 + GitHub Release with notes (A31-A35 waves) + zip asset per A31 precedent, guardian H12, closeout
   - plan: n/a
   - mode: route
@@ -61,6 +55,12 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 16:10] Step 174: A37-W4 increment - four-parameter versioning contract (product_version/build_id/adapter_api_version/workspace_schema_version additive in four manifests; check_package versioning block; update_attic fail-closed REFUSED_INCOMPATIBLE_PACKAGE gate at 4 source sites; tests 5 RED->GREEN); dev f3fddc0 + main 86c41db (CI-completed pair, blob-equality verified); digest 49ed7f56 EXACT -> 6ce78aaf (86); battery 17/17 @457.91s; gates 118/249; H13 sent; W1-W3 routed to dev-lead (route topology restored)
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-28 17:01] Step 175: A37 implementation wave closeout - W2/W1/W3 landed TDD-first, gates green at final HEAD 6b2f8db
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 17:22] Step 176: A37 wave closeout - auditor W1-W3 integrated and published (dev d2bf92f + main 8de04e7 complete pair; CI true no-op 52274349634; digest 6ce78aaf EXACT -> 63f68885 87 files; battery 20/20 dispatcher + dev-lead; gates walk 122 / tracked 253; tally 827 EXACT 20 modules); route topology verified (dev-lead RESULT acked); H14 sent
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 17:51] **Assignment 40:** Assignment 40: A38 micro-wave - operator-sanctioned gated items: (1) re-pin _diag.py into EXPECTED_MANAGED_SCRIPTS floor (H14/I2) TDD-first; (2) trust-registry orphan cleanup (221 keys, root-absent only, backup-first, A30 precedent); gates+battery+pair+push+H15+closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:16] Step 177: A38 micro-wave closeout
 
 ---
 
