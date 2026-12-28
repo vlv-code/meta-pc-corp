@@ -32,6 +32,7 @@ from scripts._delivery import (  # noqa: E402
     extract_opencode_plugin_settings,
     has_opencode_v2_contract,
     render_opencode_client_plugin,
+    trust_status,
 )
 from scripts._workpolicy import (  # noqa: E402
     WORK_WRITE_ENV,
@@ -750,6 +751,7 @@ def _verify_result(
     errors: list[str],
     identity_info: dict[str, Any] | None = None,
     client_loader_verified: str = "not_checked",
+    trust_info: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     result: dict[str, object] = {
         "harness": h,
@@ -760,6 +762,13 @@ def _verify_result(
         "checks": checks,
         "errors": errors,
     }
+    if trust_info is not None:
+        # A32 P0-1: additive trust surfacing — verify is a configuration-sanity
+        # check, NOT a security perimeter, so a MISSING trust entry does not
+        # fail the gate; the OVERALL field discloses the integration state
+        # (plugin.js silently noops for untrusted attics: guard INACTIVE).
+        result["trust"] = trust_info
+        result["overall"] = "ACTION_REQUIRED" if not trust_info.get("registered") else "PASS"
     if identity_info is not None:
         # O2/D4 G3: additive identity-disclosure payload (absent when the
         # config was missing/unparseable — nothing was analyzed).
@@ -809,6 +818,7 @@ def verify_harness(
     dispatch_path = _dispatch_script_path(target_root)
     checks: dict[str, bool] = {}
     errors: list[str] = []
+    trust_info = trust_status(target_root)
 
     try:
         py_compile.compile(str(dispatch_path), doraise=True)
@@ -959,7 +969,7 @@ def verify_harness(
                 f"deployed access policy is malformed or missing: {policy.parse_error}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info)
         access_probe = evaluate_session_access(policy, harness=h, model=_PROBE_MODEL)
         if str(access_probe.get("decision")) != "allow":
             checks["access_policy"] = False
@@ -968,7 +978,7 @@ def verify_harness(
                 f"by the deployed access policy: {access_probe.get('reason')}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info)
         checks["access_policy"] = True
 
         # Probe 1: session-start
@@ -1043,7 +1053,7 @@ def verify_harness(
         if not checks["bash_git_push_block"]:
             errors.append(f"bash git push expected (rc={exp_rc5}, {exp_dec5!r}), got (rc={rc5}, {dec5!r}) {err5}")
 
-    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified)
+    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info)
 
 
 def _reconfigure_streams() -> None:

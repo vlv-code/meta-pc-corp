@@ -23,6 +23,7 @@ try:
         detect_installed_adapters,
         is_product_package,
         read_normalized_payload,
+        trust_status,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import (
@@ -43,6 +44,7 @@ except ImportError:
         detect_installed_adapters,
         is_product_package,
         read_normalized_payload,
+        trust_status,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import (
@@ -552,6 +554,19 @@ def _hook_config_path_for(target_res: Path, harness: str) -> Path | None:
         "opencode": target_res / ".opencode" / "plugins" / "meta-pc-corp.js",
     }
     return mapping.get(h)
+
+
+def _trust_diag(target_res: Path, hooks_mode: str) -> dict[str, Any]:
+    """A32 P0-1: additive trust surface — registration state + guard activity.
+
+    Never mutates: a MISSING entry is reported so migrations (pre-1.4.2 attics,
+    where plugin.js silently noops for untrusted roots) stop being invisible.
+    """
+    status = trust_status(target_res)
+    return {
+        **status,
+        "guard_active": bool(status["registered"]) and hooks_mode != "disabled",
+    }
 
 
 def _diagnose_hooks_readonly(
@@ -1094,6 +1109,7 @@ def inspect_workspace(
         "client_registration": client_reg_diag,
         "model_access": model_diag,
         "hooks": _diagnose_hooks_readonly(target_res, clean_h, hooks_mode),
+        "trust": _trust_diag(target_res, hooks_mode),
         "installed_adapters": adapter_info,
         "write_policy_env": write_policy_env_diag,
         "index": {
