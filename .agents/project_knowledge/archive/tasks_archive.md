@@ -889,3 +889,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 16:07] Step 166: A30 menu execution - bot-identity fix + waiver (632fd1a/e88126b), release v1.4.2 (tag @ e88126b, asset e24864df, run-test from extraction), cleanups (registry 2475 orphans, refs/original x3, zz-a26/27/28), D2 pixel 4 captures, post-H6 deletions; H6 PASS; hive E3 HELD
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 17:27] **Assignment 33:** Assignment 33: A31 review-fixes wave - apply operator-supplied review-fixes patch pair (dev 17 / main 12 files, bases 6bf4592/4ed4d7b): OpenCode V2 loader verification + force_ask merge rank + init model-preflight docs/site + journaled update stale-check; gates + battery + main pair + gh-pages republish + CI + guardian H7 + closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 17:48] Step 167: A31 review-fixes wave - apply operator patch pair (dev 3928584 / main 4da6013) + win32 wrapper fix-forward (5ecb08b), gates 111/242, tally 760, digest 0cea02e2 two-sided, battery 12/13->13/13, pushes + gh-pages republish 1405dbf, CI no-op + Pages SUCCESS; H7 sent

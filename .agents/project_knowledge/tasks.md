@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 17:27] **Assignment 33:** Assignment 33: A31 review-fixes wave - apply operator-supplied review-fixes patch pair (dev 17 / main 12 files, bases 6bf4592/4ed4d7b): OpenCode V2 loader verification + force_ask merge rank + init model-preflight docs/site + journaled update stale-check; gates + battery + main pair + gh-pages republish + CI + guardian H7 + closeout
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 17:48] Step 167: A31 review-fixes wave - apply operator patch pair (dev 3928584 / main 4da6013) + win32 wrapper fix-forward (5ecb08b), gates 111/242, tally 760, digest 0cea02e2 two-sided, battery 12/13->13/13, pushes + gh-pages republish 1405dbf, CI no-op + Pages SUCCESS; H7 sent
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 09:55] **Assignment 34:** Assignment 34: A32 trust-migration wave - P0-1 trust diagnostics (inspect/verify/update), P0-2 skill conditional stop + governed consent registration, P0-3 migration compat preflight (model/provider/endpoint), P0-4 hooks-mode preservation, P0-5 e2e through real JS adapter, status split block; TDD RED first
   - plan: n/a
   - mode: route
@@ -53,6 +47,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 11:41] Step 169: A33 bridge skill-load classification wave - field report 2 (skill loads denied by write-gate on bare resources) -> TDD P0-1..P0-5; dev b57eda9 + main 54b43df; battery flip-history 3x transient + clean run4 15/15; gates 113/244; tally 776; digest c4690511; CI 52225712702 no-op; H9 sent
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 12:06] **Assignment 36:** Assignment 36: A34 import-apply wave - apply operator patch pair (dev 0cb62ca / main aed5183 bases) reconciled with A33: bridge.py hunk EXCLUDED (patch variant would fail-open unknown+resources and drop 2 skill names); landing bundle HELD as preview (operator choice); TDD pins for A32/A33 surfaces re-verified
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 12:39] Step 170: A34 import-apply wave - operator patch pair (dev 0cb62ca / main aed5183 bases) + landing HELD as preview (operator choice); bridge hunk EXCLUDED -> NON_WRITE_PAYLOAD reconciliation (A33/H9 posture preserved, 28/28 pins); dev fb19c79 + main a1829a9; battery run1 flip = commit-ordering artifact (pinned inventory vs uncommitted HEAD) -> run2 16/16 clean; gates 117/248; tally 788; digest d6f7c8e2 two-sided; CI 52232803617 no-op; H10 sent
 
 ---
 
