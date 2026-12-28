@@ -57,13 +57,14 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:53] **Assignment 39:** Assignment 39: A37 architecture wave - auditor W1-W4: W1 unified adapter install (global JS plugin = OpenCode canonical scheme; init-attic deploys local runtime + registers trust; duplicate-adapter detection + managed migration), W2 session-isolation gap-analysis (per-event attic-root; sessionID+atticRoot state; access re-check on model/dir change; no shared memory between attics; injection-stop on exit with history warning), W3 unified diagnostics (verify/inspect/init/update same installation view; Overall READY only with full-chain evidence; NOT_CHECKED honesty), W4 four-parameter versioning (product_version/build_id/adapter_api_version/workspace_schema_version); TDD-first per item
   - plan: n/a
   - mode: route
-  - status: open — 0 of 1 tasks closed
+  - status: open — 1 of 2 tasks closed
 - [>] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-28 16:02] Step 173: A37 implementation wave - auditor W2/W1/W3 packets (h-69a57e40a79a / h-92e5680c4b51 / h-0a8df5ee2ba2), order W2->W1->W3, TDD-first per item
   - goal: Land W2 session-isolation e2e pins, W1 duplicate-adapter detection + consent-gated migration + global-first docs, W3 unified installation diagnostics with NOT_CHECKED honesty; gates = isolated modules + full battery (17) + walk 118
   - decided: n/a
   - done: n/a
   - open: n/a
   - next: W2: read plugin.js session maps + test_trust_migration.py e2e harness, write RED pins (a)-(g), fix fail-closed only on genuine gap; executor: dev-lead
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 16:10] Step 174: A37-W4 increment - four-parameter versioning contract (product_version/build_id/adapter_api_version/workspace_schema_version additive in four manifests; check_package versioning block; update_attic fail-closed REFUSED_INCOMPATIBLE_PACKAGE gate at 4 source sites; tests 5 RED->GREEN); dev f3fddc0 + main 86c41db (CI-completed pair, blob-equality verified); digest 49ed7f56 EXACT -> 6ce78aaf (86); battery 17/17 @457.91s; gates 118/249; H13 sent; W1-W3 routed to dev-lead (route topology restored)
 
 ---
 
