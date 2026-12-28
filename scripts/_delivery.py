@@ -11,8 +11,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 try:
     from scripts._common import (
@@ -50,6 +52,13 @@ EXPECTED_MANAGED_SCRIPTS = frozenset(
         "__init__.py",
         "_common.py",
         "_delivery.py",
+        # A37 W3 note: _diag.py (unified installation-view helper) is
+        # deliberately NOT floored — it is auto-delivered via the scripts/*.py
+        # glob, and a NEW floored file flips the HEAD-pinned dist-sync
+        # acceptance fixtures until the wave is committed (A34 commit-ordering
+        # precedent; operator no-commit words forbid that resolution here).
+        # The floor pin can be re-added by the wave's commit if the guardian
+        # sanctions it.
         "_privacy.py",
         "_realstate.py",
         "_toolcards.py",
@@ -912,6 +921,135 @@ def detect_installed_adapters(
         a.get("harness") == "opencode" and (a.get("managed_by_meta_pc_corp") or a.get("legacy_bridge"))
         for a in adapters
     )
+
+    # A37 W1: duplicate-topology view (ADDITIVE keys; the fields above are the
+    # legacy contract and keep working). Client-loadable copies = the global
+    # client plugin(s) + the per-attic rendered client copy; the deployed
+    # .attic runtime copy is enumerated with role="runtime" (OpenCode never
+    # loads it from there) and never flips the verdict on its own. Unmanaged
+    # files at the canonical paths are enumerated with owner=None so migration
+    # fails closed instead of moving user files.
+    adapter_copies: list[dict[str, Any]] = []
+    seen_copy_paths: set[str] = set()
+
+    def _copy_entry(
+        scope: str,
+        path_str: str,
+        *,
+        role: str,
+        loaded: bool,
+        managed: bool,
+        v2: bool,
+        legacy: bool,
+    ) -> dict[str, Any]:
+        return {
+            "scope": scope,
+            "harness": "opencode",
+            "path": path_str,
+            "role": role,
+            "loaded_by_client": loaded,
+            "owner": PRODUCT_PACKAGE_NAME if managed else None,
+            "managed_by_meta_pc_corp": managed,
+            "v2_compatible": v2,
+            "legacy_bridge": legacy,
+        }
+
+    for a in adapters:
+        if a.get("harness") != "opencode" or a.get("scope") not in ("global", "local"):
+            continue
+        scope = "global" if a.get("scope") == "global" else "local-client"
+        entry = _copy_entry(
+            scope,
+            str(a.get("path")),
+            role="client",
+            loaded=True,
+            managed=bool(a.get("managed_by_meta_pc_corp")),
+            v2=bool(a.get("v2_compatible")),
+            legacy=bool(a.get("legacy_bridge")),
+        )
+        if entry["path"] not in seen_copy_paths:
+            seen_copy_paths.add(entry["path"])
+            adapter_copies.append(entry)
+
+    if oc_plugins_dir.is_dir():
+        for canonical_name in ("meta-pc-corp.js", "meta-pc-corp.mjs", "meta-pc-corp.ts"):
+            canonical_path = oc_plugins_dir / canonical_name
+            if canonical_path.is_file() and canonical_path.as_posix() not in seen_copy_paths:
+                seen_copy_paths.add(canonical_path.as_posix())
+                adapter_copies.append(
+                    _copy_entry(
+                        "global", canonical_path.as_posix(),
+                        role="client", loaded=True,
+                        managed=False, v2=False, legacy=False,
+                    )
+                )
+    if target_res is not None:
+        local_client = target_res / OPENCODE_CLIENT_PLUGIN_RELPATH
+        if local_client.is_file() and local_client.as_posix() not in seen_copy_paths:
+            seen_copy_paths.add(local_client.as_posix())
+            adapter_copies.append(
+                _copy_entry(
+                    "local-client", local_client.as_posix(),
+                    role="client", loaded=True,
+                    managed=False, v2=False, legacy=False,
+                )
+            )
+        runtime_plugin = target_res / ATTIC_DIR / "adapters" / "opencode" / "plugin.js"
+        if runtime_plugin.is_file():
+            try:
+                runtime_head = runtime_plugin.read_text(encoding="utf-8", errors="replace")[:200]
+            except OSError:
+                runtime_head = ""
+            adapter_copies.append(
+                _copy_entry(
+                    "local-runtime", runtime_plugin.as_posix(),
+                    role="runtime", loaded=False,
+                    managed=f"_owner: {PRODUCT_PACKAGE_NAME}" in runtime_head,
+                    v2=False, legacy=False,
+                )
+            )
+
+    client_copies = [c for c in adapter_copies if c["role"] == "client"]
+    copy_count = len(client_copies)
+    if copy_count == 0:
+        duplicate_verdict = "NONE"
+        canonical_scope: str | None = None
+        duplicate_reason = "no meta-pc-corp OpenCode client plugin copies found"
+    elif copy_count == 1:
+        duplicate_verdict = "SINGLE"
+        canonical_scope = str(client_copies[0]["scope"])
+        duplicate_reason = (
+            f"one client copy ({canonical_scope}); deployed runtime copies are "
+            "enumerated separately and are not client-loadable"
+        )
+    else:
+        duplicate_verdict = "DUPLICATE"
+        managed_v2_globals = [
+            c for c in client_copies
+            if c["scope"] == "global" and c["managed_by_meta_pc_corp"]
+            and c["v2_compatible"] and not c["legacy_bridge"]
+        ]
+        managed_locals = [
+            c for c in client_copies
+            if c["scope"] == "local-client" and c["managed_by_meta_pc_corp"]
+        ]
+        if len(managed_v2_globals) == 1 and len(managed_locals) == 1 and copy_count == 2:
+            canonical_scope = "global"
+            duplicate_reason = (
+                f"{copy_count} client copies coexist (global + per-attic); OpenCode "
+                "evaluates co-installed copies exactly once in-process, but the copies "
+                "can drift — consent-gated migration quarantines the per-attic client "
+                "copy when the managed v2 global adapter is canonical (never deletes "
+                "user files)"
+            )
+        else:
+            canonical_scope = None
+            duplicate_reason = (
+                f"{copy_count} client copies coexist and no single canonical selection "
+                "is possible (unmanaged/foreign copies involved, or multiple managed "
+                "globals); migration fails closed — resolve the topology manually"
+            )
+
     return {
         "status": "OK",
         "target": target_res.as_posix() if target_res is not None else None,
@@ -922,12 +1060,190 @@ def detect_installed_adapters(
         "local_configs_present": sorted(local_configs_present),
         "active_opencode": active_opencode,
         "identity_mismatches": identity_mismatches,
+        "adapter_copies": adapter_copies,
+        "duplicate_verdict": duplicate_verdict,
+        "canonical_scope": canonical_scope,
+        "duplicate_reason": duplicate_reason,
         "recommendation": (
             "Connect only your current harness during init-attic; "
             "avoid --harness all unless you explicitly want configs for every harness."
         ),
         "rc": 0,
     }
+
+
+def adapter_topology_view(detect_result: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A37 W1: slim additive projection of a ``detect_installed_adapters`` result.
+
+    Consumed by the init/update adapter notices and the W3 unified diagnostics
+    view; carries exactly the duplicate-topology keys (copies list + verdict +
+    canonical scope + honest reason).
+    """
+    det: Mapping[str, Any] = detect_result or {}
+    return {
+        "adapter_copies": list(det.get("adapter_copies") or []),
+        "duplicate_verdict": det.get("duplicate_verdict"),
+        "canonical_scope": det.get("canonical_scope"),
+        "duplicate_reason": det.get("duplicate_reason"),
+    }
+
+
+def migrate_duplicate_adapters(
+    target_root: Path | None,
+    *,
+    client_config_dir: Path | None = None,
+    consent: bool = False,
+) -> dict[str, Any]:
+    """A37 W1: consent-gated managed migration of duplicate adapter copies.
+
+    Global-first architecture: ONE managed v2 global JS plugin is canonical per
+    user; per-attic client copies are QUARANTINED (moved, never deleted) under
+    ``.attic/runtime/deprecated-adapters/`` with a provenance sidecar. Rules:
+
+      * no consent -> ``REFUSED_NO_CONSENT`` (zero mutations, proposal listed);
+      * ambiguous topology (foreign/unmanaged copies involved, multiple managed
+        globals) -> ``REFUSED_AMBIGUOUS`` with an honest reason (zero mutations);
+      * verdict != DUPLICATE -> ``NOT_DUPLICATE`` honest no-op;
+      * global and runtime copies are NEVER touched by migration.
+    """
+    target_res = Path(target_root).resolve() if target_root is not None else None
+    det = detect_installed_adapters(target_res, client_config_dir=client_config_dir)
+    view = adapter_topology_view(det)
+    verdict = view["duplicate_verdict"]
+    result: dict[str, Any] = {
+        "consent": bool(consent),
+        "verdict": verdict,
+        "canonical_scope": view["canonical_scope"],
+        "moved": [],
+        "preserved": [],
+        "proposed": [],
+    }
+    if verdict != "DUPLICATE":
+        result["status"] = "NOT_DUPLICATE"
+        result["reason"] = (
+            f"duplicate topology not present (verdict={verdict}); nothing to migrate"
+        )
+        return result
+    if target_res is None:
+        result["status"] = "REFUSED_NO_TARGET"
+        result["reason"] = "migration requires a target attic workspace"
+        return result
+
+    client_copies = [c for c in view["adapter_copies"] if c["role"] == "client"]
+    local_copies = [c for c in client_copies if c["scope"] == "local-client"]
+    global_copies = [c for c in client_copies if c["scope"] == "global"]
+    result["preserved"] = [str(c["path"]) for c in global_copies]
+
+    if not consent:
+        qrel = f"{ATTIC_DIR}/runtime/deprecated-adapters"
+        for c in local_copies:
+            result["proposed"].append(
+                {
+                    "from": str(c["path"]),
+                    "action": "quarantine",
+                    "to": f"<attic>/{qrel}/{Path(str(c['path'])).name}.quarantined-<UTC stamp>",
+                }
+            )
+        result["status"] = "REFUSED_NO_CONSENT"
+        result["reason"] = (
+            "consent required (consent=True / --migrate-adapters); no files were moved"
+        )
+        return result
+
+    if not view["canonical_scope"]:
+        result["status"] = "REFUSED_AMBIGUOUS"
+        result["reason"] = str(view["duplicate_reason"])
+        result["preserved"] = [str(c["path"]) for c in client_copies]
+        return result
+
+    # Defense in depth: refuse if ANY client copy is unmanaged — user files are
+    # never moved by managed migration (the canonical selection above already
+    # requires fully managed copies; this guard keeps that invariant local).
+    unmanaged = [c for c in client_copies if not c["managed_by_meta_pc_corp"]]
+    if unmanaged:
+        result["status"] = "REFUSED_AMBIGUOUS"
+        result["reason"] = (
+            "user-authored (unowned) client copies present: "
+            + ", ".join(str(c["path"]) for c in unmanaged)
+            + " — never moved by managed migration"
+        )
+        result["preserved"] = [str(c["path"]) for c in client_copies]
+        return result
+    if len(local_copies) != 1:
+        result["status"] = "REFUSED_AMBIGUOUS"
+        result["reason"] = (
+            f"expected exactly one per-attic client copy, found {len(local_copies)}"
+        )
+        result["preserved"] = [str(c["path"]) for c in client_copies]
+        return result
+
+    src = Path(str(local_copies[0]["path"]))
+    if not src.is_file():
+        result["status"] = "REFUSED_AMBIGUOUS"
+        result["reason"] = f"listed local client copy vanished before migration: {src}"
+        return result
+
+    qdir = target_res / ATTIC_DIR / "runtime" / "deprecated-adapters"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    moved_ok = False
+    dest: Path | None = None
+    sidecar: Path | None = None
+    try:
+        qdir.mkdir(parents=True, exist_ok=True)
+        dest = qdir / f"{src.name}.quarantined-{stamp}"
+        seq = 1
+        while dest.exists():
+            dest = qdir / f"{src.name}.quarantined-{stamp}-{seq}"
+            seq += 1
+        shutil.move(str(src), str(dest))  # MOVED, never deleted
+        moved_ok = True
+        sidecar = dest.parent / f"{dest.name}.provenance.json"
+        sidecar.write_text(
+            json.dumps(
+                {
+                    "moved_at": stamp,
+                    "old_path": src.as_posix(),
+                    "new_path": dest.as_posix(),
+                    "verdict_before": verdict,
+                    "canonical_scope": view["canonical_scope"],
+                    "reason": (
+                        "A37-W1 consent-gated adapter migration: per-attic client "
+                        "copy quarantined so the managed v2 global adapter is the "
+                        "single canonical client copy"
+                    ),
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        result["status"] = "REFUSED_IO"
+        result["reason"] = (
+            "migration aborted ("
+            + (
+                "PARTIAL state: the copy was already MOVED to quarantine, "
+                "the provenance sidecar is missing"
+                if moved_ok
+                else "no files were moved"
+            )
+            + f"): {exc}"
+        )
+        return result
+
+    result["moved"].append(
+        {
+            "from": src.as_posix(),
+            "to": dest.as_posix(),
+            "provenance": sidecar.as_posix(),
+        }
+    )
+    result["status"] = "OK"
+    result["reason"] = (
+        "per-attic client copy quarantined; managed v2 global adapter is canonical"
+    )
+    return result
 
 
 __all__ = [
@@ -944,6 +1260,7 @@ __all__ = [
     "PRODUCT_PACKAGE_NAME",
     "SUPPORTED_ADAPTER_HARNESSES",
     "TRUST_REGISTRY_ENV",
+    "adapter_topology_view",
     "build_delivery_manifest",
     "collect_delivery_items",
     "component_for_relpath",
@@ -956,6 +1273,7 @@ __all__ = [
     "is_product_package",
     "is_trusted_attic",
     "list_trusted_attics",
+    "migrate_duplicate_adapters",
     "read_installed_manifest",
     "read_normalized_payload",
     "read_package_metadata",

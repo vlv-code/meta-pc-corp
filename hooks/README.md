@@ -9,6 +9,10 @@
 - **Silent No-Op Outside Attic**: If `.attic/attic.json` or `policies/boundaries.md` is missing from the workspace (including inside a `meta-project` repo with `.agents/`), `dispatch.py` immediately returns `{}` with exit code `0` and performs zero writes.
 - **Zero Workspace Writes**: `session-start`, `pre-tool-use`, `pre-invocation`, and `pre-compact` perform zero filesystem writes. Circuit Breaker state for `post-tool-use` / `post-tool-use-failure` lives strictly in `Path(tempfile.gettempdir()) / "meta-pc-corp-cb"`.
 
+### Global adapter first (OpenCode)
+
+The canonical OpenCode adapter scheme is **one global JS plugin per user** (`hooks/install.py install-global --harness opencode` → `~/.config/opencode/plugins/meta-pc-corp.js`). Attics carry the **local runtime only** (`.attic/scripts`, `.attic/skills`, `.attic/hooks`, `.attic/adapters`) plus their trust registration — re-installing the JS client plugin at every `init-attic` is not required. Co-installed global + per-attic client copies are evaluated exactly once in-process (the plugin's dedup guarantee), but the copies can drift: `install.py detect` (and `detect_installed_adapters`) report an owner-marked `adapter_copies` list with a `duplicate_verdict` of `NONE` / `SINGLE` / `DUPLICATE` plus an honest reason. Migration is **consent-gated and never deletes**: `update_attic.py apply --migrate-adapters` (or `init_attic.py --migrate-adapters`) quarantines the per-attic client copy under `.attic/runtime/deprecated-adapters/` with a provenance sidecar when exactly one managed v2 global adapter is canonical; foreign (unowned) copies or multiple managed globals fail closed with `REFUSED_AMBIGUOUS`.
+
 ## Supported Events & Behavior
 
 - **`session-start`**: Evaluates `policies/access.md`, inspects workspace state, open `PROBE` count, stale `source-recipe` paths, and memory compaction status, injecting a compact digest (`<= 4000` chars) with `Read .attic/index.md before exploring the workspace.`

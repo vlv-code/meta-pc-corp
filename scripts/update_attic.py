@@ -58,16 +58,20 @@ try:
         MANIFEST_RELPATH,
         OPENCODE_CLIENT_PLUGIN_RELPATH,
         PRODUCT_PACKAGE_NAME,
+        adapter_topology_view,
         build_delivery_manifest,
         collect_delivery_items,
+        detect_installed_adapters,
         expected_opencode_client_plugin_text,
         is_managed_relpath as _delivery_is_managed_relpath,
+        migrate_duplicate_adapters,
         read_installed_manifest,
         register_trusted_attic,
         render_manifest_json,
         trust_status,
         verify_manifest_integrity,
     )
+    from scripts._diag import installation_view
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
     from scripts.check_access import evaluate_session_access, parse_access_policy
@@ -115,16 +119,20 @@ except ImportError:
         MANIFEST_RELPATH,
         OPENCODE_CLIENT_PLUGIN_RELPATH,
         PRODUCT_PACKAGE_NAME,
+        adapter_topology_view,
         build_delivery_manifest,
         collect_delivery_items,
+        detect_installed_adapters,
         expected_opencode_client_plugin_text,
         is_managed_relpath as _delivery_is_managed_relpath,
+        migrate_duplicate_adapters,
         read_installed_manifest,
         register_trusted_attic,
         render_manifest_json,
         trust_status,
         verify_manifest_integrity,
     )
+    from scripts._diag import installation_view
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
     from scripts.check_access import evaluate_session_access, parse_access_policy
@@ -799,7 +807,7 @@ def check_update(
                 ),
             }
         )
-    return {
+    check_result: dict[str, object] = {
         "status": status,
         "changed_files": changed_files,
         "added_files": added_files,
@@ -823,6 +831,35 @@ def check_update(
         },
         **_trust_migration_surface(target_res, status, model_access=model_access, model_notices=m_notices),
     }
+    # A37 W1: additive global-first adapter topology + DUPLICATE_ADAPTERS
+    # notice (check stays READ-ONLY — migration runs only in apply with the
+    # explicit --migrate-adapters consent flag).
+    check_result["adapter_topology"] = adapter_topology_view(
+        detect_installed_adapters(target_res)
+    )
+    if check_result["adapter_topology"]["duplicate_verdict"] == "DUPLICATE":
+        notices_list = check_result.setdefault("migration_notices", [])
+        notices_list.append(
+            {
+                "code": "DUPLICATE_ADAPTERS",
+                "path": OPENCODE_CLIENT_PLUGIN_RELPATH,
+                "message": (
+                    f"{check_result['adapter_topology']['duplicate_reason']} "
+                    "Consent-gated migration: apply --migrate-adapters quarantines "
+                    "per-attic client copies under .attic/runtime/deprecated-adapters; "
+                    "nothing is auto-deleted and ambiguous topologies fail closed."
+                ),
+            }
+        )
+    # A37 W3: unified installation view (ADDITIVE). Check's own probes (trust
+    # surface, declared-model access preflight, build comparison) supply the
+    # tool-component evidence; anything it did not probe stays NOT_CHECKED.
+    check_result["installation_view"] = installation_view(
+        target_res,
+        package_source=pkg,
+        probed=_check_view_probed(check_result, probe_model, probe_endpoint),
+    )
+    return check_result
 
 
 def _rollback_applied(
@@ -849,6 +886,108 @@ def _rollback_applied(
                 dest.unlink()
 
 
+def _check_view_probed(
+    check_result: dict[str, object],
+    probe_model: str | None,
+    probe_endpoint: str | None,
+) -> dict[str, Any]:
+    """A37 W3: map ``check_update``'s own probe outputs to view components.
+
+    Only what check ACTUALLY probed this invocation becomes evidence; anything
+    else stays absent and the shared builder reports it honestly as NOT_CHECKED.
+    """
+    probed: dict[str, Any] = {}
+    split = check_result.get("status_split") or {}
+    client_state = str(split.get("client_adapter") or "")
+    if client_state == "INSTALLED":
+        probed["hooks"] = {
+            "status": "OK",
+            "evidence": "client adapter state INSTALLED (trust migration surface)",
+        }
+    elif client_state:
+        probed["hooks"] = {
+            "status": "ACTION_REQUIRED",
+            "evidence": f"client adapter state {client_state}",
+        }
+    model_access = str(split.get("model_access") or "")
+    if model_access == "OK":
+        probed["model_access"] = {
+            "status": "OK",
+            "evidence": f"declared model {probe_model!r} preflight OK under the deployed access policy",
+        }
+    elif model_access in ("PARTIAL", "DENY"):
+        probed["model_access"] = {
+            "status": "ACTION_REQUIRED",
+            "evidence": f"model/endpoint access probe: {model_access}",
+        }
+    elif model_access:
+        probed["model_access"] = {
+            "status": "NOT_CHECKED",
+            "evidence": "no --probe-model declared",
+        }
+    if probe_endpoint:
+        notices = check_result.get("migration_notices") or []
+        endpoint_denied = any(
+            str(n.get("code")) == "ENDPOINT_NOT_ALLOWED"
+            for n in notices
+            if isinstance(n, dict)
+        )
+        probed["endpoint_access"] = {
+            "status": "ACTION_REQUIRED" if endpoint_denied else "OK",
+            "evidence": f"endpoint {probe_endpoint!r} evaluated during the access probe",
+        }
+    source_build = check_result.get("source_build_id")
+    installed_build = check_result.get("installed_build_id")
+    if source_build and installed_build and source_build == installed_build:
+        probed["runtime_compatibility"] = {
+            "status": "OK",
+            "evidence": f"source build_id == installed build_id ({source_build})",
+        }
+    elif source_build and installed_build:
+        probed["runtime_compatibility"] = {
+            "status": "ACTION_REQUIRED",
+            "evidence": (
+                f"source build {source_build} differs from installed "
+                f"{installed_build} — update available"
+            ),
+        }
+    else:
+        probed["runtime_compatibility"] = {
+            "status": "NOT_CHECKED",
+            "evidence": "build metadata incomplete",
+        }
+    return probed
+
+
+def _post_adapter_topology(
+    result: dict[str, object],
+    target_res: Path,
+    migrate_adapters: bool,
+    package_source: Path | None = None,
+) -> dict[str, object]:
+    """A37 W1: additive adapter topology; migration ONLY with explicit consent.
+
+    Runs after every successful apply path (including the UP_TO_DATE early
+    return); refusal paths never reach here — a refused apply migrates nothing
+    (fail closed). The migration itself re-detects the topology and enforces
+    the consent/ambiguity rules inside ``migrate_duplicate_adapters``.
+
+    A37 W3: with ``package_source`` the additive unified installation view is
+    attached; apply probes no hooks/model/endpoint components itself, so those
+    stay honestly NOT_CHECKED in the apply view.
+    """
+    result["adapter_topology"] = adapter_topology_view(
+        detect_installed_adapters(target_res)
+    )
+    if migrate_adapters:
+        result["adapter_migration"] = migrate_duplicate_adapters(target_res, consent=True)
+    if package_source is not None:
+        result["installation_view"] = installation_view(
+            target_res, package_source=package_source
+        )
+    return result
+
+
 def apply_update(
     target: Path,
     source_repo: Path,
@@ -857,6 +996,7 @@ def apply_update(
     write_log: dict[str, object] | None = None,
     check_report: dict[str, object] | None = None,
     register_trust: bool = False,
+    migrate_adapters: bool = False,
 ) -> dict[str, object]:
     """Verify the source, then snapshot, journal, and atomically update ONLY
     .attic/scripts/ and .attic/skills/.
@@ -921,7 +1061,7 @@ def apply_update(
             return stale
 
     if not plan:
-        return {
+        up_to_date: dict[str, object] = {
             "status": "UP_TO_DATE",
             "updated_files": [],
             "added_files": [],
@@ -932,8 +1072,9 @@ def apply_update(
             "re_planned": check_report is None,
             **_trust_migration_surface(target_res, "UP_TO_DATE"),
         }
+        return _post_adapter_topology(up_to_date, target_res, migrate_adapters, package_source=pkg)
 
-    return _apply_update_locked(
+    result = _apply_update_locked(
         target_res,
         plan,
         changed_files,
@@ -944,6 +1085,10 @@ def apply_update(
         source_repo=Path(source_repo).resolve(),
         check_report=check_report,
     )
+    if str(result.get("status", "")).startswith("REFUSED"):
+        # A refused apply migrates NOTHING (fail closed) — topology/view keys stay absent.
+        return result
+    return _post_adapter_topology(result, target_res, migrate_adapters, package_source=pkg)
 
 
 @workspace_lock
@@ -2421,6 +2566,15 @@ def main(argv: list[str] | None = None) -> int:
                 "user trust registry during apply (the plugin noops for "
                 "untrusted roots until registered)",
             )
+            p.add_argument(
+                "--migrate-adapters",
+                action="store_true",
+                help="A37 W1: operator consent to the managed duplicate-adapter "
+                "migration during apply — quarantines per-attic client copies under "
+                ".attic/runtime/deprecated-adapters when a managed v2 global adapter "
+                "is canonical (never deletes; foreign copies and ambiguous topologies "
+                "fail closed)",
+            )
 
     p_rest = sub.add_parser("restore", help="Restore managed framework files from an update journal")
     p_rest.add_argument("--journal", required=True, help="Path to .attic/reports/update-<stamp>.json")
@@ -2541,6 +2695,7 @@ def main(argv: list[str] | None = None) -> int:
                         target, Path(args.source), confirm=bool(args.confirm_write),
                         write_log=write_log, check_report=check_report,
                         register_trust=bool(args.register_trust),
+                        migrate_adapters=bool(args.migrate_adapters),
                     )
                     result.update(write_log)
         elif args.command == "migrate-plan":

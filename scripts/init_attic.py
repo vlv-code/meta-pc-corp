@@ -29,10 +29,12 @@ try:
     )
     from scripts._delivery import (
         MANIFEST_RELPATH,
+        adapter_topology_view,
         build_delivery_manifest,
         collect_delivery_items,
         detect_installed_adapters,
         is_product_package,
+        migrate_duplicate_adapters,
         read_installed_manifest,
         read_normalized_payload,
         register_trusted_attic,
@@ -40,6 +42,7 @@ try:
         sha256_bytes,
         verify_manifest_integrity,
     )
+    from scripts._diag import installation_view
     from scripts.build_index import build_index
     from scripts.check_access import (
         AccessPolicy,
@@ -68,10 +71,12 @@ except ImportError:
     )
     from scripts._delivery import (
         MANIFEST_RELPATH,
+        adapter_topology_view,
         build_delivery_manifest,
         collect_delivery_items,
         detect_installed_adapters,
         is_product_package,
+        migrate_duplicate_adapters,
         read_installed_manifest,
         read_normalized_payload,
         register_trusted_attic,
@@ -79,6 +84,7 @@ except ImportError:
         sha256_bytes,
         verify_manifest_integrity,
     )
+    from scripts._diag import installation_view
     from scripts.build_index import build_index
     from scripts.check_access import (
         AccessPolicy,
@@ -742,6 +748,7 @@ def _init_write_phase_inner(
     client_config_dir: Path | None = None,
     session_compatibility: dict[str, Any] | None = None,
     detected_adapters: dict[str, Any] | None = None,
+    migrate_adapters: bool = False,
     _fail_stage: str | None = None,
 ) -> dict[str, object]:
     """Locked write phase for fresh init and non-updating re-init."""
@@ -1240,6 +1247,98 @@ def _init_write_phase_inner(
             "note": guard_note,
         }
 
+        # A37 W1: global-first adapter topology (ADDITIVE keys). Detection is
+        # read-only and always surfaces; the migration step is consent-gated
+        # (--migrate-adapters) and never runs on a dry run or an unverified
+        # init (fail closed). Nothing is auto-deleted — quarantine only.
+        post_topology = detect_installed_adapters(
+            target_path if target_path.is_dir() else None,
+            client_config_dir=client_config_dir,
+        )
+        adapter_topology = adapter_topology_view(post_topology)
+        adapter_notices: list[dict[str, str]] = []
+        if adapter_topology["duplicate_verdict"] == "DUPLICATE":
+            adapter_notices.append(
+                {
+                    "code": "DUPLICATE_ADAPTERS",
+                    "message": (
+                        f"{adapter_topology['duplicate_reason']} "
+                        "Consent-gated migration: re-run init with --migrate-adapters "
+                        "(or update_attic.py apply --migrate-adapters) to quarantine "
+                        "per-attic client copies; nothing is auto-deleted and ambiguous "
+                        "topologies fail closed."
+                    ),
+                }
+            )
+        adapter_migration: dict[str, Any] | None = None
+        if migrate_adapters:
+            if final_status == "OK" and not dry_run:
+                adapter_migration = migrate_duplicate_adapters(
+                    target_path,
+                    client_config_dir=client_config_dir,
+                    consent=True,
+                )
+            else:
+                adapter_migration = {
+                    "status": (
+                        "REFUSED_INIT_UNVERIFIED" if final_status != "OK" else "REFUSED_DRY_RUN"
+                    ),
+                    "reason": (
+                        "consented adapter migration requires a verified OK init "
+                        "and a non-dry run"
+                    ),
+                    "consent": True,
+                    "moved": [],
+                }
+
+        # A37 W3: unified installation view (ADDITIVE key). Init's own probes
+        # supply hooks / model_access / runtime_compatibility evidence;
+        # endpoint_access is not evaluated by init -> honestly NOT_CHECKED.
+        _init_probed: dict[str, Any] = {}
+        if hooks_result.get("verified"):
+            _init_probed["hooks"] = {
+                "status": "OK",
+                "evidence": "hooks installed and verified this run",
+            }
+        elif install_hooks and hooks_mode != "disabled":
+            _init_probed["hooks"] = {
+                "status": "ACTION_REQUIRED",
+                "evidence": "hook installation did not verify",
+            }
+        else:
+            _init_probed["hooks"] = {
+                "status": "NOT_CHECKED",
+                "evidence": "no hook installation requested this run",
+            }
+        if model_verified:
+            _init_probed["model_access"] = {
+                "status": "OK",
+                "evidence": f"active session model {current_model!r} verified against the deployed access policy",
+            }
+        elif current_model:
+            _init_probed["model_access"] = {
+                "status": "ACTION_REQUIRED",
+                "evidence": "active session model not verified under the deployed access policy",
+            }
+        else:
+            _init_probed["model_access"] = {
+                "status": "NOT_CHECKED",
+                "evidence": "no active model declared (--current-model omitted)",
+            }
+        if not update_available:
+            _init_probed["runtime_compatibility"] = {
+                "status": "OK",
+                "evidence": "deployed runtime matches the source package (no update available)",
+            }
+        else:
+            _init_probed["runtime_compatibility"] = {
+                "status": "ACTION_REQUIRED",
+                "evidence": "update available for the deployed runtime",
+            }
+        installation = installation_view(
+            target_path, package_source=repo_root, probed=_init_probed
+        )
+
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         report_rel = f"{ATTIC_DIR}/reports/init-{stamp}.json"
         report_payload: dict[str, Any] = {
@@ -1261,6 +1360,9 @@ def _init_write_phase_inner(
             "guard_status": guard_status,
             "update_available": update_available,
             "nonempty_target_confirmed": bool(nonempty_confirmed),
+            "adapter_topology": adapter_topology,
+            "adapter_notices": adapter_notices,
+            "installation_view": installation,
             **(write_log or {}),
         }
         if failure_reasons:
@@ -1270,6 +1372,8 @@ def _init_write_phase_inner(
             report_payload["update_hint"] = update_hint
         if trust_note:
             report_payload["trust_note"] = trust_note
+        if adapter_migration is not None:
+            report_payload["adapter_migration"] = adapter_migration
 
         atomic_write_text(
             target_path / report_rel,
@@ -1293,12 +1397,17 @@ def _init_write_phase_inner(
             "detected_adapters": detected_adapters,
             "update_available": update_available,
             "report_path": report_rel,
+            "adapter_topology": adapter_topology,
+            "adapter_notices": adapter_notices,
+            "installation_view": installation,
             "rc": final_rc,
         }
         if update_hint:
             result["update_hint"] = update_hint
         if trust_note:
             result["trust_note"] = trust_note
+        if adapter_migration is not None:
+            result["adapter_migration"] = adapter_migration
         if failure_reasons:
             result["reason"] = "; ".join(failure_reasons)
             result["next_step"] = "; ".join(next_steps)
@@ -1342,6 +1451,7 @@ def init_workspace(
     current_endpoint: str | None = None,
     allow_incompatible_model: bool = False,
     client_config_dir: Path | None = None,
+    migrate_adapters: bool = False,
     write_log: dict[str, object] | None = None,
     write_confirm: bool | None = None,
     _fail_stage: str | None = None,
@@ -1512,6 +1622,7 @@ def init_workspace(
             client_config_dir=client_config_dir,
             session_compatibility=session_compat,
             detected_adapters=detected_adapters,
+            migrate_adapters=migrate_adapters,
         )
 
     # Serialize ALL mutating init/re-init runs under the external target lock
@@ -1553,6 +1664,7 @@ def init_workspace(
                     client_config_dir=client_config_dir,
                     session_compatibility=session_compat,
                     detected_adapters=detected_adapters,
+                    migrate_adapters=migrate_adapters,
                     _fail_stage=_fail_stage,
                 )
 
@@ -1578,6 +1690,7 @@ def init_workspace(
             client_config_dir=client_config_dir,
             session_compatibility=session_compat,
             detected_adapters=detected_adapters,
+            migrate_adapters=migrate_adapters,
             _fail_stage=_fail_stage,
         )
 
@@ -1598,6 +1711,14 @@ def main(argv: list[str] | None = None) -> int:
         "--confirm-nonempty",
         action="store_true",
         help="Explicit consent to deploy into a NON-EMPTY target without attic markers",
+    )
+    parser.add_argument(
+        "--migrate-adapters",
+        action="store_true",
+        help="A37 W1: consent to the managed duplicate-adapter migration — "
+        "quarantines per-attic client copies under .attic/runtime/deprecated-adapters "
+        "when a managed v2 global adapter is canonical (never deletes; foreign copies "
+        "and ambiguous topologies fail closed)",
     )
     parser.add_argument(
         "--allow-nested",
@@ -1729,6 +1850,7 @@ def main(argv: list[str] | None = None) -> int:
             current_endpoint=args.current_endpoint,
             allow_incompatible_model=bool(args.allow_incompatible_model),
             client_config_dir=Path(args.client_config_dir) if args.client_config_dir else None,
+            migrate_adapters=bool(args.migrate_adapters),
             write_log=write_log or None,
             write_confirm=bool(args.confirm_write),
         )
