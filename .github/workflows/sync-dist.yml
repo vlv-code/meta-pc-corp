@@ -44,6 +44,12 @@
 # fail-closed before publish) — completes the weak_spots §3 A18 follow-up
 # ("root workflow running the product battery + audits"); sanction: operator
 # menu pick «CI-порт» on the A38-closeout direction menu. See the step comment.
+#
+# A40 bump (2026-12-28): actions/checkout@v4 -> @v7 and actions/setup-python@v5
+# -> @v7 (latest majors verified via gh api: v7.0.1 / v7.1.0; patch-level release
+# notes, no breaking change to the used inputs — ref/fetch-depth, python-version).
+# Clears the Node-20 deprecation notice (H16/I2 — pre-existing pins, not
+# A39-introduced). Sanction: operator word «делай» on the A39-closeout HELD list.
 # =============================================================================
 name: Sync dist branch
 
@@ -68,12 +74,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout main (distribution mirror) with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Pin one immutable revision
