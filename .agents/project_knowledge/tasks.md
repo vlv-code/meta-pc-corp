@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:52] **Assignment 35:** Assignment 35: A33 bridge skill-load classification wave - P0-1 mutation intent off bare-resources (tool_name/action semantics or patch payload; skill-load/read/question = READ with model-access + endpoint checks preserved), P0-2 regression tests via permission.evaluate, P0-3 audit other non-file OpenCode tools, P0-4 native OpenCode constraints preserved, P0-5 docs; TDD RED first
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 11:41] Step 169: A33 bridge skill-load classification wave - field report 2 (skill loads denied by write-gate on bare resources) -> TDD P0-1..P0-5; dev b57eda9 + main 54b43df; battery flip-history 3x transient + clean run4 15/15; gates 113/244; tally 776; digest c4690511; CI 52225712702 no-op; H9 sent
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 12:06] **Assignment 36:** Assignment 36: A34 import-apply wave - apply operator patch pair (dev 0cb62ca / main aed5183 bases) reconciled with A33: bridge.py hunk EXCLUDED (patch variant would fail-open unknown+resources and drop 2 skill names); landing bundle HELD as preview (operator choice); TDD pins for A32/A33 surfaces re-verified
   - plan: n/a
   - mode: route
@@ -53,6 +47,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 13:24] Step 171: A35 landing wave - rebuild gh-pages landing from held preview af24bf0 + A34 12-skill content + external review incorporation (hero value prop, scenarios table, philosophy + MP/MPC, quickstart honesty REFUSED_* notes, write-policy note, [ID] placeholder, compat honesty, harvest spotlight, 12 plain-language cards); dev 4595c7a + gh-pages 6bdfcfa blob-identity EXACT; live served bytes == blob EXACT; battery 16/16 @388.55s (first launch misfire corrected, disclosed); gates 117/248 CLEAN; tally 788; digest unchanged d6f7c8e2; pixel leg desktop RU / mobile+menu / desktop EN; H11 sent
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:29] **Assignment 38:** Assignment 38: A36 release wave - v1.5.0 (operator word «делай новый релиз»): version bump 1.4.2->1.5.0 across manifests/pins (dev + main pair), gates + battery, conventional commit + annotated tag v1.5.0 + GitHub Release with notes (A31-A35 waves) + zip asset per A31 precedent, guardian H12, closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 15:52] Step 172: A36 release wave - v1.5.0: version bump across four manifests + integrity pin 1.4.2->1.5.0 (Red-Zone, 1-line sanction) + annotated tag v1.5.0 + GitHub Release + zip asset from main fceb9e0; dev cbd8d07; digest continuity d6f7c8e2 EXACT -> 49ed7f56 (86 files) two-sided; battery run1 pin flip -> isolated 6/6 -> run2 16/16 @450.20s clean; gates 117/248 CLEAN; tally 788; CI 52259943336 no-op; H12 sent
 
 ---
 

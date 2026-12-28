@@ -899,3 +899,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:20] Step 168: A32 trust-migration wave - field report 1.3.1->1.4.2 triage VERIFIED (trust init-only, verify/inspect blind, plugin noop untrusted, UP_TO_DATE blind stop, endpoint deny correct-but-unwarned) -> TDD P0-1..P0-5 + status split; dev 9c6b910 + main aed5183; battery 14/14; gates 112/243; tally 767; digest f24c0a1f; H8 sent
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:52] **Assignment 35:** Assignment 35: A33 bridge skill-load classification wave - P0-1 mutation intent off bare-resources (tool_name/action semantics or patch payload; skill-load/read/question = READ with model-access + endpoint checks preserved), P0-2 regression tests via permission.evaluate, P0-3 audit other non-file OpenCode tools, P0-4 native OpenCode constraints preserved, P0-5 docs; TDD RED first
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 11:41] Step 169: A33 bridge skill-load classification wave - field report 2 (skill loads denied by write-gate on bare resources) -> TDD P0-1..P0-5; dev b57eda9 + main 54b43df; battery flip-history 3x transient + clean run4 15/15; gates 113/244; tally 776; digest c4690511; CI 52225712702 no-op; H9 sent
