@@ -34,6 +34,7 @@ from scripts._delivery import (  # noqa: E402
     render_opencode_client_plugin,
     trust_status,
 )
+from scripts._diag import installation_view  # noqa: E402
 from scripts._workpolicy import (  # noqa: E402
     WORK_WRITE_ENV,
     parse_work_policy,
@@ -752,6 +753,7 @@ def _verify_result(
     identity_info: dict[str, Any] | None = None,
     client_loader_verified: str = "not_checked",
     trust_info: dict[str, Any] | None = None,
+    target_root: Path | None = None,
 ) -> dict[str, object]:
     result: dict[str, object] = {
         "harness": h,
@@ -769,6 +771,51 @@ def _verify_result(
         # (plugin.js silently noops for untrusted attics: guard INACTIVE).
         result["trust"] = trust_info
         result["overall"] = "ACTION_REQUIRED" if not trust_info.get("registered") else "PASS"
+    if target_root is not None:
+        # A37 W3: unified installation view (ADDITIVE key). Verify's own probes
+        # supply hooks / model_access / runtime_compatibility evidence only;
+        # endpoint_access is not probed here -> the builder reports it honestly
+        # as NOT_CHECKED (never a silent OK).
+        probed: dict[str, dict[str, Any]] = {}
+        if checks:
+            failed_checks = sum(1 for v in checks.values() if v is not True)
+            if failed_checks == 0:
+                probed["hooks"] = {
+                    "status": "OK",
+                    "evidence": f"{len(checks)} verify checks passed (config-shape + live dry-run probes)",
+                }
+            else:
+                probed["hooks"] = {
+                    "status": "ACTION_REQUIRED",
+                    "evidence": f"{failed_checks} of {len(checks)} verify checks failed",
+                }
+        if "access_policy" in checks:
+            if checks["access_policy"]:
+                probed["model_access"] = {
+                    "status": "OK",
+                    "evidence": "probe identity local/attic-verify allowed under the deployed access policy (preflight + probes ran)",
+                }
+            else:
+                probed["model_access"] = {
+                    "status": "ACTION_REQUIRED",
+                    "evidence": "access-policy preflight failed — live probes were not run",
+                }
+        syntax_ok = bool(checks.get("syntax"))
+        v2_ok = bool(checks.get("v2_api", True))
+        if syntax_ok or "v2_api" in checks:
+            bits: list[str] = []
+            bits.append("dispatch+bridge compile OK" if syntax_ok else "runtime adapter compile failed")
+            if h == "opencode":
+                bits.append(
+                    "OpenCode V2 contract present"
+                    if checks.get("v2_api")
+                    else "legacy V1 export detected"
+                )
+            probed["runtime_compatibility"] = {
+                "status": "OK" if syntax_ok and v2_ok else "ACTION_REQUIRED",
+                "evidence": "; ".join(bits),
+            }
+        result["installation_view"] = installation_view(target_root, probed=probed)
     if identity_info is not None:
         # O2/D4 G3: additive identity-disclosure payload (absent when the
         # config was missing/unparseable — nothing was analyzed).
@@ -969,7 +1016,7 @@ def verify_harness(
                 f"deployed access policy is malformed or missing: {policy.parse_error}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root)
         access_probe = evaluate_session_access(policy, harness=h, model=_PROBE_MODEL)
         if str(access_probe.get("decision")) != "allow":
             checks["access_policy"] = False
@@ -978,7 +1025,7 @@ def verify_harness(
                 f"by the deployed access policy: {access_probe.get('reason')}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root)
         checks["access_policy"] = True
 
         # Probe 1: session-start
@@ -1053,7 +1100,7 @@ def verify_harness(
         if not checks["bash_git_push_block"]:
             errors.append(f"bash git push expected (rc={exp_rc5}, {exp_dec5!r}), got (rc={rc5}, {dec5!r}) {err5}")
 
-    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info)
+    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root)
 
 
 def _reconfigure_streams() -> None:

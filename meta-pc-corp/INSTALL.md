@@ -80,6 +80,10 @@ All 12 skills use attic-scoped names (`init-attic`, `scan-attic`, `import-attic`
 | **OpenCode (v2.5.1+)** | Copy/link package into client storage and register `skills/`; optional global plugin via `python "<package-root>/hooks/install.py" install-global --harness opencode` | Global OpenCode adapter is **trust-gated** and silent outside trusted attics (zero Python spawns in ordinary folders; no hardcoded attic paths) |
 | **Unknown / Base CLI** | Place the unpacked release archive in a user tools directory and run `check_package.py` | Full local CLI works without client plugins (`Base Fallback Mode`); state clearly if native hooks are unsupported |
 
+### Global OpenCode adapter first (one JS plugin per user)
+
+Install the OpenCode adapter **once per user** (`hooks/install.py install-global --harness opencode`); attics then carry the local runtime + trust registration only, and `init-attic` does not need to re-render a per-attic JS client copy. When a global and a per-attic client copy coexist, `install.py detect` flags the topology (`duplicate_verdict: DUPLICATE`); the consent-gated migration (`update_attic.py apply --migrate-adapters` or `init_attic.py --migrate-adapters`) quarantines the per-attic copy under `.attic/runtime/deprecated-adapters/` — it never deletes files, and foreign copies or ambiguous topologies fail closed. Details: `hooks/README.md` § "Global adapter first (OpenCode)".
+
 ---
 
 ## Stage 2 — Creating an Attic Later (`init-attic`)

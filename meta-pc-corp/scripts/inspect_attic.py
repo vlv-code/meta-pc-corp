@@ -26,6 +26,7 @@ try:
         trust_status,
         verify_manifest_integrity,
     )
+    from scripts._diag import installation_view
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
         WORK_WRITE_ENV,
@@ -47,6 +48,7 @@ except ImportError:
         trust_status,
         verify_manifest_integrity,
     )
+    from scripts._diag import installation_view
     from scripts._workpolicy import (
         WORK_POLICY_RELPATH,
         WORK_WRITE_ENV,
@@ -1133,6 +1135,62 @@ def inspect_workspace(
             "requires init consent (--confirm-nonempty)"
         )
 
+    # A37 W3: unified installation view (ADDITIVE key). Inspect's own
+    # read-only diagnostics supply hooks / model_access / endpoint_access /
+    # runtime_compatibility evidence; anything it did not probe stays
+    # NOT_CHECKED (honest) via the shared builder.
+    _hooks_diag_status = str((diagnostics.get("hooks") or {}).get("status", ""))
+    if _hooks_diag_status == "verified":
+        _hooks_probed = {"status": "OK", "evidence": "hooks diagnostic: verified (read-only)"}
+    elif _hooks_diag_status in ("failed", "unsupported"):
+        _hooks_probed = {
+            "status": "ACTION_REQUIRED",
+            "evidence": f"hooks diagnostic: {_hooks_diag_status}",
+        }
+    else:
+        _hooks_probed = {
+            "status": "NOT_CHECKED",
+            "evidence": f"hooks diagnostic: {_hooks_diag_status or 'unknown'}",
+        }
+    _model_diag_status = str(model_diag.get("status", ""))
+    if _model_diag_status == "verified":
+        _model_probed = {
+            "status": "OK",
+            "evidence": f"model {model_diag.get('model_evaluated')!r} evaluated against the deployed access policy: allow",
+        }
+    elif _model_diag_status == "failed":
+        _model_probed = {
+            "status": "ACTION_REQUIRED",
+            "evidence": f"model evaluated denied: {model_diag.get('reason')}",
+        }
+    else:
+        _model_probed = {
+            "status": "NOT_CHECKED",
+            "evidence": "no --model supplied; probe identity is never substituted here",
+        }
+    _view_probed: dict[str, Any] = {"hooks": _hooks_probed, "model_access": _model_probed}
+    if model_diag.get("endpoint_checked"):
+        _view_probed["endpoint_access"] = {
+            "status": "OK",
+            "evidence": "endpoint evaluated against the deployed access-policy allowlist",
+        }
+    _update_diag_status = str(update_diag.get("status", ""))
+    if _update_diag_status == "verified":
+        _view_probed["runtime_compatibility"] = {
+            "status": "OK",
+            "evidence": f"installed build_id {update_diag.get('installed_build_id')} == source build_id",
+        }
+    elif update_diag.get("update_available"):
+        _view_probed["runtime_compatibility"] = {
+            "status": "ACTION_REQUIRED",
+            "evidence": "source build differs from the installed runtime — update available",
+        }
+    else:
+        _view_probed["runtime_compatibility"] = {
+            "status": "NOT_CHECKED",
+            "evidence": "no source package supplied for comparison",
+        }
+
     out_payload: dict[str, object] = {
         "state": state,
         "target": target_res.as_posix(),
@@ -1145,6 +1203,9 @@ def inspect_workspace(
         "workability": workability,
         "manifest_integrity": manifest_info,
         "diagnostics": diagnostics,
+        "installation_view": installation_view(
+            target_res, package_source=source_repo, probed=_view_probed
+        ),
         "structural_drift": structural_drift_inventory(
             target_res, source_repo=source_repo
         ),
