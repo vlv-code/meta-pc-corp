@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 15:58] **Assignment 32:** A30 menu execution (operator «делай»): bot-identity workflow fix + EMAIL waiver (632fd1a/e88126b DONE) + release v1.4.2 (tag/notes/zip asset/run-test) + cleanups (registry orphans 2475 DONE, refs/original DONE, KEPT temps + zz-a26/27/28 pending, probe dir+key pending) + D2 pixel leg; hive E3 HELD (standing-OFF, needs explicit scope)
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 16:07] Step 166: A30 menu execution - bot-identity fix + waiver (632fd1a/e88126b), release v1.4.2 (tag @ e88126b, asset e24864df, run-test from extraction), cleanups (registry 2475 orphans, refs/original x3, zz-a26/27/28), D2 pixel 4 captures, post-H6 deletions; H6 PASS; hive E3 HELD
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 17:27] **Assignment 33:** Assignment 33: A31 review-fixes wave - apply operator-supplied review-fixes patch pair (dev 17 / main 12 files, bases 6bf4592/4ed4d7b): OpenCode V2 loader verification + force_ask merge rank + init model-preflight docs/site + journaled update stale-check; gates + battery + main pair + gh-pages republish + CI + guardian H7 + closeout
   - plan: n/a
   - mode: route
@@ -53,6 +47,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:20] Step 168: A32 trust-migration wave - field report 1.3.1->1.4.2 triage VERIFIED (trust init-only, verify/inspect blind, plugin noop untrusted, UP_TO_DATE blind stop, endpoint deny correct-but-unwarned) -> TDD P0-1..P0-5 + status split; dev 9c6b910 + main aed5183; battery 14/14; gates 112/243; tally 767; digest f24c0a1f; H8 sent
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 10:52] **Assignment 35:** Assignment 35: A33 bridge skill-load classification wave - P0-1 mutation intent off bare-resources (tool_name/action semantics or patch payload; skill-load/read/question = READ with model-access + endpoint checks preserved), P0-2 regression tests via permission.evaluate, P0-3 audit other non-file OpenCode tools, P0-4 native OpenCode constraints preserved, P0-5 docs; TDD RED first
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 11:41] Step 169: A33 bridge skill-load classification wave - field report 2 (skill loads denied by write-gate on bare resources) -> TDD P0-1..P0-5; dev b57eda9 + main 54b43df; battery flip-history 3x transient + clean run4 15/15; gates 113/244; tally 776; digest c4690511; CI 52225712702 no-op; H9 sent
 
 ---
 

@@ -884,3 +884,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 15:46] Step 165: A29 personalization wave - direct apply (5596cb8 dev / 4ed4d7b main), modules GREEN tally 753, gates 111/242, battery run2 13/13 after W7/W11 transient discriminator, digest 07ba06c1, CI no-op, hygiene fixes ride
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 15:58] **Assignment 32:** A30 menu execution (operator «делай»): bot-identity workflow fix + EMAIL waiver (632fd1a/e88126b DONE) + release v1.4.2 (tag/notes/zip asset/run-test) + cleanups (registry orphans 2475 DONE, refs/original DONE, KEPT temps + zz-a26/27/28 pending, probe dir+key pending) + D2 pixel leg; hive E3 HELD (standing-OFF, needs explicit scope)
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-25 16:07] Step 166: A30 menu execution - bot-identity fix + waiver (632fd1a/e88126b), release v1.4.2 (tag @ e88126b, asset e24864df, run-test from extraction), cleanups (registry 2475 orphans, refs/original x3, zz-a26/27/28), D2 pixel 4 captures, post-H6 deletions; H6 PASS; hive E3 HELD
