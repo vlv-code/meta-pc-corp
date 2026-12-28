@@ -589,6 +589,26 @@ def is_trusted_attic(target_root: Path) -> bool:
     return _canonical_key(target_root) in attics
 
 
+def trust_status(target_root: Path) -> dict[str, Any]:
+    """Diagnostic view of the trust registry entry for ``target_root`` (A32 P0-1).
+
+    Additive surface for inspect/verify/update: reports registration state,
+    the registry path in play, and the stored provenance. Never mutates and
+    never grants trust — a MISSING entry is reported, not repaired.
+    """
+    reg = _load_trust_registry()
+    attics = reg.get("attics")
+    entry = attics.get(_canonical_key(target_root)) if isinstance(attics, dict) else None
+    entry = entry if isinstance(entry, dict) else {}
+    harnesses = entry.get("harnesses")
+    return {
+        "registered": bool(entry),
+        "registry": trust_registry_path().as_posix(),
+        "trusted_at": entry.get("trusted_at"),
+        "harnesses": list(harnesses) if isinstance(harnesses, list) else [],
+    }
+
+
 def list_trusted_attics() -> list[dict[str, Any]]:
     reg = _load_trust_registry()
     if reg.get("_corrupt"):
@@ -941,6 +961,7 @@ __all__ = [
     "render_opencode_client_plugin",
     "sha256_bytes",
     "trust_registry_path",
+    "trust_status",
     "unregister_trusted_attic",
     "verify_manifest_integrity",
     "verify_source_inventory",

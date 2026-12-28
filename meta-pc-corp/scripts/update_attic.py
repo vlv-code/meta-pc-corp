@@ -63,12 +63,14 @@ try:
         expected_opencode_client_plugin_text,
         is_managed_relpath as _delivery_is_managed_relpath,
         read_installed_manifest,
+        register_trusted_attic,
         render_manifest_json,
+        trust_status,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
-    from scripts.check_access import parse_access_policy
+    from scripts.check_access import evaluate_session_access, parse_access_policy
     from scripts.inspect_attic import (
         MIGRATION_GITIGNORE_LINES,
         MIGRATION_INTENT_RELPATH,
@@ -118,12 +120,14 @@ except ImportError:
         expected_opencode_client_plugin_text,
         is_managed_relpath as _delivery_is_managed_relpath,
         read_installed_manifest,
+        register_trusted_attic,
         render_manifest_json,
+        trust_status,
         verify_manifest_integrity,
     )
     from scripts._workpolicy import authorize_write, write_log_fragment
     from scripts.build_index import build_index
-    from scripts.check_access import parse_access_policy
+    from scripts.check_access import evaluate_session_access, parse_access_policy
     from scripts.inspect_attic import (
         MIGRATION_GITIGNORE_LINES,
         MIGRATION_INTENT_RELPATH,
@@ -572,7 +576,150 @@ def _legacy_delivery_components(target_res: Path) -> list[dict[str, Any]]:
     return out
 
 
-def check_update(target: Path, source_repo: Path) -> dict[str, object]:
+def _attic_hooks_mode(target_res: Path) -> str:
+    """Deployed hooks-mode as recorded in .attic/attic.json (absent == optional)."""
+    try:
+        data = json.loads((target_res / ATTIC_DIR / "attic.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return "optional"
+    mode = data.get("hooks_mode")
+    return mode if isinstance(mode, str) and mode else "optional"
+
+
+def _client_adapter_state(target_res: Path) -> str:
+    path = target_res / OPENCODE_CLIENT_PLUGIN_RELPATH
+    if not path.is_file():
+        return "MISSING"
+    return "INSTALLED" if _is_owned_client_adapter_file(path) else "FOREIGN"
+
+
+def _probe_harness(target_res: Path) -> str:
+    if (target_res / OPENCODE_CLIENT_PLUGIN_RELPATH).is_file():
+        return "opencode"
+    if (target_res / ".claude" / "settings.json").is_file():
+        return "zcode"
+    if (target_res / ".codex" / "hooks.json").is_file():
+        return "codex"
+    return "opencode"
+
+
+def _model_access_probe(
+    target_res: Path,
+    probe_model: str | None,
+    probe_endpoint: str | None,
+) -> tuple[str, list[dict[str, str]]]:
+    """A32 P0-3: declared-identity compatibility preflight (read-only).
+
+    The server side cannot OBSERVE the live client identity; the operator
+    declares what their client presents (--probe-model / --probe-endpoint)
+    and the deployed policy is evaluated against it BEFORE guard activation
+    turns a mismatch into a runtime self-lockout (loopback-only corp-strict
+    denies any presented provider endpoint).
+    """
+    if not probe_model and not probe_endpoint:
+        return "not_checked", []
+    if not probe_model or not probe_endpoint:
+        return "not_checked", [
+            {"code": "PROBE_INCOMPLETE",
+             "message": "model-access probe needs BOTH --probe-model and --probe-endpoint"}
+        ]
+    try:
+        policy = parse_access_policy(target_res / "policies" / "access.md")
+    except OSError as exc:
+        return "DENY", [{"code": "ACCESS_POLICY_UNREADABLE", "message": str(exc)}]
+    if policy.parse_error:
+        return "DENY", [{"code": "ACCESS_POLICY_MALFORMED", "message": policy.parse_error}]
+    harness = _probe_harness(target_res)
+    notices: list[dict[str, str]] = []
+    model_d = evaluate_session_access(policy, harness=harness, model=probe_model)
+    if model_d.get("decision") != "allow":
+        notices.append({"code": "MODEL_NOT_ALLOWED", "message": str(model_d.get("reason"))})
+        return "DENY", notices
+    endpoint_d = evaluate_session_access(
+        policy, harness=harness, model=probe_model, endpoint=probe_endpoint
+    )
+    if endpoint_d.get("decision") != "allow":
+        notices.append({"code": "ENDPOINT_NOT_ALLOWED", "message": str(endpoint_d.get("reason"))})
+        return "PARTIAL", notices
+    return "OK", notices
+
+
+def _trust_migration_surface(
+    target_res: Path,
+    status: str,
+    *,
+    model_access: str = "not_checked",
+    model_notices: list[dict[str, str]] | None = None,
+) -> dict[str, object]:
+    """A32 P0-1/P0-2/P0-4: additive trust-migration surface for check/apply.
+
+    Reports trust registration state, the migration notices a pre-1.4.2 attic
+    needs (plugin.js silently noops for untrusted roots), the seven-field
+    status split with an honest OVERALL, and the preserved hooks-mode.
+    Never mutates the workspace or the registry.
+    """
+    trust = trust_status(target_res)
+    hooks_mode = _attic_hooks_mode(target_res)
+    client_state = _client_adapter_state(target_res)
+    inventory = structural_drift_inventory(target_res)
+    installed_manifest = verify_manifest_integrity(target_res)
+    workspace_ok = (
+        not inventory["missing_components"]
+        and not inventory["gitignore_missing_lines"]
+        and not installed_manifest.get("missing")
+        and not installed_manifest.get("modified")
+    )
+    notices: list[dict[str, str]] = []
+    if not trust["registered"]:
+        notices.append({
+            "code": "TRUST_NOT_REGISTERED",
+            "message": (
+                "no trust registry entry for this attic: the OpenCode client "
+                "plugin noops for untrusted roots (guard INACTIVE, not deny); "
+                "register with operator consent via "
+                "update_attic.py apply --register-trust"
+            ),
+        })
+    notices.extend(model_notices or [])
+    guard = (
+        "ACTIVE"
+        if trust["registered"] and hooks_mode != "disabled" and client_state == "INSTALLED"
+        else "INACTIVE"
+    )
+    overall = (
+        "ACTION_REQUIRED"
+        if (
+            not trust["registered"]
+            or model_access in ("DENY", "PARTIAL")
+            or client_state in ("MISSING", "FOREIGN")
+            or not workspace_ok
+        )
+        else "OK"
+    )
+    return {
+        "trust": {**trust, "registered_after": trust["registered"]},
+        "migration_notices": notices,
+        "hooks_mode_preserved": hooks_mode,
+        "status_split": {
+            "framework": status,
+            "workspace": "HEALTHY" if workspace_ok else "DRIFT",
+            "client_adapter": client_state,
+            "client_loader": "not_checked",
+            "trust": "REGISTERED" if trust["registered"] else "MISSING",
+            "model_access": model_access,
+            "guard": guard,
+            "overall": overall,
+        },
+    }
+
+
+def check_update(
+    target: Path,
+    source_repo: Path,
+    *,
+    probe_model: str | None = None,
+    probe_endpoint: str | None = None,
+) -> dict[str, object]:
     """Read-only SHA-256 comparison of managed framework files.
 
     v1.3 U1: the source is resolved and its managed composition verified
@@ -596,6 +743,7 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
         return {"status": "ERROR", "reason": str(exc)}
 
     status = "UPDATE_AVAILABLE" if (changed_files or added_files) else "UP_TO_DATE"
+    model_access, m_notices = _model_access_probe(target_res, probe_model, probe_endpoint)
     inventory = structural_drift_inventory(target_res)
     installed_manifest = verify_manifest_integrity(target_res)
     source_manifest = build_delivery_manifest(pkg)
@@ -635,6 +783,7 @@ def check_update(target: Path, source_repo: Path) -> dict[str, object]:
             "gitignore_missing_lines": inventory["gitignore_missing_lines"],
             "intent_declared": inventory["intent_declared"],
         },
+        **_trust_migration_surface(target_res, status, model_access=model_access, model_notices=m_notices),
     }
 
 
@@ -669,6 +818,7 @@ def apply_update(
     confirm: bool = False,
     write_log: dict[str, object] | None = None,
     check_report: dict[str, object] | None = None,
+    register_trust: bool = False,
 ) -> dict[str, object]:
     """Verify the source, then snapshot, journal, and atomically update ONLY
     .attic/scripts/ and .attic/skills/.
@@ -695,6 +845,11 @@ def apply_update(
     pattern — an honest notice, not a silent re-plan).
     """
     target_res = Path(target).resolve()
+    if register_trust:
+        # A32 P0-2: the flag IS the operator consent; registration is a
+        # user-profile operation, independent of the workspace Write-Policy
+        # gate below (which governs workspace mutations only).
+        register_trusted_attic(target_res)
     # s4 (library enforcement, Assignment 4): the Write-Policy gate is enforced
     # HERE, fail-closed — a bare call refuses under deny before any verification
     # or mutation (the CLI keeps its own gate-before-lock and passes confirm
@@ -734,6 +889,7 @@ def apply_update(
             "journal_path": None,
             "source_resolved": str(pkg),
             "re_planned": check_report is None,
+            **_trust_migration_surface(target_res, "UP_TO_DATE"),
         }
 
     return _apply_update_locked(
@@ -890,6 +1046,7 @@ def _apply_update_locked(
         "journal_path": journal_rel,
         "source_resolved": source_resolved,
         "re_planned": re_planned,
+        **_trust_migration_surface(target_res, "UPDATED"),
     }
     if client_adapter_updates:
         out_res["client_reload_note"] = (
@@ -2182,6 +2339,17 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--source", required=True, help="Source meta-pc-corp repository directory")
         p.add_argument("--target", "--root", dest="target", default=None, help="Target attic workspace")
         p.add_argument("--json", action="store_true", help="Emit JSON output")
+        if cmd_name == "check":
+            p.add_argument(
+                "--probe-model",
+                default=None,
+                help="A32 P0-3: declared live model identifier for the compatibility preflight (used with --probe-endpoint)",
+            )
+            p.add_argument(
+                "--probe-endpoint",
+                default=None,
+                help="A32 P0-3: declared provider endpoint the live client presents for the compatibility preflight",
+            )
         if cmd_name == "apply":
             p.add_argument(
                 "--confirm-write",
@@ -2198,6 +2366,13 @@ def main(argv: list[str] | None = None) -> int:
                 "write and refuses with REFUSED_STALE_CHECK (zero mutations) on "
                 "any drift. Without it, apply executes its own plan and reports "
                 "re_planned=true (the meta-project RE-PLANNED pattern).",
+            )
+            p.add_argument(
+                "--register-trust",
+                action="store_true",
+                help="A32 P0-2: operator consent to register this attic in the "
+                "user trust registry during apply (the plugin noops for "
+                "untrusted roots until registered)",
             )
 
     p_rest = sub.add_parser("restore", help="Restore managed framework files from an update journal")
@@ -2283,7 +2458,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "check":
-            result = check_update(target, Path(args.source))
+            result = check_update(
+                target, Path(args.source),
+                probe_model=args.probe_model, probe_endpoint=args.probe_endpoint,
+            )
         elif args.command == "apply":
             # v1.2 §B (s2): Write-Policy gate on the CLI apply surface, BEFORE
             # any mutation (activation: engages when policies/work.md exists).
@@ -2315,6 +2493,7 @@ def main(argv: list[str] | None = None) -> int:
                     result = apply_update(
                         target, Path(args.source), confirm=bool(args.confirm_write),
                         write_log=write_log, check_report=check_report,
+                        register_trust=bool(args.register_trust),
                     )
                     result.update(write_log)
         elif args.command == "migrate-plan":
