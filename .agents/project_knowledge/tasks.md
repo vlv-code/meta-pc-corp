@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:19] **Assignment 42:** A40 micro-wave - operator word «делай» on the A39-closeout HELD list, TWO actionable items: (1) action-version bump in sync-dist.yml (checkout@v4->v7, setup-python@v5->v7; latest majors verified via gh api: v7.0.1/v7.1.0, patch-level release notes, no breaking changes to used inputs; kills the Node-20 deprecation notice; Red-Zone sanctioned by «делай»); (2) %TEMP% residual cleanup (411+ wave artifacts; retention: registry backup + digest script; inventory-first, counts disclosed; host-state, no repo commit carries it); then live-run verification + H17 + closeout. NOT taken: hive E3 (still needs scope), preview bundle, sibling landing
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:38] Step 179: A40 CI-hygiene micro-wave closeout
-
 - [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 20:01] **Assignment 43:** E3 hive wave (backlog E3-A1, v1.3 finale) - operator word «делай» on the A40-closeout HELD line = wave GO + the settled declaration (registry backup REMOVED 71922B, a31-digest.py + manifest retained). Recon ALREADY DONE 2026-12-21 (h-04019f9ac77f -> h-b81eb83a8c92, spot-check PASS): C-contour complete for zero-network exercisability; gap map = no exchange driver / no local-hive fixture generator / privacy pins exist as GATES not scenario TESTS / no metrics instrumentation / --push-verdict remote-shape UNKNOWN phase-2-verified; K1-K5 recommendations drafted (K1c hybrid admin-execution recommended). PENDING: K1-K5 adjudication menu -> phase-2 kickoff routed to dev-lead per E1/E2 precedent. Hive stays OFF: local test Hive = bare repos/fixtures ONLY, NO network; push_policy enablement = fixture attics OS-temp synthetic ONLY (templates stay disabled; product tree untouched)
   - plan: n/a
   - mode: route
@@ -70,6 +64,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - next: RED: write tests/test_registry_sandbox.py (3 pins) + canary discriminator pre-wiring (packet-suggested test_trust_migration + demonstrated polluter test_acceptance_e2e); then helper + wiring; executor: dev-lead
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:58] Step 182: A42 closeout - registry self-sandboxing verified at wave-end: canaries 0, battery 24/24, gates green, RESULT packet sent
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:26] Step 183: A42 registry self-sandboxing closeout
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:31] **Assignment 46:** A43 release wave v1.5.1 - operator word «делай релиз 1.5.1» (A36/v1.5.0 precedent): two-stage dev bump (commit 1: version+product_version 1.5.0->1.5.1 in four manifests + test_integrity pin 1.5.0->1.5.1 Red-Zone sanctioned by the explicit version word, A36 pattern; commit 2: build_id := prefix12(commit 1) in four manifests — W4 semantics «12-hex build marker of the release commit», regex-only pin so no extra Red-Zone) -> battery 24/24 on committed tree + gates (walk 130/tracked 261 counts, check_package version+versioning) -> main pair (4 manifests flat, COMPLETE-pair rule) push main first then dev -> CI true no-op -> annotated tag v1.5.1 on the dev release commit (A36 shape: tag message = wave summary + battery + digest) -> zip via git archive from the main mirror commit (dist-clean) -> gh release create «meta-pc-corp 1.5.1» with A36-template notes (New in 1.5.1: credentials mechanism A41, four-parameter versioning W4, adapter topology+consent-gated migration W1, unified diagnostics W3 + _diag floor A38, session-isolation pins W2 test-only, docs/skill hints) -> release-state gates in isolated worktree (H12) -> digest continuity 0bde29c4 -> new -> H20 -> closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:58] Step 184: A43 release wave v1.5.1 closeout
 
 ---
 

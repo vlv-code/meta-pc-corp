@@ -944,3 +944,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:05] Step 178: A39 CI privacy-gate wave closeout
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:19] **Assignment 42:** A40 micro-wave - operator word «делай» on the A39-closeout HELD list, TWO actionable items: (1) action-version bump in sync-dist.yml (checkout@v4->v7, setup-python@v5->v7; latest majors verified via gh api: v7.0.1/v7.1.0, patch-level release notes, no breaking changes to used inputs; kills the Node-20 deprecation notice; Red-Zone sanctioned by «делай»); (2) %TEMP% residual cleanup (411+ wave artifacts; retention: registry backup + digest script; inventory-first, counts disclosed; host-state, no repo commit carries it); then live-run verification + H17 + closeout. NOT taken: hive E3 (still needs scope), preview bundle, sibling landing
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:38] Step 179: A40 CI-hygiene micro-wave closeout
