@@ -23,6 +23,7 @@ try:
         detect_installed_adapters,
         is_product_package,
         read_normalized_payload,
+        survey_hook_migration,
         trust_status,
         verify_manifest_integrity,
     )
@@ -31,6 +32,7 @@ try:
         WORK_POLICY_RELPATH,
         WORK_WRITE_ENV,
         parse_work_policy,
+        resolve_maintenance_mode,
         resolve_work_policy,
     )
     from scripts.build_index import collect_book_state
@@ -45,6 +47,7 @@ except ImportError:
         detect_installed_adapters,
         is_product_package,
         read_normalized_payload,
+        survey_hook_migration,
         trust_status,
         verify_manifest_integrity,
     )
@@ -53,6 +56,7 @@ except ImportError:
         WORK_POLICY_RELPATH,
         WORK_WRITE_ENV,
         parse_work_policy,
+        resolve_maintenance_mode,
         resolve_work_policy,
     )
     from scripts.build_index import collect_book_state
@@ -466,27 +470,44 @@ def structural_drift_inventory(
             write_policy_info = {
                 "state": "inactive",
                 "reason": "policies/work.md absent — gate inactive",
+                # A45-W2: an absent book keeps the legacy inactive semantics —
+                # NO automatic authority; the mode is shown SEPARATELY.
+                "maintenance_mode": "manual",
+                "maintenance_mode_error": None,
             }
         else:
             spec = parse_work_policy(work_path)
             resolved = resolve_work_policy(spec)
+            mode_info = {
+                "maintenance_mode": resolve_maintenance_mode(spec),
+                "maintenance_mode_error": spec.mode_error,
+            }
             if resolved is None:
                 write_policy_info = {
                     "state": "inactive",
                     "reason": "policies/work.md absent — gate inactive",
+                    **mode_info,
                 }
             elif resolved == "deny" and spec.policy_error is not None:
                 write_policy_info = {
                     "state": "invalid",
                     "reason": f"invalid work policy (fails closed to deny): {spec.policy_error}",
+                    **mode_info,
                 }
             else:
                 write_policy_info = {
                     "state": str(resolved),
                     "reason": f"deployed Write Policy: {resolved}",
+                    **mode_info,
                 }
     except (OSError, ValueError) as exc:
-        write_policy_info = {"state": "invalid", "reason": f"work policy probe failed: {exc}"}
+        write_policy_info = {
+            "state": "invalid",
+            "reason": f"work policy probe failed: {exc}",
+            # A45-W2: honest unknown — the mode could not be probed.
+            "maintenance_mode": None,
+            "maintenance_mode_error": "work policy probe failed — mode unknown",
+        }
         issues.append(f"work policy probe degraded: {exc}")
 
     ump_exposure: dict[str, object]
@@ -1208,6 +1229,13 @@ def inspect_workspace(
         ),
         "structural_drift": structural_drift_inventory(
             target_res, source_repo=source_repo
+        ),
+        # A45-W4 (report §6): the hook-migration report surfaces through
+        # inspect — READ-ONLY survey (parse-only, no stored command executed,
+        # no whole config printed); the migration itself runs ONLY via
+        # hooks/install.py migrate-hooks --apply with its separate approval.
+        "hooks_migration": survey_hook_migration(
+            target_res, client_config_dir=client_config_dir
         ),
     }
     if client_config_dir is not None:

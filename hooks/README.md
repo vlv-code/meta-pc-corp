@@ -57,6 +57,15 @@ python hooks/install.py verify --harness <harness> --target /path/to/attic --jso
 
 # Cleanly remove only meta-pc-corp entries (preserves user & meta-project hooks)
 python hooks/install.py uninstall --harness <harness> --target /path/to/attic
+
+# Migrate managed hook records after a move/upgrade of an old installation
+# (report-only default; --apply is the SEPARATE explicit approval — originals
+# saved under .attic/runtime/ (Git- and Hive-excluded), foreign hooks/order/
+# settings/interpreter/red_policy preserved, affected configs restored on
+# error, zero records on re-migration; missing runtimes propose canonical
+# restore first and are never rebound; adapter duplication stays the
+# separate update_attic.py apply --migrate-adapters consent mechanism)
+python hooks/install.py migrate-hooks --target /path/to/attic --dry-run --json
 ```
 
 Target config paths relative to `--target`:

@@ -231,6 +231,44 @@ def _walk_sorted_files(directory: Path) -> list[tuple[Path, str]]:
     return found
 
 
+def _render_work_policy_mode(template_text: str, mode: str) -> str:
+    """A45-W2: set the live Maintenance Mode directive in a freshly deployed
+    work.md (the init-time choice; existing books are NEVER rewritten — the
+    deploy loop skips existing files by construction).
+
+    Replaces the live directive line(s); inserts right after the Write Policy
+    line when absent; appends as a last resort. Template invariant: only the
+    LIVE directive line starts with the directive prefix (the documentation
+    section uses inline code, comments and fenced examples never match).
+    """
+    directive = f"Maintenance Mode: {mode}"
+    lines = template_text.replace("\r\n", "\n").split("\n")
+    has_live = any(
+        ln.strip().lower().startswith("maintenance mode:") for ln in lines
+    )
+    out: list[str] = []
+    replaced = False
+    inserted = False
+    for line in lines:
+        low = line.strip().lower()
+        if has_live:
+            if low.startswith("maintenance mode:"):
+                if not replaced:
+                    out.append(directive)
+                    replaced = True
+                # drop any additional (contradictory) live occurrences
+            else:
+                out.append(line)
+        else:
+            out.append(line)
+            if not inserted and low.startswith("write policy:"):
+                out.append(directive)
+                inserted = True
+    if not has_live and not inserted:
+        out.append(directive)
+    return "\n".join(out)
+
+
 def _render_access_policy(
     template_text: str,
     profile_name: str,
@@ -738,6 +776,7 @@ def _init_write_phase_inner(
     repo_root: Path,
     templates_dir: Path,
     access_content_override: str | None,
+    work_content_override: str | None = None,
     state_before: str,
     dry_run: bool,
     probe_host: bool,
@@ -851,7 +890,9 @@ def _init_write_phase_inner(
                     skipped_existing=skipped_existing,
                     created_hashes=created_hashes,
                     content_override=(
-                        access_content_override if dest_rel == "policies/access.md" else None
+                        access_content_override if dest_rel == "policies/access.md"
+                        else work_content_override if dest_rel == "policies/work.md"
+                        else None
                     ),
                 )
 
@@ -1414,6 +1455,17 @@ def _init_write_phase_inner(
             result["trust_note"] = trust_note
         if adapter_migration is not None:
             result["adapter_migration"] = adapter_migration
+        # A45-W2: the init-time mode choice is disclosed honestly — applied
+        # only when the book's work.md was freshly deployed this run.
+        result["maintenance_mode_applied"] = bool(
+            work_content_override is not None and "policies/work.md" in created_files
+        )
+        if work_content_override is not None and not result["maintenance_mode_applied"]:
+            result["maintenance_mode_note"] = (
+                "explicit maintenance mode not applied: policies/work.md already "
+                "exists — existing books are never rewritten at re-init; switch "
+                "modes exclusively via tune-attic (preview + rollback)"
+            )
         if failure_reasons:
             result["reason"] = "; ".join(failure_reasons)
             result["next_step"] = "; ".join(next_steps)
@@ -1452,6 +1504,7 @@ def init_workspace(
     install_hooks: bool = False,
     hooks_mode: str = "optional",
     red_policy: str = "ask",
+    maintenance_mode: str | None = None,
     register_trust: bool = True,
     current_model: str | None = None,
     current_endpoint: str | None = None,
@@ -1473,6 +1526,15 @@ def init_workspace(
       ``write_confirm`` is supplied.
     - Deploys the full autonomous runtime (``.attic/scripts/``, ``skills/``,
       ``hooks/``, ``adapters/``, ``manifest.json``) before binding hooks (W3).
+    - A45-W2: ``maintenance_mode`` carries the init-time Maintenance Mode
+      question — FLAG form by design (the --red-policy non-interactive
+      JSON-contract precedent; the verbatim operator question lives in the
+      init-attic skill, the flag carries the answer). Applied ONLY on a fresh
+      deploy (the template-copy loop never overwrites an existing file, so a
+      re-init can NEVER rewrite a book's policy); the choice is disclosed
+      honestly via ``maintenance_mode_applied`` / ``maintenance_mode_note``.
+      Absent -> the template default (manual); invalid values fail closed
+      with an ERROR dict before any write.
     - Verifies post-init state and never emits an unconditional ``OK`` (W5 #3).
     """
     target_path = Path(target).resolve()
@@ -1486,6 +1548,24 @@ def init_workspace(
             "error": f"unknown hooks_mode: {hooks_mode!r} (valid: {', '.join(VALID_HOOKS_MODES)})",
             "rc": 2,
         }
+
+    # A45-W2: fail closed on an unknown maintenance mode BEFORE any workspace
+    # write (house style: ERROR dict — same convention as hooks_mode / access
+    # profile; the CLI argparse choices guard the flag surface separately).
+    if maintenance_mode is not None:
+        from scripts._workpolicy import VALID_MAINTENANCE_MODES
+
+        if maintenance_mode not in VALID_MAINTENANCE_MODES:
+            return {
+                "status": "ERROR",
+                "target": target_path.as_posix(),
+                "harness": harness_name,
+                "error": (
+                    f"unknown maintenance_mode: {maintenance_mode!r} "
+                    "(valid: manual, automatic)"
+                ),
+                "rc": 2,
+            }
 
     # Fail closed on unknown access profiles BEFORE any workspace write.
     try:
@@ -1560,6 +1640,21 @@ def init_workspace(
                 "rc": 2,
             }
 
+    # A45-W2: the explicit Maintenance Mode choice rides the SAME deploy-time
+    # content-override mechanism as the access profile — applied only when the
+    # book's work.md is freshly created this run (existing books are never
+    # rewritten; the skip is disclosed in the result).
+    work_content_override: str | None = None
+    if maintenance_mode is not None:
+        work_src = templates_dir / "policies" / "work.md"
+        if templates_dir.is_dir() and work_src.is_file():
+            try:
+                work_content_override = _render_work_policy_mode(
+                    work_src.read_text(encoding="utf-8"), maintenance_mode
+                )
+            except (OSError, UnicodeDecodeError):
+                work_content_override = None  # honest fallback: template default (manual)
+
     detected_adapters = detect_installed_adapters(
         target_path if target_path.is_dir() else None,
         client_config_dir=client_config_dir,
@@ -1612,6 +1707,7 @@ def init_workspace(
             repo_root=repo_root,
             templates_dir=templates_dir,
             access_content_override=access_content_override,
+            work_content_override=work_content_override,
             state_before=state_before,
             dry_run=True,
             probe_host=probe_host,
@@ -1654,6 +1750,7 @@ def init_workspace(
                     repo_root=repo_root,
                     templates_dir=templates_dir,
                     access_content_override=access_content_override,
+            work_content_override=work_content_override,
                     state_before=state_locked,
                     dry_run=False,
                     probe_host=probe_host,
@@ -1680,6 +1777,7 @@ def init_workspace(
             repo_root=repo_root,
             templates_dir=templates_dir,
             access_content_override=access_content_override,
+            work_content_override=work_content_override,
             state_before=state_locked,
             dry_run=False,
             probe_host=probe_host,
@@ -1802,6 +1900,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Red-Zone hook policy when --install-hooks is passed (default: ask)",
     )
     parser.add_argument(
+        "--maintenance-mode",
+        default=None,
+        choices=("manual", "automatic"),
+        help="Maintenance Mode written on a FRESH init (absent -> template "
+             "default manual; existing books are never rewritten — switch "
+             "modes exclusively via tune-attic)",
+    )
+    parser.add_argument(
         "--no-trust-register",
         action="store_true",
         help="Skip registering the initialized attic in the user-profile trust registry",
@@ -1851,6 +1957,7 @@ def main(argv: list[str] | None = None) -> int:
             install_hooks=bool(args.install_hooks),
             hooks_mode=args.hooks_mode,
             red_policy=args.red_policy,
+            maintenance_mode=args.maintenance_mode,
             register_trust=not bool(args.no_trust_register),
             current_model=args.current_model,
             current_endpoint=args.current_endpoint,

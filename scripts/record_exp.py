@@ -653,7 +653,24 @@ def record_entry(
     # s4 (library enforcement, Assignment 4): Write-Policy gate INSIDE the library
     # mutator (fail-closed); general scope; the CLI keeps gate-before-lock and
     # passes confirm through.
-    auth = authorize_write(root_res, confirm=confirm, scope="general")
+    # A45-W3 (report §5 item 7): experience ADDITION is auto-eligible under
+    # automatic mode (validated addition only — migration/rotation stay
+    # flag-only). The mode is resolved here and RE-CHECKED inside the gate;
+    # with confirm=True the flag takes precedence; legacy/manual calls are
+    # byte-identical (_auto stays False).
+    _auto = False
+    if not confirm:
+        from scripts._workpolicy import (
+            WORK_POLICY_RELPATH,
+            parse_work_policy,
+            resolve_maintenance_mode,
+        )
+
+        _auto = (
+            resolve_maintenance_mode(parse_work_policy(root_res / WORK_POLICY_RELPATH))
+            == "automatic"
+        )
+    auth = authorize_write(root_res, confirm=confirm, scope="general", maintenance_auto=_auto)
     if not auth["allowed"]:
         return dict(auth["refusal"])
     relpath = KIND_TO_FILE[kind]
@@ -1314,7 +1331,25 @@ def main(argv: list[str] | None = None) -> int:
     # v1.2 §B (s2): Write-Policy gate — consulted BEFORE any mutation; a deny
     # refusal names the authorization path and performs zero mutations. The
     # gate engages when policies/work.md exists (activation rule, spec §2.2).
-    auth = authorize_write(root, confirm=bool(args.confirm_write))
+    # A45-W3 (report §5 item 7) + W5 CLI-parity discovery: under automatic
+    # mode the CLI ADDITION path routes through the SAME narrow
+    # auto-authorization as the library gate (validated addition only —
+    # migration stays flag-only in BOTH modes, pinned above); confirm=True
+    # keeps precedence; the mode is RE-CHECKED inside the gate (defense in
+    # depth); legacy/manual calls are byte-identical (_auto stays False).
+    _auto = False
+    if not bool(args.confirm_write):
+        from scripts._workpolicy import (
+            WORK_POLICY_RELPATH,
+            parse_work_policy,
+            resolve_maintenance_mode,
+        )
+
+        _auto = (
+            resolve_maintenance_mode(parse_work_policy(root / WORK_POLICY_RELPATH))
+            == "automatic"
+        )
+    auth = authorize_write(root, confirm=bool(args.confirm_write), maintenance_auto=_auto)
     if not auth["allowed"]:
         refusal = auth["refusal"]
         if args.json:

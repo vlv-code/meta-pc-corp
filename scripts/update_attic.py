@@ -68,6 +68,7 @@ try:
         read_installed_manifest,
         register_trusted_attic,
         render_manifest_json,
+        survey_hook_migration,
         trust_status,
         verify_manifest_integrity,
     )
@@ -129,6 +130,7 @@ except ImportError:
         read_installed_manifest,
         register_trusted_attic,
         render_manifest_json,
+        survey_hook_migration,
         trust_status,
         verify_manifest_integrity,
     )
@@ -859,6 +861,12 @@ def check_update(
         package_source=pkg,
         probed=_check_view_probed(check_result, probe_model, probe_endpoint),
     )
+    # A45-W4 (report §6): the hook-migration report surfaces through check —
+    # a READ-ONLY survey (parse-only, no stored command executed, no whole
+    # config printed). The migration itself runs ONLY via hooks/install.py
+    # migrate-hooks --apply with its separate explicit approval; the adapter
+    # duplication stays the separate --migrate-adapters consent mechanism.
+    check_result["hooks_migration"] = survey_hook_migration(target_res)
     return check_result
 
 

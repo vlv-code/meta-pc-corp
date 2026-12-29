@@ -42,6 +42,7 @@ from pathlib import Path
 
 __all__ = [
     "VALID_WRITE_POLICIES",
+    "VALID_MAINTENANCE_MODES",
     "VALID_WRITE_SCOPES",
     "WORK_WRITE_ENV",
     "WORK_WRITE_FLAG",
@@ -49,6 +50,7 @@ __all__ = [
     "WorkPolicySpec",
     "parse_work_policy",
     "resolve_work_policy",
+    "resolve_maintenance_mode",
     "authorize_write",
     "write_log_fragment",
     "classify_bash_mutation",
@@ -56,6 +58,13 @@ __all__ = [
 
 #: The only valid directive value today (fail-closed: anything else is an error).
 VALID_WRITE_POLICIES = frozenset({"deny"})
+
+#: A45-W2 (audit §3): the valid Maintenance Mode directive values. Absent ->
+#: ``manual``; a malformed/empty/repeated/contradictory/unknown directive
+#: BLOCKS automatic authority (fails closed to ``manual`` — a policy error is
+#: NEVER consent). The automatic option is opened to users only after the W3
+#: enforcement readiness (mechanism built in W2, exposed in W3).
+VALID_MAINTENANCE_MODES = frozenset({"manual", "automatic"})
 
 #: Authorization scopes (spec §2.3 + §5.4): general CLI mutators, the s3
 #: task-book seam (agent book pre-sanctioned, user book flag-only), plus the
@@ -77,14 +86,31 @@ _LINE_POLICY_RE = re.compile(
     r"^\s*(?:\*\*|__)?Write\s+Policy(?:\*\*|__)?\s*:\s*(.*)$",
     re.IGNORECASE,
 )
+# A45-W2: the Maintenance Mode directive — the SAME discipline as the Write
+# Policy block (fenced examples and prose comments never activate; the
+# purpose-built hyphenated HTML carrier form does — write-policy mirror).
+_HTML_MODE_RE = re.compile(
+    r"<!--\s*maintenance-mode\s*:\s*([^>]*?)\s*-->", re.IGNORECASE
+)
+_LINE_MODE_RE = re.compile(
+    r"^\s*(?:\*\*|__)?Maintenance\s+Mode(?:\*\*|__)?\s*:\s*(.*)$",
+    re.IGNORECASE,
+)
 
 
 @dataclasses.dataclass
 class WorkPolicySpec:
-    """Parsed ``policies/work.md`` directive (boundaries.md-style discipline)."""
+    """Parsed ``policies/work.md`` directive (boundaries.md-style discipline).
+
+    A45-W2: ``maintenance_mode`` / ``mode_error`` carry the optional
+    ``Maintenance Mode:`` directive — independent of the Write Policy parse
+    (a mode error never corrupts the write-policy verdict and vice versa).
+    """
 
     write_policy: str | None = None
     policy_error: str | None = None
+    maintenance_mode: str | None = None
+    mode_error: str | None = None
 
 
 def parse_work_policy(path: Path) -> WorkPolicySpec:
@@ -104,6 +130,7 @@ def parse_work_policy(path: Path) -> WorkPolicySpec:
         return WorkPolicySpec(write_policy=None, policy_error=f"unreadable work policy file: {exc}")
 
     directives: list[str] = []
+    mode_directives: list[str] = []
     fence_char: str | None = None
     fence_len = 0
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
@@ -120,23 +147,71 @@ def parse_work_policy(path: Path) -> WorkPolicySpec:
             continue
         for html_m in _HTML_POLICY_RE.finditer(line):
             directives.append(html_m.group(1).strip())
+        for html_m in _HTML_MODE_RE.finditer(line):
+            mode_directives.append(html_m.group(1).strip())
         line_no_html = _HTML_COMMENT_STRIP_RE.sub("", line)
+        mode_m = _LINE_MODE_RE.match(line_no_html)
+        if mode_m:
+            mode_directives.append(re.sub(r"\s+#.*$", "", mode_m.group(1)).strip())
         dir_m = _LINE_POLICY_RE.match(line_no_html)
         if dir_m:
             directives.append(re.sub(r"\s+#.*$", "", dir_m.group(1)).strip())
             continue
 
+    maintenance_mode, mode_error = _resolve_mode_fields(mode_directives)
     if len(directives) > 1:
         return WorkPolicySpec(
             write_policy=None,
             policy_error=f"duplicate or conflicting Write Policy directives ({len(directives)} found)",
+            maintenance_mode=maintenance_mode,
+            mode_error=mode_error,
         )
     if not directives:
-        return WorkPolicySpec(write_policy=None, policy_error="missing Write Policy directive")
+        return WorkPolicySpec(
+            write_policy=None,
+            policy_error="missing Write Policy directive",
+            maintenance_mode=maintenance_mode,
+            mode_error=mode_error,
+        )
     candidate = directives[0].strip().lower()
     if candidate not in VALID_WRITE_POLICIES:
-        return WorkPolicySpec(write_policy=None, policy_error=f"invalid Write Policy value: {directives[0]!r}")
-    return WorkPolicySpec(write_policy=candidate, policy_error=None)
+        return WorkPolicySpec(
+            write_policy=None,
+            policy_error=f"invalid Write Policy value: {directives[0]!r}",
+            maintenance_mode=maintenance_mode,
+            mode_error=mode_error,
+        )
+    return WorkPolicySpec(
+        write_policy=candidate,
+        policy_error=None,
+        maintenance_mode=maintenance_mode,
+        mode_error=mode_error,
+    )
+
+
+def _resolve_mode_fields(mode_directives: list[str]) -> tuple[str | None, str | None]:
+    """A45-W2: validate the collected Maintenance Mode directives.
+
+    Returns ``(maintenance_mode, mode_error)``. ABSENT is a clean state
+    (``(None, None)`` -> effective manual, no error — §3: absent directive and
+    install without an explicitly chosen mode both mean manual). EMPTY /
+    REPEATED / CONTRADICTORY / UNKNOWN set ``mode_error`` and withhold the
+    mode (automatic authority blocked — a policy error is NEVER consent).
+    """
+    if len(mode_directives) > 1:
+        return None, (
+            f"duplicate or conflicting Maintenance Mode directives "
+            f"({len(mode_directives)} found)"
+        )
+    if not mode_directives:
+        return None, None
+    raw = mode_directives[0]
+    candidate = raw.strip().lower()
+    if not candidate:
+        return None, "empty Maintenance Mode directive"
+    if candidate not in VALID_MAINTENANCE_MODES:
+        return None, f"invalid Maintenance Mode value: {raw!r}"
+    return candidate, None
 
 
 def resolve_work_policy(spec: WorkPolicySpec) -> str | None:
@@ -147,6 +222,20 @@ def resolve_work_policy(spec: WorkPolicySpec) -> str | None:
     if spec.policy_error is not None:
         return "deny"
     return spec.write_policy
+
+
+def resolve_maintenance_mode(spec: WorkPolicySpec) -> str:
+    """Resolve the effective Maintenance Mode; fail closed to ``manual``.
+
+    A45-W2 (§3): ``mode_error`` (empty/repeated/contradictory/unknown) BLOCKS
+    automatic authority — a policy error is NEVER consent. An absent directive
+    and an absent file both resolve to ``manual`` (legacy default, no
+    automatic authority). Enforcement of the automatic branch is W3; this
+    resolver is the single source for consumers (inspect, routes, authorize).
+    """
+    if spec.mode_error is not None:
+        return "manual"
+    return spec.maintenance_mode or "manual"
 
 
 # v1.3 U2 INFO-1: scope-aware flag defaults for scoped refusal reasons.
@@ -165,13 +254,15 @@ def authorize_write(
     confirm: bool = False,
     scope: str = "general",
     flag_name: str | None = None,
+    maintenance_auto: bool = False,
 ) -> dict[str, object]:
     """Gate decision for one mutation under the deployed Write Policy.
 
     Returns a dict with ``allowed``, ``active``, ``write_policy``,
-    ``authorization`` (``"flag"`` / ``"env"`` / ``"pre-sanctioned"`` / None),
-    ``policy_error`` and ``refusal`` (payload naming BOTH authorization
-    paths, emitted BEFORE any mutation). Scope semantics (spec §2.3/§5.4):
+    ``authorization`` (``"flag"`` / ``"env"`` / ``"pre-sanctioned"`` /
+    ``"maintenance-auto"`` / None), ``policy_error`` and ``refusal``
+    (payload naming BOTH authorization paths, emitted BEFORE any mutation).
+    Scope semantics (spec §2.3/§5.4):
     ``general`` = flag or env; ``agent-book`` = pre-sanctioned;
     ``user-book`` = explicit flag only (env deliberately insufficient);
     ``personalization-book`` (s5) = explicit flag only, same discipline.
@@ -183,6 +274,16 @@ def authorize_write(
     (mirroring the flags ``task_ledger``/``pref_ledger`` pass explicitly);
     ``general``/``agent-book`` keep ``--confirm-write``. An explicit value
     always wins.
+
+    A45-W3 (report §5 item 1) — ``maintenance_auto``: the ONE DECISION
+    SOURCE extension. Allowed ONLY inside verified profile procedures
+    (the apply_changes automatic branch, the record_exp validated addition);
+    the mode is RE-CHECKED here as defense in depth — a foreign CLI, input
+    JSON, task description, or file content can NEVER declare an operation
+    trusted (only the operator-sanctioned standing mode choice, set via the
+    init question or tune-attic, can). The general scope only: scoped books
+    keep their flag-only discipline (``maintenance_auto`` is ignored there).
+    Legacy calls (``maintenance_auto=False``) are byte-identical.
     """
     if scope not in VALID_WRITE_SCOPES:
         raise ValueError(f"unknown write scope: {scope!r}")
@@ -201,6 +302,44 @@ def authorize_write(
             "write_policy": None,
             "authorization": None,
             "policy_error": None,
+            "refusal": None,
+        }
+
+    if maintenance_auto and scope == "general":
+        mode = resolve_maintenance_mode(spec)
+        base: dict[str, object] = {
+            "allowed": False,
+            "active": True,
+            "write_policy": effective,
+            "authorization": None,
+            "policy_error": spec.policy_error,
+            "maintenance_mode": mode,
+            "refusal": None,
+        }
+        if mode != "automatic":
+            detail = (
+                f" (mode directive error: {spec.mode_error})" if spec.mode_error else ""
+            )
+            return {
+                **base,
+                "refusal": {
+                    "status": "REFUSED_WRITE_POLICY",
+                    "write_policy": effective,
+                    "reason": (
+                        f"Write Policy: {effective} — maintenance-auto refused: the "
+                        f"effective Maintenance Mode is '{mode}'{detail}; the automatic "
+                        "branch is unavailable and an integrity hash grants no rights — "
+                        f"use the manual approval path (per-call {WORK_WRITE_FLAG})"
+                    ),
+                    "rc": 1,
+                },
+            }
+        # An explicit per-call flag WINS the precedence — honest logging.
+        authorization = "flag" if confirm else "maintenance-auto"
+        return {
+            **base,
+            "allowed": True,
+            "authorization": authorization,
             "refusal": None,
         }
 
@@ -264,16 +403,23 @@ def write_log_fragment(auth: dict[str, object]) -> dict[str, object]:
     Empty when the gate is inactive — policy-free workspaces keep
     byte-identical results. When active, carries the honest-visibility
     keys: the deployed policy, whether an override was exercised, and its
-    source (flag / env / pre-sanctioned).
+    source (flag / env / pre-sanctioned / maintenance-auto).
+
+    A45-W3 (report §5 item 9): the maintenance-auto authorization carries
+    the effective mode additively — a computed hash is NOT proof of user
+    consent, and the mode record distinguishes it from flag/env/pre-sanctioned.
     """
     if not auth.get("active"):
         return {}
     authorization = auth.get("authorization")
-    return {
+    fragment: dict[str, object] = {
         "write_policy": auth.get("write_policy"),
         "write_override": authorization is not None,
         "write_authorization": authorization,
     }
+    if authorization == "maintenance-auto":
+        fragment["maintenance_mode"] = auth.get("maintenance_mode")
+    return fragment
 
 
 # -- bash mutation classifier (hooks layer, best-effort; spec §2.4) -------------

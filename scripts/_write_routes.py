@@ -37,11 +37,18 @@ from pathlib import Path
 from typing import Any
 
 from scripts._common import normalize_relpath
-from scripts._workpolicy import parse_work_policy, resolve_work_policy
+from scripts._workpolicy import (
+    parse_work_policy,
+    resolve_maintenance_mode,
+    resolve_work_policy,
+)
 from scripts.check_boundaries import classify_path, parse_boundaries
 
 ROUTE_SCHEMA = "write-route/1"
-MODE_LEGACY_MANUAL = "manual"  # legacy-effective; W2 adds Maintenance Mode parsing
+#: A45-W2: kept as the documented legacy fallback value — the route output
+#: ``mode`` is now RESOLVED per call (the effective Maintenance Mode); on a
+#: malformed directive the resolver fails closed to this same value.
+MODE_LEGACY_MANUAL = "manual"
 
 # --- decision vocabulary (advisory — never an authorization) ---------------
 DECISION_ALLOWED = "allowed"                        # policy gate adds no verdict
@@ -188,9 +195,21 @@ def decide_write_route(
     """
     root = Path(book_root).resolve()
     diagnostics: list[str] = []
+    wp_spec = parse_work_policy(root / "policies" / "work.md")
     if work_policy is None:
-        work_policy = resolve_work_policy(parse_work_policy(root / "policies" / "work.md"))
+        work_policy = resolve_work_policy(wp_spec)
     policy_active = work_policy == "deny"
+    # A45-W2 (§3): mode-resolving consumer — the route output mode = the
+    # EFFECTIVE Maintenance Mode; resolve_maintenance_mode fails closed to
+    # manual on a malformed directive (a policy error is NEVER consent).
+    # Mode resolution never grants: decisions stay route-shaped (W3 owns
+    # automatic enforcement).
+    mode = resolve_maintenance_mode(wp_spec)
+    if wp_spec.mode_error is not None:
+        diagnostics.append(
+            f"maintenance mode directive is invalid — automatic authority blocked "
+            f"(fails closed to manual): {wp_spec.mode_error}"
+        )
     spec = parse_boundaries(root / "policies" / "boundaries.md")
     action_norm = str(action or "").strip().lower()
 
@@ -257,7 +276,7 @@ def decide_write_route(
         "schema": ROUTE_SCHEMA,
         "operation": action_norm,
         "zone": zone_agg,
-        "mode": MODE_LEGACY_MANUAL,
+        "mode": mode,
         "direct_write": bool(direct_write),
         "route": str(dominant["route"]),
         "requires_confirmation": bool(dominant["requires_confirmation"]),
