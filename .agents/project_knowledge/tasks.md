@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:55] **Assignment 41:** A39 CI privacy-gate wave - operator-sanctioned CI-port (menu pick): add privacy gates (product walk + repo tracked) to sync-dist.yml as a fail-closed step before the mirror push; battery already CI-automated (verified 21/21 @37.85s in run 52279702507); Red-Zone .github/workflows/** sanctioned by the menu pick; local CI-context simulation + non-vacuity probe first, then push + first-run monitoring + guardian H16
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:05] Step 178: A39 CI privacy-gate wave closeout
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:19] **Assignment 42:** A40 micro-wave - operator word «делай» on the A39-closeout HELD list, TWO actionable items: (1) action-version bump in sync-dist.yml (checkout@v4->v7, setup-python@v5->v7; latest majors verified via gh api: v7.0.1/v7.1.0, patch-level release notes, no breaking changes to used inputs; kills the Node-20 deprecation notice; Red-Zone sanctioned by «делай»); (2) %TEMP% residual cleanup (411+ wave artifacts; retention: registry backup + digest script; inventory-first, counts disclosed; host-state, no repo commit carries it); then live-run verification + H17 + closeout. NOT taken: hive E3 (still needs scope), preview bundle, sibling landing
   - plan: n/a
   - mode: route
@@ -63,6 +57,19 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 10:16] Step 180: A41 credentials-input wave closeout
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 12:19] **Assignment 45:** A42 micro-wave - operator words «да» + «делай» on the A41-closeout two-item ask: (1) trust-registry orphan cleanup 21->0 backup-first (H18 INFO-1 guardian recommendation, A38/H15 precedent, atomic replace, schema preserved); (2) e2e self-sandboxing of META_PC_CORP_TRUST_REGISTRY in registering test modules (defense-in-depth so ANY direct invocation cannot pollute the shared registry) TDD-first: RED = structural pin + behavioural canary discriminator (direct invocation pollutes), GREEN = setUpModule/tearDownModule sandbox helper per registering module; scope audited statically; gates+battery+commit+CI+H19+closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 3 of 3 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:24] Step 181: A42 registry self-sandboxing - tests/_registry_sandbox.py helper + 17-module wiring (TDD: RED pin module + behavioural canary first), GREEN + canary sweep + battery 24 + gates 130/261
+  - goal: Direct unittest invocation cannot pollute the shared trust registry: helper install/restore per module (setUpModule/tearDownModule), 4 existing setups MERGED never shadowed, test_credentials whitelisted with honesty pin, test_integrity wired under the packet's operator-word sanction with disclosure
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: RED: write tests/test_registry_sandbox.py (3 pins) + canary discriminator pre-wiring (packet-suggested test_trust_migration + demonstrated polluter test_acceptance_e2e); then helper + wiring; executor: dev-lead
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:58] Step 182: A42 closeout - registry self-sandboxing verified at wave-end: canaries 0, battery 24/24, gates green, RESULT packet sent
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:26] Step 183: A42 registry self-sandboxing closeout
 
 ---
 

@@ -939,3 +939,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:16] Step 177: A38 micro-wave closeout
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:55] **Assignment 41:** A39 CI privacy-gate wave - operator-sanctioned CI-port (menu pick): add privacy gates (product walk + repo tracked) to sync-dist.yml as a fail-closed step before the mirror push; battery already CI-automated (verified 21/21 @37.85s in run 52279702507); Red-Zone .github/workflows/** sanctioned by the menu pick; local CI-context simulation + non-vacuity probe first, then push + first-run monitoring + guardian H16
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:05] Step 178: A39 CI privacy-gate wave closeout
