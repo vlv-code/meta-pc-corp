@@ -1,9 +1,9 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "meta-pc-corp",
-  "version": "1.5.1",
-  "product_version": "1.5.1",
-  "build_id": "bc3a98364d97",
+  "version": "1.5.2",
+  "product_version": "1.5.2",
+  "build_id": "5ec98df095db",
   "adapter_api_version": 2,
   "workspace_schema_version": 1,
   "description": "Zero-dependency corporate workstation agent attic (Чердак) framework: AGENTS.md manual, structured knowledge/tools/experience/workflows pages, triple-profile privacy gate, and multi-harness hooks.",
