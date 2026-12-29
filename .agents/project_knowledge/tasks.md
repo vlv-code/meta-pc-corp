@@ -45,12 +45,6 @@ Before starting work, every agent MUST review the active task list and, if neces
   - open: resumption trigger = operator's Linux attic build completed; then re-adjudicate K1 (admin-execution mode likely shifts: real Linux clients available → operator-run/live legs become feasible) and route phase-2 as a «hive-functionality test» wave per the reframe
   - next: none active — A41 credentials-patch wave is the live task; E3 waits for the Linux trigger
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:31] **Assignment 46:** A43 release wave v1.5.1 - operator word «делай релиз 1.5.1» (A36/v1.5.0 precedent): two-stage dev bump (commit 1: version+product_version 1.5.0->1.5.1 in four manifests + test_integrity pin 1.5.0->1.5.1 Red-Zone sanctioned by the explicit version word, A36 pattern; commit 2: build_id := prefix12(commit 1) in four manifests — W4 semantics «12-hex build marker of the release commit», regex-only pin so no extra Red-Zone) -> battery 24/24 on committed tree + gates (walk 130/tracked 261 counts, check_package version+versioning) -> main pair (4 manifests flat, COMPLETE-pair rule) push main first then dev -> CI true no-op -> annotated tag v1.5.1 on the dev release commit (A36 shape: tag message = wave summary + battery + digest) -> zip via git archive from the main mirror commit (dist-clean) -> gh release create «meta-pc-corp 1.5.1» with A36-template notes (New in 1.5.1: credentials mechanism A41, four-parameter versioning W4, adapter topology+consent-gated migration W1, unified diagnostics W3 + _diag floor A38, session-isolation pins W2 test-only, docs/skill hints) -> release-state gates in isolated worktree (H12) -> digest continuity 0bde29c4 -> new -> H20 -> closeout
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:58] Step 184: A43 release wave v1.5.1 closeout
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 14:33] **Assignment 47:** A44 wave = report W0+W1 (P0 pair, operator «да, ебашь» on the 2026-12-29 audit assignment «Обслуживание Чердака и надёжность хуков», base dev 6dc12ef = v1.5.1, product-identical to fresh dev): W0 REPRODUCTION-FIRST tests (F1: two OpenCode events + plain dispatch refusals; F3.2: three path states from report §2) -> W1 CLEAR REFUSALS (common route-decision function in _workpolicy.py or new _write_routes.py used by planner + both guards + skill hints; F1(a) hints in both handlers + chat-delivery check; F1(b) layer table into templates/policies/work.md — Red-Zone contact directed by the report + operator GO, disclosed; AGENTS.md + skills updates; fix ok/overall contradiction in install.py _verify_result; path-mismatch detection in verify). Operator annotations: live-installation W4 question = «пофиг, обновлять нужно будет» (report boundary stands until separate word); W5 two-books = temporary test books CONFIRMED. Future-API items (Maintenance Mode, --expect-hash, migrate-hooks) are PROPOSALS not mandates — out of this wave. Exit per report §7; battery+gates+H21+closeout
   - plan: n/a
   - mode: route
@@ -76,6 +70,12 @@ Before starting work, every agent MUST review the active task list and, if neces
   - open: n/a
   - next: Read source report §3/§4/§5/§6/§7 in full; survey W2 anchors (_workpolicy parse/resolve, init_attic flag pattern, inspect, tune machinery); then W2 RED
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 17:49] Step 190: A45 closeout - report program W2+W3+W4+W5 verified end-to-end (H22 PASS h-7be2e30becac, 0 MINOR/1 INFO/0 STOP); dispatcher cycle: RESULT reconciliation (tree stability proven - no latefix recurrence), committed-tree battery 28/28 @455.54s, gates walk 135 / tracked 266 / package OK, commit 642e13f (23 files +3287/-45), push, CI 52501603823 SUCCESS (mirror 862f25c, updates=20 = 23-3 tests), digest continuity EXACT 2fb5ac6a->8639deb5 (91), W5 archive independently cross-checked
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 21:48] **Assignment 49:** A46 wave = RELEASE v1.5.2 (operator «делай релиз 1.5.2»)
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 21:58] Step 191: A46 closeout - RELEASE v1.5.2 accepted (H23 PASS h-3babf7f51fcd, 0 MINOR/1 INFO/0 STOP); full publication cycle: two-stage bump 5ec98df+40b1d41 (build_id 5ec98df095db), battery 28/28 @530.74s + gates, CI 52544396353 SUCCESS (mirror 939d42f, updates=4), digest continuity EXACT 8639deb5->80360593 (91 MIRROR-EQUAL), tag v1.5.2 (object c3f47c9) peeled to 40b1d41, zip 124=91+33 dist-clean sha256 b2490de3 THREE-LEG IDENTICAL, GitHub Release published target main, published asset re-verified by my download leg
 
 ---
 
