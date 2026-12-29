@@ -13,6 +13,18 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# A42 registry self-sandboxing (H18 INFO-1): every direct invocation gets a
+# per-process temp trust registry — the shared user profile is never touched.
+import sys as _sys
+from pathlib import Path as _Path
+
+_A42_ROOT = _Path(__file__).resolve().parents[1]
+if str(_A42_ROOT) not in _sys.path:
+    _sys.path.insert(0, str(_A42_ROOT))
+from tests._registry_sandbox import install as _reg_install, restore as _reg_restore
+
+
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -26,6 +38,7 @@ _PREV_ATTIC_ALLOW_WRITE: str | None = None
 
 
 def setUpModule() -> None:
+    _reg_install()  # A42: FIRST line of the body (merge rule — never a second def)
     global _PREV_ATTIC_ALLOW_WRITE
     _PREV_ATTIC_ALLOW_WRITE = os.environ.get("ATTIC_ALLOW_WRITE")
     os.environ["ATTIC_ALLOW_WRITE"] = "1"
@@ -36,6 +49,7 @@ def tearDownModule() -> None:
         os.environ.pop("ATTIC_ALLOW_WRITE", None)
     else:
         os.environ["ATTIC_ALLOW_WRITE"] = _PREV_ATTIC_ALLOW_WRITE
+    _reg_restore()  # A42: LAST line of the body (merge rule)
 
 
 ALL_HARNESSES = (
