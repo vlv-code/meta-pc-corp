@@ -882,6 +882,111 @@ def _prune_empty_parents(directory: Path, stop_root: Path) -> None:
             break
 
 
+_AUTO_WRITE_KINDS = frozenset({
+    "knowledge_create", "knowledge_update", "workflow_create", "workflow_update",
+})
+
+
+def _auto_plan_classification(
+    plan_data: dict[str, Any],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """A45-W3 (§5 items 4-6): classify EVERY writes/deletes element for the
+    automatic branch — never trusting counts/op_kind/declared lists alone.
+
+    Returns ``(incomplete, ineligible)``:
+    - incomplete: an element missing its expected_before entry (completeness
+      is verified, never assumed);
+    - ineligible: elements requiring consent even under automatic mode —
+      promotion/catalog operations, bare deletions (a separate deletion never
+      becomes allowed via plan mechanics), and archive legs whose provenance
+      is unconfirmable (archived_from ↔ archived_to pairing + content
+      integrity: the archived copy must equal the source before-state).
+    Auto-eligible: knowledge/workflow creates+updates; paired, provenanced,
+    integrity-verified archive_item legs.
+    """
+    writes = plan_data.get("writes") if isinstance(plan_data.get("writes"), list) else []
+    deletes = plan_data.get("deletes") if isinstance(plan_data.get("deletes"), list) else []
+    expected_before = (
+        plan_data.get("expected_before")
+        if isinstance(plan_data.get("expected_before"), dict)
+        else {}
+    )
+
+    incomplete: list[dict[str, str]] = []
+    for coll, name in ((writes, "write"), (deletes, "delete")):
+        for item in coll:
+            if not isinstance(item, dict):
+                incomplete.append({"element": name, "path": "?", "reason": "malformed element"})
+                continue
+            path = str(item.get("path") or "")
+            if path not in expected_before:
+                incomplete.append(
+                    {"element": name, "path": path, "reason": "missing expected_before entry"}
+                )
+
+    # Archive pairing + content integrity (provenance confirmation).
+    archive_writes: dict[str, dict[str, Any]] = {}
+    for item in writes:
+        if isinstance(item, dict) and item.get("op_kind") == "archive_item":
+            archive_writes[str(item.get("path") or "")] = item
+    archive_deletes: dict[str, dict[str, Any]] = {}
+    for item in deletes:
+        if isinstance(item, dict) and item.get("op_kind") == "archive_item":
+            archive_deletes[str(item.get("path") or "")] = item
+
+    ineligible: list[dict[str, str]] = []
+    for item in writes:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("op_kind") or "")
+        path = str(item.get("path") or "")
+        if kind in _AUTO_WRITE_KINDS:
+            continue
+        if kind == "archive_item":
+            src = str(item.get("archived_from") or "")
+            delete = archive_deletes.get(src) if src else None
+            if delete is None:
+                ineligible.append({
+                    "element": "write", "path": path,
+                    "reason": "archive leg lacks confirmed provenance (archived_from paired with the delete)",
+                })
+                continue
+            if str(delete.get("archived_to") or "") != path:
+                ineligible.append({
+                    "element": "write", "path": path,
+                    "reason": "archive pair mismatch (archived_to does not name the archived copy)",
+                })
+                continue
+            src_sha = str(delete.get("before_sha256") or "")
+            if src_sha and _sha256_text(str(item.get("content", ""))) != src_sha:
+                ineligible.append({
+                    "element": "write", "path": path,
+                    "reason": "archive content integrity mismatch (copy != source)",
+                })
+            continue
+        ineligible.append({
+            "element": "write", "path": path,
+            "reason": f"operation '{kind}' requires consent under automatic mode",
+        })
+    for item in deletes:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("op_kind") or "")
+        path = str(item.get("path") or "")
+        archived_to = str(item.get("archived_to") or "")
+        if (
+            kind == "archive_item"
+            and archived_to in archive_writes
+            and archive_writes[archived_to].get("archived_from") == path
+        ):
+            continue  # paired, provenanced archival leg
+        ineligible.append({
+            "element": "delete", "path": path,
+            "reason": "a bare deletion never becomes allowed via plan mechanics — separate decision",
+        })
+    return incomplete, ineligible
+
+
 @workspace_lock
 def apply_change_plan(
     root: Path,
@@ -889,14 +994,64 @@ def apply_change_plan(
     *,
     confirm_hash: str,
     confirm: bool = False,
+    expect_hash: str | None = None,
     verify_recall_queries: list[str] | None = None,
     write_log: dict[str, object] | None = None,
 ) -> dict[str, Any]:
-    """Apply an operator-approved change plan atomically with journaled snapshots."""
+    """Apply an operator-approved change plan atomically with journaled snapshots.
+
+    A45-W3 (report §5 item 2): ``expect_hash`` is the AUTOMATIC-MODE
+    integrity check — a name WITHOUT any human-approval claim; the parameter
+    alone grants NO rights (the standing, operator-sanctioned mode choice +
+    the full validation chain are the authority). Under selected manual the
+    automatic branch is UNAVAILABLE (``REFUSED_MODE``). The manual path keeps
+    --confirm-hash + --confirm-write unchanged; the two hash parameters are
+    mutually exclusive (one plan, one approval semantics).
+    """
     root_res = Path(root).resolve()
-    auth = authorize_write(root_res, confirm=confirm, scope="general")
-    if not auth["allowed"]:
-        return dict(auth["refusal"])
+    expect = str(expect_hash or "").strip()
+    if expect:
+        if str(confirm_hash or "").strip():
+            return {
+                "status": "ERROR",
+                "reason": "--expect-hash and --confirm-hash are mutually exclusive (one plan, one approval semantics)",
+                "rc": 2,
+            }
+        # A45-W3 two-stage validation, stage 1 (early refusal kept): the mode
+        # check and the maintenance-auto authorization BEFORE plan parsing —
+        # a foreign CLI, input JSON, task description, or file content can
+        # never reach the apply machinery without the standing mode (the gate
+        # re-checks it as defense in depth).
+        from scripts._workpolicy import (
+            WORK_POLICY_RELPATH,
+            parse_work_policy,
+            resolve_maintenance_mode,
+        )
+
+        wp_spec = parse_work_policy(root_res / WORK_POLICY_RELPATH)
+        mode = resolve_maintenance_mode(wp_spec)
+        if mode != "automatic":
+            detail = (
+                f" (mode directive error: {wp_spec.mode_error})"
+                if wp_spec.mode_error else ""
+            )
+            return {
+                "status": "REFUSED_MODE",
+                "maintenance_mode": mode,
+                "reason": (
+                    f"automatic branch unavailable: effective Maintenance Mode is '{mode}'{detail}"
+                    " — --expect-hash grants no rights; use the manual approval path"
+                    " (--confirm-hash + --confirm-write)"
+                ),
+                "rc": 1,
+            }
+        auth = authorize_write(root_res, confirm=False, scope="general", maintenance_auto=True)
+        if not auth["allowed"]:
+            return dict(auth["refusal"])
+    else:
+        auth = authorize_write(root_res, confirm=confirm, scope="general")
+        if not auth["allowed"]:
+            return dict(auth["refusal"])
     if write_log is None:
         write_log = write_log_fragment(auth)
 
@@ -911,13 +1066,50 @@ def apply_change_plan(
             "reason": "plan file integrity check failed (plan_hash mismatch)",
             "rc": 1,
         }
-    if str(confirm_hash or "").strip() != actual_hash:
+    if expect:
+        if expect != actual_hash:
+            return {
+                "status": "REFUSED_HASH_MISMATCH",
+                "expected": actual_hash,
+                "reason": "--expect-hash does not match the plan integrity hash",
+                "rc": 1,
+            }
+    elif str(confirm_hash or "").strip() != actual_hash:
         return {
             "status": "REFUSED_HASH_MISMATCH",
             "expected": actual_hash,
             "reason": "--confirm-hash does not match the approved plan_hash",
             "rc": 1,
         }
+
+    # A45-W3 (report §5 items 4-6): classify EVERY actual effect BEFORE any
+    # snapshot/write — completeness first, then auto-eligibility. The manual
+    # path is untouched: the classification runs only under the automatic
+    # branch (expect present, mode verified automatic above).
+    if expect:
+        incomplete, ineligible = _auto_plan_classification(plan_data)
+        if incomplete:
+            return {
+                "status": "REFUSED_PLAN_INCOMPLETE",
+                "incomplete": incomplete,
+                "reason": (
+                    "expected_before completeness check failed — every writes/deletes"
+                    " element must carry its before-state entry (verified, never assumed)"
+                ),
+                "rc": 1,
+            }
+        if ineligible:
+            return {
+                "status": "REFUSED_MIXED_PLAN",
+                "ineligible": ineligible,
+                "reason": (
+                    "automatic maintenance requires a fully eligible plan; the listed"
+                    " elements require consent — a mixed plan is NEVER auto-applied whole"
+                    " and NEVER trimmed: create a separate plan per group"
+                    " (new composition -> new plan)"
+                ),
+                "rc": 1,
+            }
 
     writes = plan_data.get("writes")
     deletes = plan_data.get("deletes")
@@ -1310,7 +1502,20 @@ def main(argv: list[str] | None = None) -> int:
     p_app = sub.add_parser("apply", help="Apply an approved hashed plan under Write Policy + workspace lock")
     p_app.add_argument("--root", default=None, help="Attic workspace root")
     p_app.add_argument("--plan", required=True, help="Path to plan JSON created by plan / plan-knowledge / plan-bundle")
-    p_app.add_argument("--confirm-hash", required=True, help="Approved plan_hash binding consent to this exact plan")
+    p_app.add_argument(
+        "--confirm-hash",
+        default=None,
+        help="Approved plan_hash binding consent to this exact plan (manual approval path)",
+    )
+    p_app.add_argument(
+        "--expect-hash",
+        default=None,
+        help=(
+            "Automatic-mode integrity check of the plan hash (A45-W3). A NAME WITHOUT "
+            "human-approval claim — it grants NO rights: the book's standing Maintenance "
+            "Mode must be 'automatic'. Mutually exclusive with --confirm-hash."
+        ),
+    )
     p_app.add_argument("--confirm-write", action="store_true", help="Per-call Write-Policy authorization")
     p_app.add_argument(
         "--verify-recall",
@@ -1392,6 +1597,26 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(res, as_json=args.json)
 
     if args.command == "apply":
+        confirm_hash = str(args.confirm_hash or "").strip()
+        expect_hash = str(args.expect_hash or "").strip()
+        if confirm_hash and expect_hash:
+            return _emit(
+                {
+                    "status": "ERROR",
+                    "reason": "--expect-hash and --confirm-hash are mutually exclusive (one plan, one approval semantics)",
+                    "rc": 2,
+                },
+                as_json=args.json,
+            )
+        if not confirm_hash and not expect_hash:
+            return _emit(
+                {
+                    "status": "ERROR",
+                    "reason": "one of --confirm-hash (manual approval) or --expect-hash (automatic-mode integrity check) is required",
+                    "rc": 2,
+                },
+                as_json=args.json,
+            )
         try:
             plan_raw = json.loads(Path(args.plan).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1401,8 +1626,9 @@ def main(argv: list[str] | None = None) -> int:
         res = apply_change_plan(
             root,
             plan_raw,
-            confirm_hash=args.confirm_hash,
+            confirm_hash=confirm_hash,
             confirm=bool(args.confirm_write),
+            expect_hash=expect_hash or None,
             verify_recall_queries=list(args.verify_recall or []),
         )
         return _emit(res, as_json=args.json)

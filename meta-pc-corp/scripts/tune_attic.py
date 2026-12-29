@@ -182,7 +182,7 @@ def _is_allowed_tuning_target(rel: str, boundary_spec: BoundarySpec | None) -> b
 
 
 def _validate_policy_content(rel: str, content: str) -> str | None:
-    if rel not in ("policies/boundaries.md", "policies/access.md"):
+    if rel not in ("policies/boundaries.md", "policies/access.md", "policies/work.md"):
         return None
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_file = Path(tmp_dir) / Path(rel).name
@@ -197,6 +197,18 @@ def _validate_policy_content(rel: str, content: str) -> str | None:
             pol = parse_access_policy(tmp_file)
             if pol.parse_error:
                 return pol.parse_error
+        elif rel == "policies/work.md":
+            # A45-W2 (§3): the Maintenance Mode directive is validated BEFORE
+            # the plan applies — a malformed/empty/repeated/contradictory/
+            # unknown directive blocks the switch (a policy error is NEVER
+            # consent; automatic authority is never installed by a broken
+            # directive). The Write-Policy verdict itself keeps its existing
+            # fail-closed resolve semantics (not expanded here).
+            from scripts._workpolicy import parse_work_policy
+
+            spec = parse_work_policy(tmp_file)
+            if spec.mode_error:
+                return spec.mode_error
     return None
 
 

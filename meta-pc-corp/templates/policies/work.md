@@ -1,13 +1,18 @@
 # Workspace Write Policy
 
 Write Policy: deny
+Maintenance Mode: manual
 
-<!-- Directive block: machine-readable, boundaries.md-style discipline. The
-     ONLY valid value today is `deny`; fenced blocks and HTML comments never
-     activate; duplicate, conflicting, malformed, or directive-less files
-     FAIL CLOSED to deny (spec §2.1). The gate engages while this file
-     exists; its removal (an operator Red-Zone action via tune-attic) is the
-     deliberate deactivation path. -->
+<!-- Directive block: machine-readable, boundaries.md-style discipline.
+     `Write Policy:` — the ONLY valid value today is `deny`. `Maintenance
+     Mode:` — valid values `manual` | `automatic`; absent means `manual`.
+     Fenced blocks and prose comments never activate; duplicate, conflicting,
+     malformed, or directive-less files FAIL CLOSED (a Write-Policy error
+     denies; a Maintenance Mode error blocks automatic authority — a policy
+     error is never consent). The gate engages while this file exists; its
+     removal (an operator Red-Zone action via tune-attic) is the deliberate
+     deactivation path. Mode switches ride tune-attic plans ONLY (preview +
+     rollback); existing books are never rewritten at update or re-init. -->
 
 ## The rule
 
@@ -37,6 +42,49 @@ does not apply to it.
 `inbox/`, `workspace/`, `tools/drafts/`, and `.attic/runtime/` stay
 free-write — raw capture and scratch work are unaffected by the Write
 Policy (v1 North Star #3).
+
+## Maintenance Mode
+
+`Maintenance Mode: manual` (the default) or `Maintenance Mode: automatic`
+controls WHEN consent is asked for — never WHAT may be touched:
+
+- **manual** — the agent shows one consolidated plan, waits for operator
+  consent, then applies it, verifies the result, and reports.
+- **automatic** — the agent processes allowed materials within the delegated
+  task on its own (the plan engine remains mandatory), saves the knowledge,
+  verifies the result, and reports what was done, what was deferred, and
+  why; it asks when a decision falls outside the mode.
+
+Operations eligible under **automatic** mode (the narrow set — everything
+else stays a separate operator decision): knowledge pages and workflow
+texts through the plan engine (`apply_changes.py plan-knowledge`),
+experience additions (`record_exp.py`), and reversible archival inside a
+verified operation (paired source→archive legs with confirmed provenance
+and content integrity). A mixed plan is never auto-applied whole and never
+trimmed — each group gets its own plan; a bare deletion is a separate
+decision in BOTH modes.
+
+Discipline:
+
+- An absent directive means `manual` — including installs where no mode was
+  explicitly chosen. A missing `policies/work.md` keeps the legacy inactive
+  Write-Policy semantics: NO automatic authority.
+- An empty, repeated, contradictory, or unknown directive BLOCKS automatic
+  authority with diagnostics (fail-closed — a policy error is never consent).
+  Examples in code blocks and comments never activate.
+- Switching modes rides the tune-attic plan machinery ONLY (preview +
+  rollback; the directive is validated before the plan applies).
+- A chat remark never changes persistent settings: a request to agree on
+  everything today narrows the mode for the CURRENT task only; «разбери
+  этот пакет автоматически» under manual is ONE limited-plan consent;
+  actions beyond the approved package need a new decision.
+- Hard constraints (both modes): the direct-edit ban on protected targets via
+  Edit/Write/Patch/shell STAYS; the mode never extends Git/access/privacy/
+  Red-Zone policy and never changes model or client access profiles;
+  automatic processing starts no background sweeps, opens no new resources,
+  changes no servers, publishes nothing, and alters no protection.
+- Protected and unsupported actions stay closed under automatic mode;
+  refusals still name ONE applicable next step (the layer table below).
 
 ## Layers and owners (the operations matrix)
 

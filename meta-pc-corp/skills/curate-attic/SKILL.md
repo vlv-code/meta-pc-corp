@@ -44,6 +44,7 @@ description: Maintain attic book pages by triaging inbox/ and tools/drafts/, saf
      ```bash
      python .attic/scripts/apply_changes.py apply --root . --plan ".attic/reports/<plan>.json" --confirm-hash "<plan_hash>" --confirm-write --verify-recall --json
      ```
+     **Maintenance Mode: automatic** (work.md directive): the routes and owners do NOT change — the same plan engine, the same commands. Only the consent count does: eligible operations (knowledge/workflow plans through the plan engine, experience additions, reversible archival with confirmed provenance and content integrity) apply WITHOUT the per-call `--confirm-write`, under the integrity check `--expect-hash "<plan_hash>"` — a name without a human-approval claim; it grants no rights, and under manual mode the automatic branch refuses (`REFUSED_MODE`, the refusal names the manual approval path). A mixed plan is NEVER auto-applied whole and NEVER trimmed (`REFUSED_MIXED_PLAN` — separate plan per group); tool-kit promotion, access rules, trust, deletions and publishing remain separate operator decisions in BOTH modes; refusals still name ONE applicable next step.
    - For experience-only notes, record via `record_exp.py` and archive the processed raw note (nested `inbox/<topic>/README.md` is allowed):
      ```bash
      python .attic/scripts/curate_inbox.py archive --root . --path <inbox-relpath> --json

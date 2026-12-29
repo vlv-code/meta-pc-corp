@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1257,6 +1258,346 @@ def migrate_duplicate_adapters(
     return result
 
 
+# ---------------------------------------------------------------------------
+# A45-W4 (report §6): hook-migration survey — READ-ONLY classification of the
+# MANAGED hook records for old installations. Discipline: stored command text
+# is NEVER executed (parse-only tokenization of the installer grammar); whole
+# configs are NEVER printed (only paths, counters and classifications leave
+# this function); missing clients are NEVER installed by the survey.
+# ---------------------------------------------------------------------------
+
+_HOOK_CONFIG_RELPATHS: tuple[tuple[str, str], ...] = (
+    ("claude-code", ".claude/settings.json"),
+    ("zcode", ".claude/settings.json"),  # shared family — one file, two identities
+    ("antigravity", ".attic/hooks.json"),
+    ("codex", ".codex/hooks.json"),
+    ("gemini", ".gemini/settings.json"),
+    ("cursor", ".cursor/hooks.json"),
+    ("copilot", ".github/hooks/meta-pc-corp.json"),
+)
+
+_HOOK_COMMAND_KEYS = ("command", "bash", "powershell")
+
+# States whose records are rebindable by migrate-hooks --apply (never under
+# restore_first / operator_decision conditions — report §6).
+_MIGRATABLE_STATES = frozenset({"old_package_binding", "missing_path"})
+
+# States demanding operator attention (top-level migration_needed).
+_MIGRATION_ATTENTION_STATES = frozenset(
+    {"old_package_binding", "missing_path", "mixed_config", "config_unreadable"}
+)
+
+
+def _parse_owned_command(text: str) -> dict[str, Any]:
+    """Parse-only extraction of ONE owned command's routing fields.
+
+    Mirrors the installer grammar ``BIN "PATH" --harness H --event E
+    [--red-policy P]``; the text is tokenized, NEVER executed. Unparseable
+    text yields ``parseable: False`` — an ambiguity signal for the survey,
+    never a license to run anything.
+    """
+    rec: dict[str, Any] = {
+        "parseable": False,
+        "path": None,
+        "path_exists": False,
+        "book_local": False,
+        "identity": None,
+        "event": None,
+    }
+    try:
+        tokens = shlex.split(text, posix=False)
+    except ValueError:
+        return rec
+    if len(tokens) < 2:
+        return rec
+    rec["parseable"] = True
+    path_token = tokens[1].strip("\"'")
+    rec["path"] = path_token
+    try:
+        rec["path_exists"] = Path(path_token).is_file()
+    except OSError:
+        rec["path_exists"] = False
+    i = 2
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("--harness", "--event") and i + 1 < len(tokens):
+            if tok == "--harness":
+                rec["identity"] = tokens[i + 1]
+            else:
+                rec["event"] = tokens[i + 1]
+            i += 2
+        else:
+            i += 1
+    return rec
+
+
+def _survey_owned_records(cfg: Path) -> tuple[list[dict[str, Any]], int]:
+    """(records, foreign_count) of one hook config; foreign_count == -1 marks
+    an unreadable config (OSError / invalid JSON — classified, never raised)."""
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return [], -1
+    records: list[dict[str, Any]] = []
+    foreign_count = 0
+
+    def walk(node: Any) -> None:
+        nonlocal foreign_count
+        if isinstance(node, dict):
+            owned = node.get("_owner") == PRODUCT_PACKAGE_NAME or (
+                isinstance(node.get("name"), str)
+                and node["name"].startswith(PRODUCT_PACKAGE_NAME)
+            )
+            if owned:
+                for key in _HOOK_COMMAND_KEYS:
+                    value = node.get(key)
+                    if isinstance(value, str):
+                        records.append(_parse_owned_command(value))
+            elif any(isinstance(node.get(key), str) for key in _HOOK_COMMAND_KEYS):
+                foreign_count += 1  # counted only — foreign content is NEVER printed
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(data)
+    return records, foreign_count
+
+
+def _analyse_hook_config(
+    cfg: Path, intended_local: str, runtime_ok: bool
+) -> dict[str, Any]:
+    """Classify ONE hook config file (report §6 taxonomy — states never conflated).
+
+    ``state`` describes the STORED records; ``restore_first`` is the ORTHOGONAL
+    runtime condition (book-local runtime missing/uncompilable -> canonical
+    restore proposed first, never a rebind to an unverified file).
+    """
+    base: dict[str, Any] = {"client_readiness": "NOT_CHECKED"}
+    if not cfg.is_file():
+        return {
+            **base,
+            "state": "client_absent",
+            "migration_needed": False,
+            "restore_first": False,
+            "operator_decision": False,
+            "managed_records": [],
+            "foreign_entries": 0,
+        }
+    records, foreign_count = _survey_owned_records(cfg)
+    if foreign_count < 0:
+        return {
+            **base,
+            "state": "config_unreadable",
+            "migration_needed": True,
+            "restore_first": False,
+            "operator_decision": True,
+            "managed_records": [],
+            "foreign_entries": 0,
+        }
+    base["managed_records"] = records
+    base["foreign_entries"] = max(foreign_count, 0)
+    for rec in records:
+        rec["book_local"] = bool(rec.get("path")) and rec["path"] == intended_local
+    if not records:
+        return {
+            **base,
+            "state": "foreign_only",
+            "migration_needed": False,
+            "restore_first": False,
+            "operator_decision": False,
+        }
+    owned = [r for r in records if r.get("parseable") and r.get("path")]
+    unparseable = [r for r in records if not r.get("parseable")]
+    distinct_foreign = sorted(
+        {r["path"] for r in owned if not r["book_local"] and r.get("path_exists")}
+    )
+    if unparseable or len(distinct_foreign) > 1:
+        # Ambiguous grammar or conflicting foreign targets -> the operator decides.
+        return {
+            **base,
+            "state": "mixed_config",
+            "migration_needed": True,
+            "restore_first": False,
+            "operator_decision": True,
+        }
+    if all(r["book_local"] for r in owned) and len(owned) == len(records):
+        if runtime_ok:
+            return {
+                **base,
+                "state": "canonical_local",
+                "migration_needed": False,
+                "restore_first": False,
+                "operator_decision": False,
+            }
+        # Records point at the book-local runtime, but it is missing/uncompilable.
+        return {
+            **base,
+            "state": "canonical_local",
+            "migration_needed": True,
+            "restore_first": True,
+            "operator_decision": False,
+        }
+    any_missing = any(not r["path_exists"] for r in owned)
+    return {
+        **base,
+        "state": "missing_path" if any_missing else "old_package_binding",
+        "migration_needed": True,
+        "restore_first": not runtime_ok,
+        "operator_decision": False,
+    }
+
+
+def survey_hook_migration(
+    target_root: Path,
+    *,
+    client_config_dir: Path | None = None,
+) -> dict[str, Any]:
+    """A45-W4 (report §6): READ-ONLY migration survey of the managed hook records.
+
+    Classifies every known client config WITHOUT executing any stored command
+    text (parse-only) and WITHOUT printing whole configs. Taxonomy:
+    ``canonical_local`` / ``old_package_binding`` / ``missing_path`` /
+    ``mixed_config`` (ambiguous -> left to the operator) / ``foreign_only`` /
+    ``client_absent`` (never installed here) / ``config_unreadable``.
+    Syntax / trust / path-consistency / client readiness stay SEPARATE (verify
+    keys); this survey reports ``client_readiness: NOT_CHECKED`` always — no
+    live probe happens here. The global OpenCode adapter and the local+global
+    adapter DUPLICATION are reported as separate scopes; the duplication
+    migration remains the separate consent-gated ``migrate_duplicate_adapters``
+    mechanism (update_attic apply --migrate-adapters) — never run under the
+    hook migration's implicit permission.
+    """
+    target_res = Path(target_root).resolve()
+    local_dispatch = target_res / ".attic" / "hooks" / "dispatch.py"
+    intended_local = local_dispatch.resolve().as_posix()
+    runtime_ok = False
+    if local_dispatch.is_file():
+        try:
+            # In-memory compile of the book's OWN deployed runtime — parse-only,
+            # zero writes (the report's «не перепривязывать к непроверенному файлу»).
+            src = local_dispatch.read_text(encoding="utf-8", errors="replace")
+            compile(src, str(local_dispatch), "exec")
+            runtime_ok = True
+        except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+            runtime_ok = False
+
+    harnesses: dict[str, Any] = {}
+    analyses_by_rel: dict[str, dict[str, Any]] = {}
+    for harness_name, rel in _HOOK_CONFIG_RELPATHS:
+        if rel in analyses_by_rel:
+            harnesses[harness_name] = {**analyses_by_rel[rel], "config": (target_res / rel).as_posix()}
+            continue
+        analysis = _analyse_hook_config(target_res / rel, intended_local, runtime_ok)
+        analyses_by_rel[rel] = analysis
+        harnesses[harness_name] = {
+            **analysis,
+            "config": (target_res / rel).as_posix() if (target_res / rel).is_file() else None,
+        }
+
+    # Rebindable records = potential changes under --apply (dry-run changes none).
+    records_total = 0
+    for rel, analysis in analyses_by_rel.items():
+        if (
+            analysis["state"] in _MIGRATABLE_STATES
+            and not analysis["restore_first"]
+            and not analysis["operator_decision"]
+        ):
+            records_total += sum(
+                1
+                for r in analysis["managed_records"]
+                if r.get("parseable") and r.get("path") and r["path"] != intended_local
+            )
+
+    migration_needed = any(
+        h["state"] in _MIGRATION_ATTENTION_STATES for h in harnesses.values()
+    )
+
+    # Global OpenCode scope (book-independent by design — resolveBridgeScript
+    # prefers the trusted book's local bridge; the survey only reports it).
+    if client_config_dir is not None:
+        oc_cfg_dir = Path(client_config_dir).expanduser().resolve()
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+        oc_cfg_dir = (base / "opencode").resolve()
+    global_plugin = oc_cfg_dir / "plugins" / "meta-pc-corp.js"
+    global_info: dict[str, Any] = {
+        "present": global_plugin.is_file(),
+        "managed": False,
+        "path": global_plugin.as_posix(),
+        "scope": "global",
+        "v2_compatible": None,
+        "migration_needed": False,
+        "note": "no global client copy installed (local-only install is valid)",
+    }
+    if global_info["present"]:
+        info = _inspect_opencode_js(global_plugin, "global")
+        managed = bool(info.get("managed_by_meta_pc_corp"))
+        v2 = bool(info.get("v2_compatible"))
+        global_info.update(
+            {
+                "managed": managed,
+                "v2_compatible": info.get("v2_compatible"),
+                "migration_needed": bool(managed and not v2),
+                "note": (
+                    "legacy V1 export — re-install with hooks/install.py install-global"
+                    if managed and not v2
+                    else "managed global adapter (book-independent bridge resolution)"
+                ),
+            }
+        )
+
+    adapters = adapter_topology_view(
+        detect_installed_adapters(target_res, client_config_dir=client_config_dir)
+    )
+
+    install_cli = (Path(__file__).resolve().parents[1] / "hooks" / "install.py").as_posix()
+    next_step: str | None = None
+    if any(h["state"] == "config_unreadable" or h["operator_decision"] for h in harnesses.values()):
+        next_step = (
+            "ambiguous or unreadable hook config(s) — left to the operator: review the "
+            f"named config file(s) manually, then re-run {install_cli} migrate-hooks "
+            f"--target {target_res.as_posix()} --dry-run --json"
+        )
+    elif any(h["restore_first"] for h in harnesses.values()):
+        next_step = (
+            "book-local runtime missing or uncompilable — canonical restore first: "
+            f"python .attic/scripts/repair_attic.py --target {target_res.as_posix()}, "
+            f"then re-install hooks idempotently ({install_cli} install --target "
+            f"{target_res.as_posix()} --harness <harness>); never rebind to an unverified file"
+        )
+    elif migration_needed:
+        next_step = (
+            f"review then apply: python {install_cli} migrate-hooks --target "
+            f"{target_res.as_posix()} --dry-run --json (report-only default), then --apply "
+            "(separate explicit approval; originals saved under .attic/runtime/, excluded "
+            "from Git and Hive; foreign hooks, order, settings, interpreter and red_policy "
+            "preserved; affected configs restored on error)"
+        )
+    if adapters.get("duplicate_verdict") == "DUPLICATE":
+        next_step = (
+            (next_step + "; ") if next_step else ""
+        ) + (
+            "adapter duplication detected — quarantine runs ONLY via the SEPARATE "
+            f"consent mechanism: python scripts/update_attic.py apply --target "
+            f"{target_res.as_posix()} --migrate-adapters (its own confirmation; "
+            "migrate-hooks never runs both under one implicit permission)"
+        )
+
+    return {
+        "status": "OK",
+        "target": target_res.as_posix(),
+        "harnesses": harnesses,
+        "global_opencode": global_info,
+        "adapters": adapters,
+        "migration_needed": migration_needed,
+        "records_total": records_total,
+        "next_step": next_step,
+    }
+
+
 __all__ = [
     "ATTIC_DELIVERY_EXCLUDED_SCRIPTS",
     "EXPECTED_MANAGED_ADAPTERS",
@@ -1292,6 +1633,7 @@ __all__ = [
     "render_manifest_json",
     "render_opencode_client_plugin",
     "sha256_bytes",
+    "survey_hook_migration",
     "trust_registry_path",
     "trust_status",
     "unregister_trusted_attic",

@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from scripts._delivery import (  # noqa: E402
     extract_opencode_plugin_settings,
     has_opencode_v2_contract,
     render_opencode_client_plugin,
+    survey_hook_migration,
     trust_status,
 )
 from scripts._diag import installation_view  # noqa: E402
@@ -789,6 +791,7 @@ def _verify_result(
     trust_info: dict[str, Any] | None = None,
     target_root: Path | None = None,
     alignment: dict[str, Any] | None = None,
+    migration: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     result: dict[str, object] = {
         "harness": h,
@@ -799,6 +802,12 @@ def _verify_result(
         "checks": checks,
         "errors": errors,
     }
+    if migration is not None:
+        # A45-W4 (report §6): ADDITIVE migration marker — an ACTIVE external
+        # binding with the canonical local runtime present is NEEDS-MIGRATION,
+        # never full readiness; syntax/trust/path-consistency/client-readiness
+        # stay the separate keys above (NOT_CHECKED honesty kept).
+        result["migration"] = migration
     if trust_info is not None:
         # A32 P0-1: additive trust surfacing — verify is a configuration-sanity
         # check, NOT a security perimeter, so a MISSING trust entry does not
@@ -915,6 +924,72 @@ def verify_harness(
     checks: dict[str, bool] = {}
     errors: list[str] = []
     trust_info = trust_status(target_root)
+
+    # A45-W4 (report §6): the migration marker is computed ONCE (read-only
+    # survey, parse-only) and attached to every _verify_result return path
+    # below. An ACTIVE external binding with the canonical local runtime
+    # present is NEEDS-MIGRATION — never full readiness while another file
+    # was probed; live-client checks keep their NOT_CHECKED honesty.
+    migration_info: dict[str, Any] | None = None
+    try:
+        _surv = survey_hook_migration(Path(target_root))
+        if h == "opencode":
+            _ad = _surv.get("adapters") or {}
+            _dup = _ad.get("duplicate_verdict") == "DUPLICATE"
+            migration_info = {
+                "needed": _dup,
+                "state": "duplicate_adapters" if _dup else "adapter_scope",
+                "restore_first": False,
+                "reason": (
+                    "local+global client copies duplicated — quarantine runs ONLY via the separate consent mechanism"
+                    if _dup
+                    else "no managed adapter duplication; the global adapter stays book-independent"
+                ),
+                "command": (
+                    f"python scripts/update_attic.py apply --target {Path(target_root).resolve().as_posix()} --migrate-adapters --confirm-write --json"
+                    if _dup
+                    else None
+                ),
+            }
+        else:
+            _h = (_surv.get("harnesses") or {}).get(h) or {}
+            _state = _h.get("state")
+            _needed = _state in ("old_package_binding", "missing_path", "mixed_config")
+            if _needed:
+                _reason = f"stored hook records: {_state}"
+                if _h.get("restore_first"):
+                    _reason += (
+                        " — book-local runtime missing/uncompilable: canonical restore"
+                        " first, never rebind to an unverified file"
+                    )
+                elif _h.get("operator_decision"):
+                    _reason += " — ambiguous config left to the operator"
+                else:
+                    _reason += (
+                        " — active external binding while the canonical local runtime"
+                        " is present; run migrate-hooks"
+                    )
+            else:
+                _reason = f"stored hook records: {_state or 'unknown'}"
+            migration_info = {
+                "needed": bool(_needed),
+                "state": _state,
+                "restore_first": bool(_h.get("restore_first")),
+                "reason": _reason,
+                "command": (
+                    f"python hooks/install.py migrate-hooks --target "
+                    f"{Path(target_root).resolve().as_posix()} --dry-run --json"
+                ),
+            }
+    except (OSError, ValueError, SyntaxError, ImportError):
+        # The marker is additive — a survey failure must never break verify;
+        # honesty over silence: the marker says it is unavailable.
+        migration_info = {
+            "needed": None,
+            "state": "unknown",
+            "reason": "migration survey unavailable",
+            "command": None,
+        }
 
     try:
         py_compile.compile(str(dispatch_path), doraise=True)
@@ -1083,7 +1158,7 @@ def verify_harness(
                 f"deployed access policy is malformed or missing: {policy.parse_error}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment, migration=migration_info)
         access_probe = evaluate_session_access(policy, harness=h, model=_PROBE_MODEL)
         if str(access_probe.get("decision")) != "allow":
             checks["access_policy"] = False
@@ -1092,7 +1167,7 @@ def verify_harness(
                 f"by the deployed access policy: {access_probe.get('reason')}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment, migration=migration_info)
         checks["access_policy"] = True
 
         # Probe 1: session-start
@@ -1167,7 +1242,7 @@ def verify_harness(
         if not checks["bash_git_push_block"]:
             errors.append(f"bash git push expected (rc={exp_rc5}, {exp_dec5!r}), got (rc={rc5}, {dec5!r}) {err5}")
 
-    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment)
+    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment, migration=migration_info)
 
 
 def _reconfigure_streams() -> None:
@@ -1229,6 +1304,308 @@ def uninstall_global_adapter(
     return {"status": "OK", "harness": h, "plugin_path": dest.as_posix(), "action": "deleted", "rc": 0}
 
 
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Byte-exact atomic write (the rollback path): sibling temp + os.replace.
+
+    Mirrors ``atomic_write_text``'s atomicity WITHOUT newline normalization —
+    a restored config must equal its ORIGINAL BYTES exactly (report §6:
+    «сохранить оригиналы ... атомарно обновить ... при ошибке восстановить
+    уже затронутые конфиги»); the same helper shape already exists in
+    apply_changes.py / curate_inbox.py.
+    """
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(str(tmp_path), str(target))
+    except BaseException:
+        try:
+            os.unlink(str(tmp_path))
+        except OSError:
+            pass
+        raise
+
+
+def _rewrite_owned_paths(data: Any, local_posix: str) -> int:
+    """A45-W4: rebind OWNED command path tokens to the verified book-local runtime.
+
+    Parse-only tokenization of the installer grammar (``BIN "PATH" --harness H
+    --event E [--red-policy P]``); the stored text is NEVER executed. Only the
+    dispatch path token inside managed records is replaced — interpreter
+    words, flags, events, order, settings and every foreign entry stay
+    byte-identical. Returns the number of rewrites.
+    """
+    count = 0
+
+    def walk(node: Any) -> None:
+        nonlocal count
+        if isinstance(node, dict):
+            if node.get("_owner") == OWNER_MARKER:
+                for key in ("command", "bash", "powershell"):
+                    text = node.get(key)
+                    if isinstance(text, str):
+                        try:
+                            tokens = shlex.split(text, posix=False)
+                        except ValueError:
+                            continue
+                        if len(tokens) >= 2:
+                            path_token = tokens[1].strip("\"'")
+                            if path_token and path_token != local_posix:
+                                node[key] = text.replace(path_token, local_posix)
+                                count += 1
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(data)
+    return count
+
+
+def _migration_next_step(
+    survey: dict[str, Any], *, duplicate: bool, target: Path
+) -> str | None:
+    """ONE applicable next step (restore-first > adapter duplication > survey)."""
+    if any(
+        h.get("restore_first") for h in (survey.get("harnesses") or {}).values()
+    ):
+        return (
+            "book-local runtime missing or uncompilable — canonical restore first: "
+            f"python .attic/scripts/repair_attic.py --target {target.as_posix()}, then "
+            "re-install hooks idempotently (hooks/install.py install --target "
+            f"{target.as_posix()} --harness <harness>); never rebind to an unverified file"
+        )
+    if duplicate:
+        return (
+            "adapter duplication detected — quarantine runs ONLY via the SEPARATE "
+            "consent mechanism: python scripts/update_attic.py apply --target "
+            f"{target.as_posix()} --migrate-adapters (its own confirmation; "
+            "migrate-hooks never runs both under one implicit permission)"
+        )
+    return survey.get("next_step")
+
+
+def migrate_hooks(
+    target_root: Path,
+    *,
+    apply: bool = False,
+    client_config_dir: Path | None = None,
+) -> dict[str, object]:
+    """A45-W4 (report §6): safe dry-run + confirmable migration of MANAGED hook records.
+
+    Default (``apply=False``) is REPORT-ONLY — nothing changes. ``apply=True``
+    is the separate explicit approval: the originals of every affected config
+    are saved FIRST under ``.attic/runtime/`` (excluded from Git and Hive),
+    the OWNED records are re-pointed at the verified book-local runtime with
+    an atomic write per config, the result is verified by a fresh survey, and
+    any error restores the already-affected configs (``ROLLED_BACK``).
+    Foreign hooks, order, settings, interpreter and red_policy are preserved;
+    missing clients are never installed; restore-first and ambiguous configs
+    are never rebound. The local+global adapter duplication stays the SEPARATE
+    consent-gated mechanism (``update_attic.py apply --migrate-adapters``) —
+    never run under this migration's implicit permission. The whole config
+    text is never printed (paths, counters and classifications only).
+    """
+    target_res = Path(target_root).resolve()
+    if not (target_res / ".attic").is_dir():
+        return {
+            "status": "ERROR",
+            "reason": f"target is not an attic workspace: {target_res}",
+            "rc": 2,
+        }
+    survey = survey_hook_migration(target_res, client_config_dir=client_config_dir)
+    if not apply:
+        return {
+            "status": "OK",
+            "dry_run": True,
+            "applied": False,
+            "changed_configs": [],
+            "backup_dir": None,
+            "records": [],
+            "records_total": 0,
+            "restored": False,
+            "skipped": [],
+            "survey": survey,
+            "next_step": survey.get("next_step"),
+            "rc": 0,
+        }
+
+    harnesses: dict[str, Any] = survey.get("harnesses") or {}
+    local_dispatch = target_res / ".attic" / "hooks" / "dispatch.py"
+    local_posix = local_dispatch.resolve().as_posix()
+    planned: dict[str, dict[str, Any]] = {}
+    skipped: list[dict[str, Any]] = []
+    for hname in sorted(harnesses):
+        h = harnesses[hname]
+        cfg = h.get("config")
+        if not cfg or h.get("state") == "client_absent":
+            continue
+        if h.get("restore_first"):
+            skipped.append({
+                "harness": hname,
+                "config": cfg,
+                "reason": (
+                    "book-local runtime missing or uncompilable — canonical restore"
+                    " first; never rebind to an unverified file"
+                ),
+            })
+            continue
+        if h.get("operator_decision") or h.get("state") == "mixed_config":
+            skipped.append({
+                "harness": hname,
+                "config": cfg,
+                "reason": (
+                    "ambiguous managed records (conflicting targets or unparseable"
+                    " grammar) — left to the operator"
+                ),
+            })
+            continue
+        if h.get("state") not in ("old_package_binding", "missing_path"):
+            continue
+        cfg_key = Path(cfg).resolve().as_posix()
+        plan = planned.setdefault(cfg_key, {"config": cfg, "records": {}})
+        for rec in h.get("managed_records") or []:
+            if rec.get("parseable") and rec.get("path") and rec["path"] != local_posix:
+                plan["records"][rec["path"]] = {
+                    "identity": rec.get("identity"),
+                    "event": rec.get("event"),
+                    "new_path": local_posix,
+                }
+    planned = {k: v for k, v in planned.items() if v["records"]}
+
+    adapters = survey.get("adapters") or {}
+    duplicate = adapters.get("duplicate_verdict") == "DUPLICATE"
+
+    if not planned:
+        return {
+            "status": "OK",
+            "dry_run": False,
+            "applied": True,
+            "changed_configs": [],
+            "backup_dir": None,
+            "records": [],
+            "records_total": 0,
+            "restored": False,
+            "skipped": skipped,
+            "survey": survey,
+            "next_step": _migration_next_step(survey, duplicate=duplicate, target=target_res),
+            "rc": 0,
+        }
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_dir = target_res / ".attic" / "runtime" / f"hook-migration-backup-{stamp}"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    written: list[tuple[Path, bytes]] = []
+    records_out: list[dict[str, Any]] = []
+    changed: list[str] = []
+    try:
+        for cfg_posix in sorted(planned):
+            plan = planned[cfg_posix]
+            cfg = Path(cfg_posix)
+            original_bytes = cfg.read_bytes()
+            rel = cfg.relative_to(target_res).as_posix()
+            backup_name = rel.lstrip(".").replace("/", "-").replace(".", "-")
+            # Originals saved FIRST, BYTE-EXACT (backups live under
+            # .attic/runtime/ — gitignored and outside the Hive export
+            # surface; the config may hold private settings).
+            (backup_dir / backup_name).write_bytes(original_bytes)
+            data = json.loads(original_bytes.decode("utf-8"))
+            rewrites = _rewrite_owned_paths(data, local_posix)
+            atomic_write_text(cfg, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+            written.append((cfg, original_bytes))
+            changed.append(cfg.as_posix())
+            for old_path, rec in sorted(plan["records"].items()):
+                records_out.append({
+                    "config": cfg.as_posix(),
+                    "identity": rec["identity"],
+                    "event": rec["event"],
+                    "old_path": old_path,
+                    "new_path": rec["new_path"],
+                    "rewritten": rewrites > 0,
+                })
+    except OSError as exc:
+        restored = False
+        for wcfg, wbytes in written:
+            try:
+                _atomic_write_bytes(wcfg, wbytes)
+                restored = True
+            except OSError:
+                pass
+        return {
+            "status": "ROLLED_BACK",
+            "dry_run": False,
+            "applied": False,
+            "restored": restored,
+            "changed_configs": [],
+            "backup_dir": backup_dir.as_posix(),
+            "records": [],
+            "records_total": 0,
+            "skipped": skipped,
+            "survey": survey,
+            "reason": (
+                f"migration failed mid-apply: {exc}"
+                + (
+                    "; affected configs restored from the saved originals"
+                    if restored
+                    else "; RESTORE FAILED — operator intervention required, originals preserved in the backup dir"
+                )
+            ),
+            "next_step": None,
+            "rc": 1,
+        }
+
+    after = survey_hook_migration(target_res, client_config_dir=client_config_dir)
+    remaining_rebindable = any(
+        h.get("state") in ("old_package_binding", "missing_path")
+        and not h.get("restore_first")
+        and not h.get("operator_decision")
+        for h in (after.get("harnesses") or {}).values()
+    )
+    return {
+        "status": "OK",
+        "dry_run": False,
+        "applied": True,
+        "changed_configs": changed,
+        "backup_dir": backup_dir.as_posix(),
+        "records": records_out,
+        "records_total": len(records_out),
+        "restored": False,
+        "skipped": skipped,
+        "verified": not remaining_rebindable,
+        "survey": survey,
+        "next_step": _migration_next_step(after, duplicate=duplicate, target=target_res),
+        "rc": 0,
+    }
+
+
+def _print_migration_human(res: dict[str, Any]) -> None:
+    mode = (
+        "DRY-RUN (report-only)"
+        if res.get("dry_run")
+        else ("APPLIED" if res.get("applied") else str(res.get("status")))
+    )
+    print(
+        f"[MIGRATE-HOOKS] mode={mode} status={res.get('status')} "
+        f"records={res.get('records_total', 0)}"
+    )
+    for cfg in res.get("changed_configs") or []:
+        print(f"  - changed: {cfg}")
+    for item in res.get("skipped") or []:
+        print(f"  ! skipped {item.get('harness')}: {item.get('reason')}")
+    if res.get("backup_dir"):
+        print(f"  backups: {res['backup_dir']}")
+    if res.get("next_step"):
+        print(f"  next: {res['next_step']}")
+    if res.get("reason"):
+        sys.stderr.write(f"[MIGRATE-HOOKS-{res.get('status')}] {res['reason']}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     _reconfigure_streams()
     parser = argparse.ArgumentParser(
@@ -1270,6 +1647,32 @@ def main(argv: list[str] | None = None) -> int:
     p_dt.add_argument("--config-dir", default=None, help="Override OpenCode config directory")
     p_dt.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    p_mig = sub.add_parser(
+        "migrate-hooks",
+        help="Safe dry-run + confirmable migration of managed hook records (A45-W4)",
+    )
+    p_mig.add_argument("--target", required=True, help="Attic workspace root")
+    p_mig.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report-only (the default behavior; nothing changes)",
+    )
+    p_mig.add_argument(
+        "--apply",
+        action="store_true",
+        help=(
+            "Separate explicit approval: rebind managed records to the verified"
+            " book-local runtime (originals saved under .attic/runtime/, excluded"
+            " from Git and Hive; affected configs restored on error)"
+        ),
+    )
+    p_mig.add_argument(
+        "--client-config-dir",
+        default=None,
+        help="Override the OpenCode global config dir (read-only survey scope)",
+    )
+    p_mig.add_argument("--json", action="store_true", help="Emit JSON output")
+
     args = parser.parse_args(argv)
 
     if args.command == "detect":
@@ -1293,6 +1696,25 @@ def main(argv: list[str] | None = None) -> int:
             for mismatch in res["identity_mismatches"]:
                 print(f"  ! mismatch: {mismatch}")
         return 0
+
+    if args.command == "migrate-hooks":
+        if args.dry_run and args.apply:
+            res: dict[str, Any] = {
+                "status": "ERROR",
+                "reason": "--dry-run and --apply are mutually exclusive (one plan, one approval semantics)",
+                "rc": 2,
+            }
+        else:
+            res = migrate_hooks(
+                Path(args.target),
+                apply=bool(args.apply),
+                client_config_dir=Path(args.client_config_dir) if args.client_config_dir else None,
+            )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            _print_migration_human(res)
+        return int(res.get("rc", 0))
 
     if args.command == "install-global":
         try:

@@ -75,6 +75,7 @@ description: Onboard external directories, notes, incident reports, and script k
      ```bash
      python .attic/scripts/apply_changes.py apply --root . --plan ".attic/reports/<plan>.json" --confirm-hash "<plan_hash>" --confirm-write --verify-recall --json
      ```
+   - **Maintenance Mode: automatic** (work.md directive): routes and owners do NOT change. Only pure knowledge-page plans (`plan-knowledge` without tool-kit promotion) are auto-eligible — they apply under the integrity check `--expect-hash "<plan_hash>"` (a name without approval; grants no rights; refuses `REFUSED_MODE` under manual). Bundle plans with tool-kit promotion stay consent-required in BOTH modes (promotion is a separate decision); a mixed import set is split into separate plans, never auto-applied whole (`REFUSED_MIXED_PLAN`). Revoke/rollback keep `--confirm-write` unchanged.
 
 6. **Revoke or roll back if needed:**
    - Withdraw an imported draft kit (full or `--only-prefix`):
