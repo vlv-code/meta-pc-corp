@@ -39,6 +39,7 @@ description: Recover verified workspace context after session start, context com
    python .attic/scripts/pref_ledger.py list --root . --json
    ```
 3. Open only the `knowledge/`, `tools/catalog.md`, `workflows/`, and `experience/` pages relevant to the active task.
+   - Only for a task requiring authorized sign-in, prefer existing approved SSO. If unavailable, use `python -I -B .attic/scripts/credentials.py doctor` and `status --profile <alias>`. `BOUND` verifies the binding only. Use `run --profile <alias>` for the approved task. For first use review the verified read-only tool and destination with the operator and use `request --profile <alias> --tool <file.py>` once. Use the default dialog or one listed by `doctor` via `--dialog`. Linux supports Pinentry, Zenity or KDialog. Windows uses the Password field of CredUI. Saving requires separate explicit consent and `--remember --confirm-write`. Without a GUI, offer the same command with `--terminal` for the operator's own terminal. Never collect the value in chat, preload a vault, change client permissions or retry a refusal through another channel.
 4. Report the grounded recovery brief:
    - Attic state and registered harnesses / active access posture.
    - Active agent tasks (open / in-flight rows + checkpoint blocks from `tasks/agent.md`) and the Write-Policy state (`policies/work.md`).

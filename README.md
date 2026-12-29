@@ -134,6 +134,24 @@ Three layers, one book: **Instructions** (the manual and the policies), **Pages*
 
 ---
 
+## Credentials without chat input
+
+Use a trusted attic and a reviewed read-only consumer. `audit.py` below is an example, not a bundled remote client. The default request opens an OS dialog and runs the tool once. No client-specific secret API is required.
+
+```bash
+python -I -B .attic/scripts/credentials.py doctor
+python -I -B .attic/scripts/credentials.py request --profile windows-admin --tool audit.py
+```
+
+To test the dialog independently, run `python -I -B .attic/scripts/credentials.py test-input`. Type only `attic-test` in the dialog. `INPUT_VERIFIED` confirms the round trip. No value is stored.
+
+- `doctor` reports `dialog_candidates` without prompting. On Linux the choices include Pinentry, Zenity and KDialog. Select an installed helper explicitly with `test-input --dialog pinentry-qt` or `request … --dialog zenity`. Selection happens once. Cancellation or failure stops the request.
+- Windows uses [CredUI](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-creduipromptforcredentialsw) on the interactive desktop. Use the Password field and leave the application alias unchanged. Optional [Credential Manager](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew) bindings are generic records for the current user on this computer under `meta-pc-corp:v1:`. The maximum stored value is 2560 UTF-8 bytes.
+- `--terminal` and `--dialog` are mutually exclusive. An operator can add `--terminal` to a request in a private interactive terminal with echo disabled, including on macOS and Windows. Stop on cancellation or denial. Never paste the value into chat, files, shell arguments or shared environment variables.
+- Linux persistence uses `secret-tool` with Secret Service. On either Linux or Windows, obtain separate operator approval to add `--remember --confirm-write` to the first request. Use `status --profile windows-admin` for local binding metadata only, `run --profile windows-admin` for reuse, and `rotate` or `forget` with the same profile and `--confirm-write` for local replacement or removal. Neither changes the remote account. Forget before moving the attic. Interrupted saves block reuse until explicitly repaired.
+- The standalone `tools/scripts/audit.py` needs a matching `audit.meta.json` with `verified` status, `read-only` safety and current `sha256`. Review code and destination before approval. A code change requires a fresh review and re-enrolment. Non-sensitive bindings live beside the user trust registry, scoped to the attic root, creation time, trust registration and profile.
+- The tool reads UTF-8 bytes from `sys.stdin.buffer.read()` to EOF. It runs from a temporary directory under `-I -S -B` with the standard library, no arguments, a minimal environment, discarded output and a 90-second limit. Exit codes 0, 10, 11 and 12 mean success, no data, unavailable and denied. Other nonzero exits map to `TOOL_FAILED`. A saved binding survives tool failure if `stored=true`. The consumer sees the clear value and has user privileges. Digest pinning provides no sandbox against malicious consumers, other same-user software or memory dumps.
+
 ## Testing and Verification
 
 ```bash
