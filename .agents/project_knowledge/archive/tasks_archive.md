@@ -934,3 +934,8 @@
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 16:10] Step 174: A37-W4 increment - four-parameter versioning contract (product_version/build_id/adapter_api_version/workspace_schema_version additive in four manifests; check_package versioning block; update_attic fail-closed REFUSED_INCOMPATIBLE_PACKAGE gate at 4 source sites; tests 5 RED->GREEN); dev f3fddc0 + main 86c41db (CI-completed pair, blob-equality verified); digest 49ed7f56 EXACT -> 6ce78aaf (86); battery 17/17 @457.91s; gates 118/249; H13 sent; W1-W3 routed to dev-lead (route topology restored)
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-28 17:01] Step 175: A37 implementation wave closeout - W2/W1/W3 landed TDD-first, gates green at final HEAD 6b2f8db
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 17:22] Step 176: A37 wave closeout - auditor W1-W3 integrated and published (dev d2bf92f + main 8de04e7 complete pair; CI true no-op 52274349634; digest 6ce78aaf EXACT -> 63f68885 87 files; battery 20/20 dispatcher + dev-lead; gates walk 122 / tracked 253; tally 827 EXACT 20 modules); route topology verified (dev-lead RESULT acked); H14 sent
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 17:51] **Assignment 40:** Assignment 40: A38 micro-wave - operator-sanctioned gated items: (1) re-pin _diag.py into EXPECTED_MANAGED_SCRIPTS floor (H14/I2) TDD-first; (2) trust-registry orphan cleanup (221 keys, root-absent only, backup-first, A30 precedent); gates+battery+pair+push+H15+closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:16] Step 177: A38 micro-wave closeout

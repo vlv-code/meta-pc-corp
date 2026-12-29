@@ -36,12 +36,6 @@ Before starting work, every agent MUST review the active task list and, if neces
 > Earlier completed tasks archived in `.agents/project_knowledge/archive/tasks_archive.md`.
 
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 17:51] **Assignment 40:** Assignment 40: A38 micro-wave - operator-sanctioned gated items: (1) re-pin _diag.py into EXPECTED_MANAGED_SCRIPTS floor (H14/I2) TDD-first; (2) trust-registry orphan cleanup (221 keys, root-absent only, backup-first, A30 precedent); gates+battery+pair+push+H15+closeout
-  - plan: n/a
-  - mode: route
-  - status: closed — 1 of 1 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:16] Step 177: A38 micro-wave closeout
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 18:55] **Assignment 41:** A39 CI privacy-gate wave - operator-sanctioned CI-port (menu pick): add privacy gates (product walk + repo tracked) to sync-dist.yml as a fail-closed step before the mirror push; battery already CI-automated (verified 21/21 @37.85s in run 52279702507); Red-Zone .github/workflows/** sanctioned by the menu pick; local CI-context simulation + non-vacuity probe first, then push + first-run monitoring + guardian H16
   - plan: n/a
   - mode: route
@@ -53,6 +47,22 @@ Before starting work, every agent MUST review the active task list and, if neces
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:38] Step 179: A40 CI-hygiene micro-wave closeout
+
+- [>] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 20:01] **Assignment 43:** E3 hive wave (backlog E3-A1, v1.3 finale) - operator word «делай» on the A40-closeout HELD line = wave GO + the settled declaration (registry backup REMOVED 71922B, a31-digest.py + manifest retained). Recon ALREADY DONE 2026-12-21 (h-04019f9ac77f -> h-b81eb83a8c92, spot-check PASS): C-contour complete for zero-network exercisability; gap map = no exchange driver / no local-hive fixture generator / privacy pins exist as GATES not scenario TESTS / no metrics instrumentation / --push-verdict remote-shape UNKNOWN phase-2-verified; K1-K5 recommendations drafted (K1c hybrid admin-execution recommended). PENDING: K1-K5 adjudication menu -> phase-2 kickoff routed to dev-lead per E1/E2 precedent. Hive stays OFF: local test Hive = bare repos/fixtures ONLY, NO network; push_policy enablement = fixture attics OS-temp synthetic ONLY (templates stay disabled; product tree untouched)
+  - plan: n/a
+  - mode: route
+  - status: open — 0 of 0 tasks closed
+  - goal: E3 hive wave GO was given by «делай» (A40-closeout HELD line); recon already done 2026-12-21 (h-b81eb83a8c92, K1–K5 recs); adjudication was the missing scope
+  - decided: OPERATOR ANNOTATIONS (2026-12-29, on the dispatcher's plain-language E3 briefing): (1) REFRAME — «оформи его как тест hive функционала, так понятнее будет» → E3 is now framed as a HIVE-FUNCTIONALITY TEST (mechanism proof: exchange driver + privacy non-transfer pins + A/B attic pair), the grand «главная проверка полезности» usefulness-experiment framing is demoted; (2) DEFER — «а эта часть будет, как только я на линуксе закончу строить чердак» → K1–K5 admin-execution + infra wave is DEFERRED until the operator finishes building the attic on Linux (that build will supply the real multi-client environment E3 envisages: real clients + real Linux Pinentry/Secret-Service paths, currently unverified); (3) relevance question asked — «последние правки исходят из инцидентов при установке и эксплуатации... этот пункт сейчас актуален?» → dispatcher answer: agreed, waves A30–A40 were incident/auditor-driven; E3 stays relevant as the backlog finale but only becomes MEANINGFUL after the Linux build gives it real clients — deferral is the right call, nothing is lost (recon artifacts + K-recs preserved for the resumption)
+  - done: adjudication recorded (this checkpoint); Assignment 43 remains OPEN as the carrier for the deferred wave — no implementation work started, no packets routed
+  - open: resumption trigger = operator's Linux attic build completed; then re-adjudicate K1 (admin-execution mode likely shifts: real Linux clients available → operator-run/live legs become feasible) and route phase-2 as a «hive-functionality test» wave per the reframe
+  - next: none active — A41 credentials-patch wave is the live task; E3 waits for the Linux trigger
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 09:59] **Assignment 44:** A41 credentials-input wave - operator patch v2 (Documents/meta-pc-corp-credentials-v2, base dev f6bb687 EXACT): scoped credential use with one reviewed read-only tool, no chat/no export API — credentials.py + _credential_io.py + _credential_windows.py (floor-pinned), 36 tests, README x2, init_attic +6, SKILL hints x2, templates/AGENTS hint; applied via git apply --index --whitespace=error (README-sanctioned flow); verification: new tests 36/36 OK skipped=1, battery run1 22/23 = commit-ordering flip class (4 acceptance fails, floor vs HEAD) -> commit 75c74ab -> run2 23/23 @510.89s rc=0; walk CLEAN 128 (123+5 declared) + tracked CLEAN 259 (254+5, waived x2 standing) + check_package OK; main patch verified in isolated worktree a11fde4: CLEAN 90 staged + blob-identity ALL 10 EQUAL (CRLF artifact disclosed); push strategy: operator picked «Только dev, CI отзеркалит» (CI auto-mirror, 86c41db precedent — no-op proof voided by choice); then CI verify + digest continuity 44b26a2a -> new + H18 + closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 10:16] Step 180: A41 credentials-input wave closeout
 
 ---
 
