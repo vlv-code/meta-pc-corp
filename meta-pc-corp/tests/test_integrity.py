@@ -134,9 +134,12 @@ class TestIntegrity(unittest.TestCase):
                 # precedent). A36 release bump (2026-12-28): operator word
                 # «делай новый релиз» + explicit 1-line pin sanction for
                 # 1.4.2 -> 1.5.0 (Red-Zone disclosed in H12 + closeout).
+                # A43 release bump (2026-12-29): operator word «делай релиз 1.5.1» = the
+                # explicit version sanction for 1.5.0 -> 1.5.1 (A36 pattern;
+                # Red-Zone disclosed in H20 + closeout).
                 # Pin semantics UNCHANGED: namespaced identity + valid
                 # manifest + license + exact version.
-                self.assertEqual(data.get("version"), "1.5.0")
+                self.assertEqual(data.get("version"), "1.5.1")
                 self.assertEqual(data.get("license"), "MIT")
 
         ag_hooks_path = REPO_ROOT / "hooks.json"
