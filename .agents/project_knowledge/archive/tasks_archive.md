@@ -949,3 +949,8 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-28 19:38] Step 179: A40 CI-hygiene micro-wave closeout
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 09:59] **Assignment 44:** A41 credentials-input wave - operator patch v2 (Documents/meta-pc-corp-credentials-v2, base dev f6bb687 EXACT): scoped credential use with one reviewed read-only tool, no chat/no export API — credentials.py + _credential_io.py + _credential_windows.py (floor-pinned), 36 tests, README x2, init_attic +6, SKILL hints x2, templates/AGENTS hint; applied via git apply --index --whitespace=error (README-sanctioned flow); verification: new tests 36/36 OK skipped=1, battery run1 22/23 = commit-ordering flip class (4 acceptance fails, floor vs HEAD) -> commit 75c74ab -> run2 23/23 @510.89s rc=0; walk CLEAN 128 (123+5 declared) + tracked CLEAN 259 (254+5, waived x2 standing) + check_package OK; main patch verified in isolated worktree a11fde4: CLEAN 90 staged + blob-identity ALL 10 EQUAL (CRLF artifact disclosed); push strategy: operator picked «Только dev, CI отзеркалит» (CI auto-mirror, 86c41db precedent — no-op proof voided by choice); then CI verify + digest continuity 44b26a2a -> new + H18 + closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 1 of 1 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 10:16] Step 180: A41 credentials-input wave closeout
