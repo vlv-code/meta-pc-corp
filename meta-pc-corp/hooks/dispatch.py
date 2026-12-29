@@ -54,6 +54,7 @@ from scripts._workpolicy import (  # noqa: E402
     parse_work_policy,
     resolve_work_policy,
 )
+from scripts._write_routes import write_refusal_reason  # noqa: E402
 from scripts.compact_memory import compact_experience  # noqa: E402
 from scripts.inspect_attic import inspect_workspace  # noqa: E402
 from scripts.triage_incident import check_tasks  # noqa: E402
@@ -558,17 +559,29 @@ def _evaluate_write_policy(
         return None, ""
     spec = parse_boundaries(root / "policies" / "boundaries.md")
     blocked: list[str] = []
+    classified: dict[str, tuple[str, str]] = {}
     for raw_p in paths:
         rel_disp, zone = _classify_target_path(raw_p, root, spec, cwd=cwd)
         if zone in ("yellow", "red", "black"):
             blocked.append(f"{rel_disp} ({zone})")
+            classified[str(raw_p)] = (rel_disp, zone)
     if not blocked:
         return None, ""
     detail = ", ".join(blocked)
+    # A44-W1 (F1, audit §2/§4): the refusal NAMES the canonical procedure
+    # for the target at hand — it never advises --confirm-write / env to a
+    # flag-less tool and never promises tool-cycling after a denial.
     return (
         "deny",
-        f"Write Policy: deny — mutation blocked for {detail}; authorize with "
-        f"{WORK_WRITE_ENV}=1 (exact value) or the per-call CLI flag on mutators",
+        write_refusal_reason(
+            root,
+            paths=list(classified),
+            classified=classified,
+            action="write",
+            work_policy="deny",
+            cwd=cwd,
+            detail=f"mutation blocked for {detail}",
+        ),
     )
 
 
@@ -862,27 +875,43 @@ def _handle_pre_tool_use(
             if is_mutation:
                 wp_spec = parse_boundaries(root / "policies" / "boundaries.md")
                 if not targets:
+                    # A44-W1 (F1): fail-closed stop — an unverifiable target
+                    # gets diagnostics, never flag/env advice for a flag-less
+                    # calling tool.
                     out, rc = _map_pre_tool_output(
                         harness,
                         "deny",
                         "Write Policy: deny — mutation-shaped command blocked; "
-                        "target unverifiable (fail-closed); authorize with "
-                        f"{WORK_WRITE_ENV}=1 (exact value)",
+                        "target unverifiable (fail-closed). Stop and report to "
+                        "the operator; do not retry through another tool.",
                     )
                     return _emit_json(out, rc=rc)
-                non_green = [
-                    t
+                classified_all = {
+                    t: _classify_target_path(t, root, wp_spec, cwd=cwd)
                     for t in targets
-                    if _classify_target_path(t, root, wp_spec, cwd=cwd)[1]
-                    in ("yellow", "red", "black")
+                }
+                non_green = [
+                    t for t, (_rel, zone) in classified_all.items()
+                    if zone in ("yellow", "red", "black")
                 ]
                 if non_green:
+                    # A44-W1 (F1): name the canonical procedure per target
+                    # class (audit §4 operations matrix).
                     out, rc = _map_pre_tool_output(
                         harness,
                         "deny",
-                        "Write Policy: deny — mutation-shaped command blocked; "
-                        "target(s) outside the Green Zone; authorize with "
-                        f"{WORK_WRITE_ENV}=1 (exact value)",
+                        write_refusal_reason(
+                            root,
+                            paths=list(non_green),
+                            classified={t: classified_all[t] for t in non_green},
+                            action="write",
+                            work_policy="deny",
+                            cwd=cwd,
+                            detail=(
+                                "mutation-shaped command blocked; target(s) "
+                                "outside the Green Zone"
+                            ),
+                        ),
                     )
                     return _emit_json(out, rc=rc)
 

@@ -60,7 +60,8 @@ from hooks.dispatch import (  # noqa: E402
     is_operator_dialog_tool,
 )
 from scripts._delivery import is_trusted_attic  # noqa: E402
-from scripts._workpolicy import WORK_WRITE_ENV, classify_bash_mutation  # noqa: E402
+from scripts._workpolicy import classify_bash_mutation  # noqa: E402
+from scripts._write_routes import write_refusal_reason  # noqa: E402
 from scripts.check_access import (  # noqa: E402
     check_shell_command,
     evaluate_session_access,
@@ -372,7 +373,14 @@ def evaluate_event(
             "NO-BYPASS: Policy refusal is grounds for diagnosis and asking the operator; "
             "never bypass refusals via alternative tools, models, MCP, or subagents. "
             "Never set ATTIC_ALLOW_WRITE=1 globally; edit policies/access.md via "
-            ".attic/scripts/manage_policy.py (never raw sed)."
+            ".attic/scripts/manage_policy.py (never raw sed). "
+            "WRITE-ROUTES: knowledge/workflows pages via the apply_changes plan route "
+            "(operator-approved plan); experience rows via record_exp; promotion via "
+            "plan-bundle; rules/policies, framework (.attic/**), trust/credentials and "
+            "deletions/rotation/publishing are separate operator decisions; the Green "
+            "Zone (inbox/, workspace/, tools/drafts/, .attic/runtime/) stays free-write. "
+            "On refusal take the ONE applicable next step — never global-env "
+            "authorization, never tool-cycling."
         )
         if guard_footer not in context_text:
             context_text = (context_text + "\n" + guard_footer).strip()
@@ -535,7 +543,17 @@ def evaluate_event(
                     wp_dec, _ = _evaluate_write_policy(patch_paths, root, cwd=effective_cwd)
                     if wp_dec:
                         dec, cat = wp_dec, "write_policy"
-                        reason = f"Write Policy: deny — authorize with {WORK_WRITE_ENV}=1 or CLI --confirm-write."
+                        # A44-W1 (F1a): neutral reason naming the canonical
+                        # procedure for the patch targets — never flag/env
+                        # advice for a tool that has no such flag (audit §2 F1).
+                        reason = write_refusal_reason(
+                            root,
+                            paths=list(patch_paths),
+                            action="write",
+                            work_policy="deny",
+                            cwd=effective_cwd,
+                            detail="inline patch targets refused",
+                        )
                     else:
                         dec, _ = _evaluate_paths(patch_paths, root, red_policy, cwd=effective_cwd)
                         cat = "boundaries"
@@ -550,24 +568,37 @@ def evaluate_event(
                         return _finalize(
                             "deny",
                             category="write_policy",
-                            reason=f"Write Policy: deny — shell mutation blocked (authorize with {WORK_WRITE_ENV}=1).",
+                            reason=(
+                                "Write Policy: deny — shell mutation blocked; target "
+                                "unverifiable (fail-closed). Stop and report to the "
+                                "operator; do not retry through another tool."
+                            ),
                             component="write_policy_gate",
                             include_endpoint=False,
                         )
-                    non_green = [
-                        t
+                    classified_all = {
+                        t: _classify_target_path(t, root, wp_spec, cwd=effective_cwd)
                         for t in targets
-                        if _classify_target_path(t, root, wp_spec, cwd=effective_cwd)[1]
-                        in ("yellow", "red", "black")
+                    }
+                    non_green = [
+                        t for t, (_rel, zone) in classified_all.items()
+                        if zone in ("yellow", "red", "black")
                     ]
                     if non_green:
                         return _finalize(
                             "deny",
                             category="write_policy",
-                            reason=(
-                                f"Write Policy: deny — non-Green shell mutation blocked "
-                                f"(use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). "
-                                f"{NO_BYPASS_REMINDER}"
+                            # A44-W1 (F1): the refusal names the canonical
+                            # procedure per target class; the stop discipline
+                            # (case ii: report, no retry) rides the builder tail.
+                            reason=write_refusal_reason(
+                                root,
+                                paths=list(non_green),
+                                classified={t: classified_all[t] for t in non_green},
+                                action="write",
+                                work_policy="deny",
+                                cwd=effective_cwd,
+                                detail="non-Green shell mutation blocked",
                             ),
                             component="write_policy_gate",
                             include_endpoint=False,
@@ -630,10 +661,15 @@ def evaluate_event(
                 wp_dec, _ = _evaluate_write_policy(paths, root, cwd=effective_cwd)
                 if wp_dec:
                     dec, cat = wp_dec, "write_policy"
-                    reason = (
-                        f"Write Policy: deny — non-Green target blocked "
-                        f"(use per-call --confirm-write; never set {WORK_WRITE_ENV}=1 globally). "
-                        f"{NO_BYPASS_REMINDER}"
+                    # A44-W1 (F1b): neutral class-level reason (the bridge
+                    # never echoes target paths) naming the canonical
+                    # procedure for the target at hand (audit §2 F1).
+                    reason = write_refusal_reason(
+                        root,
+                        paths=list(paths),
+                        action="write",
+                        work_policy="deny",
+                        cwd=effective_cwd,
                     )
                 else:
                     dec, _ = _evaluate_paths(paths, root, red_policy, cwd=effective_cwd)
