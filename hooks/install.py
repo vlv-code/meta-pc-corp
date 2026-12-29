@@ -699,6 +699,40 @@ def _analyze_stored_shape(data: Any, harness: str) -> tuple[bool, list[str], lis
     return (not errors), errors, identities
 
 
+def _stored_dispatch_paths(data: Any) -> list[str]:
+    """Parse-only extraction of the stored dispatch path tokens from OWNED
+    entries (installer grammar: BIN "PATH" ...). NEVER executed — the same
+    treatment as _analyze_stored_shape (audit §6: verify never runs commands
+    extracted from user configs)."""
+    paths: list[str] = []
+    for _key, text in _stored_owned_commands(data):
+        try:
+            tokens = shlex.split(text, posix=False)
+        except ValueError:
+            continue
+        if len(tokens) >= 2:
+            paths.append(tokens[1].strip("\"'"))
+    return paths
+
+
+def _runtime_alignment(target_root: Path, stored_paths: list[str]) -> dict[str, Any]:
+    """A44-W1 (F3.2 blind spot): the CONFIGURED dispatch vs the runtime
+    verify actually PROBES. _dispatch_script_path prefers the book-local
+    runtime; when a stored entry points at a different copy (even an
+    existing one), the probes validated a DIFFERENT file than the client
+    executes — an honest mismatch, never full readiness. Read-only.
+    OpenCode is exempt: its rendered plugin pins the bridge path and the
+    client_copy_current check already covers drift there."""
+    verified = _dispatch_script_path(target_root).resolve()
+    misaligned = sorted({p for p in stored_paths if Path(p).resolve() != verified})
+    return {
+        "verified_local": verified.as_posix(),
+        "configured": sorted(set(stored_paths)),
+        "misaligned": misaligned,
+        "aligned": not misaligned,
+    }
+
+
 def _run_probe(
     dispatch_path: Path,
     harness: str,
@@ -754,6 +788,7 @@ def _verify_result(
     client_loader_verified: str = "not_checked",
     trust_info: dict[str, Any] | None = None,
     target_root: Path | None = None,
+    alignment: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     result: dict[str, object] = {
         "harness": h,
@@ -770,7 +805,21 @@ def _verify_result(
         # fail the gate; the OVERALL field discloses the integration state
         # (plugin.js silently noops for untrusted attics: guard INACTIVE).
         result["trust"] = trust_info
-        result["overall"] = "ACTION_REQUIRED" if not trust_info.get("registered") else "PASS"
+        # A44-W1 (F3.2, audit §6): OVERALL is SEPARATE from trust status —
+        # PASS only when the functional checks pass AND the book is trusted
+        # AND the configured dispatch aligns with the verified local runtime.
+        # ok=false is incompatible with nested overall=PASS; the A32 contract
+        # holds (missing trust -> ACTION_REQUIRED even when ok=true).
+        overall_ok = (
+            all(checks.values())
+            and bool(trust_info.get("registered"))
+            and bool((alignment or {}).get("aligned", True))
+        )
+        result["overall"] = "PASS" if overall_ok else "ACTION_REQUIRED"
+    if alignment is not None:
+        # A44-W1 (F3.2): additive honest disclosure of which runtime the
+        # probes actually validated vs what the client config stores.
+        result["runtime_alignment"] = alignment
     if target_root is not None:
         # A37 W3: unified installation view (ADDITIVE key). Verify's own probes
         # supply hooks / model_access / runtime_compatibility evidence only;
@@ -883,6 +932,7 @@ def verify_harness(
     cli_policy = "ask"
     identity_info: dict[str, Any] | None = None
     client_loader_verified = "not_checked"
+    stored_paths: list[str] = []
     if not cfg_path.is_file():
         checks["config"] = False
         errors.append(f"missing config file: {cfg_path}")
@@ -945,6 +995,7 @@ def verify_harness(
         try:
             text = cfg_path.read_text(encoding="utf-8")
             data = json.loads(text)
+            stored_paths = _stored_dispatch_paths(data)
             if OWNER_MARKER not in text:
                 checks["config"] = False
                 errors.append(f"marker '{OWNER_MARKER}' absent from {cfg_path}")
@@ -981,6 +1032,22 @@ def verify_harness(
             checks["config"] = False
             errors.append(f"invalid config JSON in {cfg_path}: {exc}")
 
+    # A44-W1 (F3.2): configured-vs-verified runtime alignment. The probes run
+    # _dispatch_script_path (book-local preferred); a config pointing
+    # elsewhere validates a DIFFERENT file than the client executes. Disclosed
+    # honestly and downgrading OVERALL — never ok: the functional checks may
+    # all pass while the integration is still not fully ready.
+    alignment: dict[str, Any] | None = None
+    if h != "opencode":
+        alignment = _runtime_alignment(target_root, stored_paths)
+        if not alignment["aligned"]:
+            errors.append(
+                "configured dispatch path(s) "
+                f"{alignment['misaligned']} differ from the verified local runtime "
+                f"'{alignment['verified_local']}' — verify probes the local runtime; "
+                "re-install (idempotent) to rebind the client config"
+            )
+
     has_attic = (
         (target_root / ".attic" / "attic.json").is_file()
         and (target_root / "policies" / "boundaries.md").is_file()
@@ -1016,7 +1083,7 @@ def verify_harness(
                 f"deployed access policy is malformed or missing: {policy.parse_error}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment)
         access_probe = evaluate_session_access(policy, harness=h, model=_PROBE_MODEL)
         if str(access_probe.get("decision")) != "allow":
             checks["access_policy"] = False
@@ -1025,7 +1092,7 @@ def verify_harness(
                 f"by the deployed access policy: {access_probe.get('reason')}"
                 " — verify fails closed; live probes were not run"
             )
-            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root)
+            return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment)
         checks["access_policy"] = True
 
         # Probe 1: session-start
@@ -1100,7 +1167,7 @@ def verify_harness(
         if not checks["bash_git_push_block"]:
             errors.append(f"bash git push expected (rc={exp_rc5}, {exp_dec5!r}), got (rc={rc5}, {dec5!r}) {err5}")
 
-    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root)
+    return _verify_result(h, cfg_path, has_attic, checks, errors, identity_info, client_loader_verified, trust_info, target_root, alignment=alignment)
 
 
 def _reconfigure_streams() -> None:

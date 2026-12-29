@@ -38,6 +38,30 @@ does not apply to it.
 free-write — raw capture and scratch work are unaffected by the Write
 Policy (v1 North Star #3).
 
+## Layers and owners (the operations matrix)
+
+Choosing the right procedure BEFORE the first Edit is the point of this
+policy. A refusal names ONE applicable next step — never global-env
+authorization, never tool-cycling after a denial.
+
+| Operation | Canonical procedure |
+|---|---|
+| Read / plan / diagnostics | Free within allowed access (read-only surfaces are never gated) |
+| Green Zone intake (`inbox/`, `workspace/`, `tools/drafts/`, `.attic/runtime/`) | Raw free-write (the carve-out above) |
+| Knowledge pages (`knowledge/**`) + process texts (`workflows/**`) | `apply_changes.py plan-knowledge` → operator-approved hashed plan → apply |
+| Experience rows | `record_exp.py` (per-call authorized mutator) |
+| Tool-kit promotion (`tools/drafts/` → `tools/scripts/` + catalog) | `apply_changes.py plan-bundle` → operator-approved plan |
+| Access rules (`policies/access.md`) | `manage_policy.py` (show/plan/apply/rollback) — a separate decision in BOTH modes |
+| Policy books (`policies/work.md`, `privacy.md`, `boundaries.md`) | Separate operator decision — never auto-rewritten by update |
+| Framework code (`.attic/**` delivery, package `hooks/`/`scripts/`) | Source-project patch + `update-attic` — installed runtime is never hand-edited |
+| Trust / credentials | Dedicated tooling (`credentials.py`, hooks installer) — separate operator decision |
+| Deletions / rotation / publishing | Separate operator decision in BOTH modes |
+| Unknown / Black-Zone targets | STOP — diagnostics to the operator; no automatic allowance is promised |
+
+The matrix is guidance prose — only the directive block above carries
+policy semantics (fenced blocks and comments never activate; a malformed
+or directive-less file still FAILS CLOSED to deny).
+
 ## Activation
 
 The gate engages when this file exists in the workspace. `init-attic` on an

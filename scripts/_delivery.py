@@ -65,6 +65,14 @@ EXPECTED_MANAGED_SCRIPTS = frozenset(
         "_realstate.py",
         "_toolcards.py",
         "_workpolicy.py",
+        # A44 floor re-pin (audit-report W1 wave, packet h-9c40b013329d
+        # residual D3 delegation): _write_routes.py is floored now;
+        # auto-delivery via the scripts/*.py glob still applies, the floor
+        # ENFORCES its presence for foreign/older packages. A34/A38
+        # commit-ordering precedent honored: the re-pin rides the SAME commit
+        # as the new file (a floored-but-uncommitted file flips the
+        # HEAD-pinned dist-sync acceptance fixtures).
+        "_write_routes.py",
         "apply_changes.py",
         "build_index.py",
         "check_access.py",

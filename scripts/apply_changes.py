@@ -775,6 +775,29 @@ def plan_changes(root: Path, operations: list[dict[str, Any]]) -> dict[str, Any]
             }
         )
 
+    # A44-W1: advisory route consumption — the planner NAMES the canonical
+    # route per planned content class (helper for choice; never a grant,
+    # never exempting plan verification). Best-effort: a routing failure
+    # must never break planning.
+    try:
+        from scripts._write_routes import decide_write_route
+
+        route_map: dict[str, str] = {}
+        for w in planned_writes:
+            dest_w = str(w.get("path") or "")
+            if not dest_w:
+                continue
+            r = decide_write_route(root_res, action="write", paths=[dest_w])
+            for t in r.get("targets", []):
+                route_map.setdefault(str(t.get("operation")), str(t.get("route")))
+        if route_map:
+            advisories.append(
+                "canonical write routes (advisory; plan verification unchanged): "
+                + "; ".join(f"{op} -> {route}" for op, route in sorted(route_map.items()))
+            )
+    except Exception:
+        pass  # advisory-only: planning integrity never depends on routing
+
     plan_payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "plan_type": "apply_changes",
