@@ -954,3 +954,15 @@
   - mode: route
   - status: closed — 1 of 1 tasks closed
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 10:16] Step 180: A41 credentials-input wave closeout
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 12:19] **Assignment 45:** A42 micro-wave - operator words «да» + «делай» on the A41-closeout two-item ask: (1) trust-registry orphan cleanup 21->0 backup-first (H18 INFO-1 guardian recommendation, A38/H15 precedent, atomic replace, schema preserved); (2) e2e self-sandboxing of META_PC_CORP_TRUST_REGISTRY in registering test modules (defense-in-depth so ANY direct invocation cannot pollute the shared registry) TDD-first: RED = structural pin + behavioural canary discriminator (direct invocation pollutes), GREEN = setUpModule/tearDownModule sandbox helper per registering module; scope audited statically; gates+battery+commit+CI+H19+closeout
+  - plan: n/a
+  - mode: route
+  - status: closed — 3 of 3 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:24] Step 181: A42 registry self-sandboxing - tests/_registry_sandbox.py helper + 17-module wiring (TDD: RED pin module + behavioural canary first), GREEN + canary sweep + battery 24 + gates 130/261
+  - goal: Direct unittest invocation cannot pollute the shared trust registry: helper install/restore per module (setUpModule/tearDownModule), 4 existing setups MERGED never shadowed, test_credentials whitelisted with honesty pin, test_integrity wired under the packet's operator-word sanction with disclosure
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: RED: write tests/test_registry_sandbox.py (3 pins) + canary discriminator pre-wiring (packet-suggested test_trust_migration + demonstrated polluter test_acceptance_e2e); then helper + wiring; executor: dev-lead
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:58] Step 182: A42 closeout - registry self-sandboxing verified at wave-end: canaries 0, battery 24/24, gates green, RESULT packet sent
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:26] Step 183: A42 registry self-sandboxing closeout

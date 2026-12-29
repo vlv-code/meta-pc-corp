@@ -45,19 +45,6 @@ Before starting work, every agent MUST review the active task list and, if neces
   - open: resumption trigger = operator's Linux attic build completed; then re-adjudicate K1 (admin-execution mode likely shifts: real Linux clients available → operator-run/live legs become feasible) and route phase-2 as a «hive-functionality test» wave per the reframe
   - next: none active — A41 credentials-patch wave is the live task; E3 waits for the Linux trigger
 
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 12:19] **Assignment 45:** A42 micro-wave - operator words «да» + «делай» on the A41-closeout two-item ask: (1) trust-registry orphan cleanup 21->0 backup-first (H18 INFO-1 guardian recommendation, A38/H15 precedent, atomic replace, schema preserved); (2) e2e self-sandboxing of META_PC_CORP_TRUST_REGISTRY in registering test modules (defense-in-depth so ANY direct invocation cannot pollute the shared registry) TDD-first: RED = structural pin + behavioural canary discriminator (direct invocation pollutes), GREEN = setUpModule/tearDownModule sandbox helper per registering module; scope audited statically; gates+battery+commit+CI+H19+closeout
-  - plan: n/a
-  - mode: route
-  - status: closed — 3 of 3 tasks closed
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:24] Step 181: A42 registry self-sandboxing - tests/_registry_sandbox.py helper + 17-module wiring (TDD: RED pin module + behavioural canary first), GREEN + canary sweep + battery 24 + gates 130/261
-  - goal: Direct unittest invocation cannot pollute the shared trust registry: helper install/restore per module (setUpModule/tearDownModule), 4 existing setups MERGED never shadowed, test_credentials whitelisted with honesty pin, test_integrity wired under the packet's operator-word sanction with disclosure
-  - decided: n/a
-  - done: n/a
-  - open: n/a
-  - next: RED: write tests/test_registry_sandbox.py (3 pins) + canary discriminator pre-wiring (packet-suggested test_trust_migration + demonstrated polluter test_acceptance_e2e); then helper + wiring; executor: dev-lead
-- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 12:58] Step 182: A42 closeout - registry self-sandboxing verified at wave-end: canaries 0, battery 24/24, gates green, RESULT packet sent
-- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:26] Step 183: A42 registry self-sandboxing closeout
-
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 13:31] **Assignment 46:** A43 release wave v1.5.1 - operator word «делай релиз 1.5.1» (A36/v1.5.0 precedent): two-stage dev bump (commit 1: version+product_version 1.5.0->1.5.1 in four manifests + test_integrity pin 1.5.0->1.5.1 Red-Zone sanctioned by the explicit version word, A36 pattern; commit 2: build_id := prefix12(commit 1) in four manifests — W4 semantics «12-hex build marker of the release commit», regex-only pin so no extra Red-Zone) -> battery 24/24 on committed tree + gates (walk 130/tracked 261 counts, check_package version+versioning) -> main pair (4 manifests flat, COMPLETE-pair rule) push main first then dev -> CI true no-op -> annotated tag v1.5.1 on the dev release commit (A36 shape: tag message = wave summary + battery + digest) -> zip via git archive from the main mirror commit (dist-clean) -> gh release create «meta-pc-corp 1.5.1» with A36-template notes (New in 1.5.1: credentials mechanism A41, four-parameter versioning W4, adapter topology+consent-gated migration W1, unified diagnostics W3 + _diag floor A38, session-isolation pins W2 test-only, docs/skill hints) -> release-state gates in isolated worktree (H12) -> digest continuity 0bde29c4 -> new -> H20 -> closeout
   - plan: n/a
   - mode: route
@@ -77,6 +64,18 @@ Before starting work, every agent MUST review the active task list and, if neces
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 15:07] Step 186: A44 closeout - W0+W1 P0 pair verified at wave-end: 5 REDs reproduced then fixed GREEN, route helper + guard reasons + planner advisory + verify alignment + work.md matrix landed, battery 25/25, gates clean, RESULT packet sent
 - [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 15:20] Step 187: A44 addendum - late fix pre-commit: bridge shell write-policy block indent slip (benign-cmd wrong deny) found by self-audit, fixed TDD with 3 new TestBridgeShellGuards pins (RED 2 subTests -> GREEN), re-verified
 - [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 15:45] Step 188: A44 closeout - audit W0+W1 wave verified end-to-end (H21 PASS h-bc64f74cf4d5, 0 MINOR/1 INFO/0 STOP); dispatcher cycle: RESULT+ADDENDUM reconciliation, committed-tree gates (battery 25/25 @571.32s, walk 132, tracked 263, package OK), commit 08b906d (9 files +1254/-32, floor re-pin same-commit), push, CI 52480597551 SUCCESS (mirror 4aca1dc, 91 dist 0 extra), digest continuity EXACT bc88b30e->2fb5ac6a (91), envelope-slip CORRECTION + orchestration observation, knowledge commit
+
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 16:01] **Assignment 48:** A45 wave = report program W2+W3+W4 (+W5 acceptance) BUILT AT ONCE
+  - plan: n/a
+  - mode: route
+  - status: closed — 2 of 2 tasks closed
+- [x] [meta-pc-corp::zcode::zc-main::agent-dev-lead @ 2026-12-29 16:04] Step 189: A45 report program W2+W3+W4 (+W5 acceptance) BUILT AT ONCE (operator «пили целиком за раз») - Maintenance Mode parse/init/inspect/tune-switch -> narrow auto-maintenance (authorize_write extension + --expect-hash + two-stage validation + logging) -> migrate-hooks + diagnostics wiring -> temp-book acceptance + docs; phase-TDD sequential, one RESULT packet at wave end
+  - goal: Per phase: RED evidence FIRST (zz-a45-wX-red.txt) -> implement -> targeted GREEN -> full battery + walk/tracked + check_package; baselines 25/25 tally 887 / walk 132 / tracked 263 / package OK 1.5.1; NO commits (dispatcher under sanction); report boundary in force (no real books/configs/credentials/Hive/network/publishing)
+  - decided: n/a
+  - done: n/a
+  - open: n/a
+  - next: Read source report §3/§4/§5/§6/§7 in full; survey W2 anchors (_workpolicy parse/resolve, init_attic flag pattern, inspect, tune machinery); then W2 RED
+- [x] [meta-pc-corp::zcode::zc-main::agent-intake-dispatcher @ 2026-12-29 17:49] Step 190: A45 closeout - report program W2+W3+W4+W5 verified end-to-end (H22 PASS h-7be2e30becac, 0 MINOR/1 INFO/0 STOP); dispatcher cycle: RESULT reconciliation (tree stability proven - no latefix recurrence), committed-tree battery 28/28 @455.54s, gates walk 135 / tracked 266 / package OK, commit 642e13f (23 files +3287/-45), push, CI 52501603823 SUCCESS (mirror 862f25c, updates=20 = 23-3 tests), digest continuity EXACT 2fb5ac6a->8639deb5 (91), W5 archive independently cross-checked
 
 ---
 
